@@ -108,3 +108,7 @@ Gambar ikon dibuat dari `tools/ikon` (`npm install`, lalu `node buat.js`).
 ## Catatan
 
 Tampilan dan alurnya terinspirasi SnapyLane. LaneKit proyek terpisah, tidak berafiliasi dengannya, dan tidak memuat kode atau asetnya.
+
+## Lisensi
+
+[MIT](LICENSE). Bebas dipakai, diubah, dan disebarkan selama pemberitahuan hak ciptanya ikut disertakan.
