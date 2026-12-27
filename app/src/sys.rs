@@ -87,6 +87,10 @@ pub fn radios() -> Radios {
     r
 }
 pub fn set_radio(bluetooth: bool, on: bool) {
+    // a test that goes wrong must never take the user's connection away
+    if crate::platform::test_title().is_some() {
+        return;
+    }
     use windows::Devices::Radios::*;
     com();
     let _ = Radio::RequestAccessAsync().and_then(|a| a.get());
@@ -246,6 +250,12 @@ pub fn media() -> Option<Media> {
         m.accent = a.unwrap_or(m.accent);
     }
     Some(m)
+}
+/// Go to `secs` in the song, if the player allows it.
+pub fn seek(secs: f32) -> bool {
+    com();
+    let f = || -> windows::core::Result<bool> { Manager::RequestAsync()?.get()?.GetCurrentSession()?.TryChangePlaybackPositionAsync((secs as f64 * 1e7) as i64)?.get() };
+    f().unwrap_or(false)
 }
 /// -1 previous, 0 play/pause, 1 next
 pub fn media_key(k: i32) {

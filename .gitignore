@@ -9,6 +9,7 @@
 /app/*
 !/app/Cargo.toml
 !/app/Cargo.lock
+!/app/build.rs
 !/app/src/
 !/app/assets/
 /tools/*

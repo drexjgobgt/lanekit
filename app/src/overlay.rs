@@ -2,7 +2,7 @@
 //! Search, App Grid, clipboard, capture and the wallpaper picker live next door.
 
 use crate::shared::{self, Ov};
-use crate::motion::{self, enter};
+use crate::motion::{self, enter, nth, Feel, Spring};
 use crate::theme::{self, alpha, ic, pal, reg, semi, tr, UV};
 use crate::wm::{self, Action, Win};
 use crate::{fx, hotkeys, icons, platform as p};
@@ -15,8 +15,43 @@ static FRAMES: AtomicU32 = AtomicU32::new(0);
 /// This overlay has been brought on screen.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 
+/// How far the overlay has come in, and the time of its last step.
+static WAY: Mutex<(Spring, f64)> = Mutex::new((Spring { x: 0.0, v: 0.0 }, 0.0));
+
+/// Alt+Tab, search and clipboard answer a key at once. What leaves makes way
+/// quickly, only the windows in Mission Control travel back at their own pace.
+pub fn feel(o: Ov, leaving: bool) -> Feel {
+    match o {
+        _ if leaving && !matches!(o, Ov::Mission { .. }) => Feel::Quick,
+        Ov::Switcher | Ov::Search | Ov::Run | Ov::Clip => Feel::Quick,
+        _ => Feel::Normal,
+    }
+}
+/// One step of the way in (`goal` 1) or out (0).
+fn walk(ctx: &egui::Context, o: Ov, goal: f32) -> f32 {
+    let mut w = WAY.lock().unwrap();
+    let (s, last) = &mut *w;
+    let dt = motion::step(last, ctx.input(|i| i.time));
+    s.go(goal, feel(o, goal == 0.0), dt);
+    motion::set_enter(s.x);
+    if !s.still(goal) {
+        ctx.request_repaint();
+    }
+    s.x
+}
+
 /// Called when an overlay is about to open, before its first frame.
-pub fn prepare(_o: Ov) {
+pub fn prepare(o: Ov) {
+    // the same one, still on its way out, turns round where it is
+    let back = shared::get().leaving.is_some_and(|l| std::mem::discriminant(&l.0) == std::mem::discriminant(&o));
+    if !back {
+        *WAY.lock().unwrap() = Default::default();
+        match o {
+            Ov::Apps => crate::apps::reset(),
+            Ov::Tray => crate::tray::reset(),
+            _ => {}
+        }
+    }
     FRAMES.store(0, Ordering::SeqCst);
     SHOWN.store(false, Ordering::SeqCst);
     *MISSION.lock().unwrap() = Mission::default();
@@ -26,13 +61,14 @@ pub fn prepare(_o: Ov) {
 pub fn paint(ctx: &egui::Context, live: bool) {
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
         let pa = ui.painter().clone();
-        if fx::paint(ctx, &pa) {
-            return;
-        }
         let (ov, age) = {
             let s = shared::get();
             (s.ov, s.ov_at.elapsed().as_secs_f32())
         };
+        fx::ONLY_SHOWS.store(ov.is_none(), Ordering::SeqCst);
+        if fx::paint(ctx, &pa) {
+            return;
+        }
         let Some(ov) = ov else { return leave(ctx, ui) };
         let mut age = if live { age } else { 9.0 };
         if live {
@@ -55,8 +91,12 @@ pub fn paint(ctx: &egui::Context, live: bool) {
                 return;
             }
         }
-        if age < 0.35 {
-            ctx.request_repaint();
+        if !live || !motion::small() {
+            motion::set_enter(if live { 1.0 } else { motion::filmed() });
+        } else if SHOWN.load(Ordering::SeqCst) {
+            walk(ctx, ov, 1.0);
+        } else {
+            motion::set_enter(WAY.lock().unwrap().0.x);
         }
         page(ctx, ui, ov, age);
     });
@@ -64,12 +104,13 @@ pub fn paint(ctx: &egui::Context, live: bool) {
 
 fn page(ctx: &egui::Context, ui: &mut egui::Ui, ov: Ov, age: f32) {
     match ov {
-        Ov::Mission { grid } => mission(ctx, ui, age, grid),
+        Ov::Mission { grid } => mission(ctx, ui, grid),
         Ov::Switcher => switcher(ctx, ui, age),
-        Ov::Cheat => cheat(ctx, ui, age),
+        Ov::Cheat => cheat(ctx, ui),
         Ov::Search | Ov::Run => crate::finder::search(ctx, ui, age, ov == Ov::Run),
-        Ov::Apps => crate::finder::apps(ctx, ui, age),
-        Ov::Clip => crate::finder::clips(ctx, ui, age),
+        Ov::Apps => crate::apps::paint(ctx, ui, age),
+        Ov::Tray => crate::tray::paint(ctx, ui, age),
+        Ov::Clip => crate::finder::clips(ctx, ui),
         Ov::Wall => crate::wallpaper::picker(ctx, ui, age),
         Ov::Capture | Ov::Draw | Ov::Zoom => crate::capture::paint(ctx, ui, ov),
     }
@@ -87,6 +128,7 @@ fn come(ov: Ov) {
         s.ov_at = std::time::Instant::now();
     }
     SHOWN.store(true, Ordering::SeqCst);
+    fx::ONLY_SHOWS.store(false, Ordering::SeqCst);
     fx::place(true);
     if ov != Ov::Switcher {
         p::activate(me);
@@ -108,7 +150,7 @@ fn come(ov: Ov) {
 
 /// The overlay was closed: play its way out, then park the window.
 fn leave(ctx: &egui::Context, ui: &mut egui::Ui) {
-    let (ov, q, age) = {
+    let (ov, age) = {
         let mut s = shared::get();
         let Some((ov, t, age)) = s.leaving else {
             drop(s);
@@ -117,14 +159,20 @@ fn leave(ctx: &egui::Context, ui: &mut egui::Ui) {
             }
             return;
         };
-        let q = t.elapsed().as_secs_f32() / (motion::LEAVE_S * s.cfg.motion());
-        if q >= 1.0 {
-            s.leaving = None;
-            drop(s);
-            fx::place(false);
+        drop(s);
+        // without motion the Alt+Tab list still stays for a moment, or it would only flash
+        let gone = if motion::small() { walk(ctx, ov, 0.0) < 0.006 } else { t.elapsed().as_secs_f32() > 0.15 };
+        if gone {
+            s = shared::get();
+            // it may have been opened again just now
+            if s.ov.is_none() {
+                s.leaving = None;
+                drop(s);
+                fx::place(false);
+            }
             return;
         }
-        (ov, q, age)
+        (ov, age)
     };
     // it no longer listens: a late click must not start anything twice
     ctx.input_mut(|i| {
@@ -132,9 +180,7 @@ fn leave(ctx: &egui::Context, ui: &mut egui::Ui) {
         i.events.clear();
         i.keys_down.clear();
     });
-    motion::set_leave(1.0 - theme::ease_io(q));
     page(ctx, ui, ov, age);
-    motion::set_leave(1.0);
     ctx.request_repaint();
 }
 
@@ -208,7 +254,7 @@ fn wallpaper(ctx: &egui::Context, pa: &Painter, r: Rect, radius: f32, a: f32) {
     }
 }
 
-fn mission(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, grid: bool) {
+fn mission(ctx: &egui::Context, ui: &mut egui::Ui, grid: bool) {
     let mut m = MISSION.lock().unwrap();
     let (wins, (cur, count), cfg) = {
         let s = shared::get();
@@ -216,7 +262,7 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, grid: bool) {
     };
     let scr = ctx.screen_rect();
     let pa = ui.painter().clone();
-    let a = enter(age, 0.24 * cfg.motion());
+    let a = enter();
     let view = m.view.unwrap_or(cur).min(count - 1);
     let pal = pal();
     pa.rect_filled(scr, 0.0, Color32::BLACK.gamma_multiply(a));
@@ -375,10 +421,12 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, grid: bool) {
         let cells = expose(&here.iter().map(|w| real(w).size()).collect::<Vec<_>>(), stage.shrink2(vec2(48.0, 52.0)), 34.0);
         for (w, cell) in here.iter().zip(cells).collect::<Vec<_>>().into_iter().rev() {
             let from = real(w);
-            let r = if w.desktop == cur && to == cur && !w.minimized { Rect::from_min_max(from.min.lerp(cell.min, a), from.max.lerp(cell.max, a)) } else { cell };
+            // a window that was on the screen comes from its place; the others grow in
+            let seen = w.desktop == cur && to == cur && !w.minimized;
+            let r = if seen { Rect::from_min_max(from.min.lerp(cell.min, a), from.max.lerp(cell.max, a)) } else { Rect::from_center_size(cell.center(), cell.size() * (0.86 + 0.14 * a)) };
             let dragging = m.drag.is_some_and(|d| d.0 == w.hwnd);
             let res = ui.interact(r, Id::new(("win", w.hwnd)), Sense::click_and_drag());
-            let v = if dragging { 0.25 } else { 1.0 };
+            let v = if dragging { 0.25 } else { 1.0 } * if seen { 1.0 } else { a };
             theme::shadow(&pa, r, 10, (110.0 * a * v) as u8);
             match m.tex.get(&w.hwnd) {
                 Some(t) => theme::image(&pa, r, t.id(), 10.0, Color32::WHITE.gamma_multiply(v), UV),
@@ -393,8 +441,8 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, grid: bool) {
             let i = Rect::from_center_size(r.center_bottom() + vec2(0.0, 2.0), Vec2::splat(42.0));
             win_icon(ctx, &pa, i, &w.icon, &w.title, a * v);
             let name: String = w.title.chars().take(34).collect();
-            let name = if w.minimized { format!("{name} · minimize") } else if cfg.mission_all_desktops && w.desktop != to { format!("{name} · Desktop {}", w.desktop + 1) } else { name };
-            let g = pa.layout_no_wrap(name, semi(12.0), Color32::WHITE);
+            let name = if w.minimized { format!("{name} · {}", tr("minimize", "minimized")) } else if cfg.mission_all_desktops && w.desktop != to { format!("{name} · Desktop {}", w.desktop + 1) } else { name };
+            let g = pa.layout_no_wrap(name, semi(12.0), alpha(Color32::WHITE, a * v));
             let l = Rect::from_center_size(r.center_bottom() + vec2(0.0, 35.0), g.size() + vec2(16.0, 6.0));
             pa.rect_filled(l, 10.0, Color32::from_black_alpha((150.0 * a * v) as u8));
             pa.galley(l.center() - g.size() / 2.0, g, Color32::WHITE);
@@ -474,7 +522,7 @@ fn switcher(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     };
     let scr = ctx.screen_rect();
     let pa = ui.painter().clone();
-    let a = enter(age, 0.09);
+    let a = enter();
     const CELL: f32 = 104.0;
     let per = (((scr.width() - 160.0) / CELL) as usize).max(1);
     let shown = list.len().min(per);
@@ -485,7 +533,7 @@ fn switcher(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     theme::shadow(&pa, r, 18, (150.0 * a) as u8);
     pa.rect(r, CornerRadius::same(18), alpha(c.shell, a), Stroke::new(1.0_f32, alpha(c.border, a)), egui::StrokeKind::Inside);
     let x0 = r.center().x - shown as f32 * CELL / 2.0;
-    let glide = motion::value(ctx, Id::new("sw"), (sel - first) as f32, 0.18, 1.0, age < 0.05);
+    let glide = motion::value(ctx, Id::new("sw"), (sel - first) as f32, Feel::Quick, age < 0.05);
     let hl = Rect::from_min_size(pos2(x0 + glide * CELL + 4.0, r.top() + 20.0), vec2(CELL - 8.0, 92.0));
     pa.rect(hl, CornerRadius::same(14), alpha(c.raised, a), Stroke::new(1.5_f32, alpha(c.accent, a)), egui::StrokeKind::Inside);
     for (n, w) in list.iter().skip(first).take(shown).enumerate() {
@@ -497,11 +545,11 @@ fn switcher(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
 
 // --------------------------------------------------------------- cheat sheet
 
-fn cheat(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
+fn cheat(ctx: &egui::Context, ui: &mut egui::Ui) {
     let cfg = shared::get().cfg.clone();
     let scr = ctx.screen_rect();
     let pa = ui.painter().clone();
-    let a = enter(age, 0.18);
+    let a = enter();
     let c = pal();
     pa.rect_filled(scr, 0.0, Color32::from_black_alpha((150.0 * a) as u8));
     let r = Rect::from_center_size(scr.center() + vec2(0.0, (1.0 - a) * 18.0), vec2(1214.0f32.min(scr.width() - 40.0), 722.0f32.min(scr.height() - 40.0)));
@@ -518,15 +566,17 @@ fn cheat(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         fixed(cfg.plugin_clipboard, "Win+V", "Riwayat clipboard", "Clipboard history"),
         fixed(cfg.plugin_zoom, "Ctrl+1", "Coret di layar", "Draw on screen"),
         fixed(cfg.plugin_zoom, "Ctrl+2", "Perbesar layar", "Zoom the screen"),
-        fixed(cfg.solo_win != "windows", "Win", "Tampilkan Dock", "Show the Dock"),
+        fixed(cfg.solo_win == "dock", "Win", "Tampilkan Dock", "Show the Dock"),
+        fixed(cfg.solo_win == "app_grid", "Win", "Semua aplikasi", "All apps"),
+        fixed(cfg.block_taskbar_keys, "Win+B", "Yang sedang berjalan", "What is running"),
     ].into_iter().flatten());
     let mut desk = group("desktop");
     desk.push(("Alt+1…9".into(), tr("Ke desktop 1 sampai 9", "Go to desktop 1 to 9").into()));
     desk.push(("Alt+Shift+1…9".into(), tr("Kirim jendela ke desktop", "Send window to desktop").into()));
     let mut win = group("window");
     if cfg.alt_drag {
-        win.push(("Alt+Klik".into(), tr("Geser jendela", "Move a window").into()));
-        win.push(("Alt+Klik kanan".into(), tr("Ubah ukuran", "Resize a window").into()));
+        win.push((tr("Alt+Klik", "Alt+Click").into(), tr("Geser jendela", "Move a window").into()));
+        win.push((tr("Alt+Klik kanan", "Alt+Right click").into(), tr("Ubah ukuran", "Resize a window").into()));
     }
     let launch: Vec<(String, String)> = cfg.launchers.iter().map(|l| (l.key.clone(), l.name.clone())).collect();
     let n = system.len() + desk.len() + win.len() + launch.len();
@@ -545,8 +595,9 @@ fn cheat(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         vec![(tr("JENDELA", "WINDOWS"), 0x10B981, win)],
     ];
     for (ci, col) in cols.into_iter().enumerate() {
+        let a = nth(a, ci * 2);
         let x = r.left() + 28.0 + ci as f32 * (w + 16.0);
-        let mut y = r.top() + 76.0;
+        let mut y = r.top() + 76.0 + (1.0 - a) * 12.0;
         let most = r.height() - 100.0;
         for (t, color, rows) in col {
             let rh = ((most - 44.0) / rows.len().max(1) as f32).min(31.0);

@@ -89,6 +89,9 @@ pub fn pal() -> Pal {
 }
 
 /// Pick the text for the current language.
+pub fn speak(cfg: &Config) {
+    EN.store(cfg.language == "en", Ordering::Relaxed);
+}
 pub fn tr<'a>(id: &'a str, en: &'a str) -> &'a str {
     if EN.load(Ordering::Relaxed) { en } else { id }
 }
@@ -154,7 +157,7 @@ fn build(cfg: &Config) -> Pal {
 }
 
 pub fn apply(ctx: &egui::Context, cfg: &Config) {
-    EN.store(cfg.language == "en", Ordering::Relaxed);
+    speak(cfg);
     STYLE.store(match cfg.icon_style.as_str() { "glass" => 1, "flat" => 2, _ => 0 }, Ordering::Relaxed);
     let p = build(cfg);
     *PAL.write().unwrap() = Some(p);
@@ -265,7 +268,6 @@ pub mod ic {
     pub const WARN: &str = "\u{E7BA}";
     pub const DOWN: &str = "\u{E70D}";
     pub const RIGHT: &str = "\u{E76C}";
-    pub const LEFT: &str = "\u{E76B}";
     pub const ARROW_UP: &str = "\u{E74A}";
     pub const ARROW_DOWN: &str = "\u{E74B}";
     pub const ARROW_LEFT: &str = "\u{E72B}";
@@ -294,6 +296,12 @@ pub mod ic {
     pub const START: &str = "\u{E765}";
     pub const SWAP: &str = "\u{E8AB}";
     pub const SAVE: &str = "\u{E74E}";
+    pub const GLOBE: &str = "\u{E774}";
+    pub const CHAT: &str = "\u{E8BD}";
+    pub const HUSH: &str = "\u{E7ED}";
+    pub const CUP: &str = "\u{EC32}";
+    pub const MIC: &str = "\u{E720}";
+    pub const HEADPHONES: &str = "\u{E7F6}";
     pub const COPY: &str = "\u{E8C8}";
 }
 
@@ -314,9 +322,6 @@ pub fn warm(ctx: &egui::Context) {
 
 // ------------------------------------------------------------- draw helpers
 
-pub fn ease_out(t: f32) -> f32 {
-    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
-}
 pub fn ease_io(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
@@ -507,10 +512,10 @@ mod tests {
     /// One scale for the whole app: a new size has to be a decision, not an accident.
     #[test]
     fn only_the_agreed_sizes() {
-        const TEXT: [f32; 6] = [10.0, 11.0, 12.0, 14.0, 16.0, 20.0];
+        const TEXT: [f32; 7] = [10.0, 11.0, 12.0, 14.0, 16.0, 20.0, 38.0]; // the last is the running timer
         const ROUND: [f32; 4] = [6.0, 10.0, 14.0, 18.0];
         let mut odd = vec![];
-        for (f, s) in [("capture", include_str!("capture.rs")), ("dock", include_str!("dock.rs")), ("finder", include_str!("finder.rs")), ("notch", include_str!("notch.rs")), ("overlay", include_str!("overlay.rs")), ("settings", include_str!("settings.rs")), ("wallpaper", include_str!("wallpaper.rs")), ("widgets", include_str!("widgets.rs"))] {
+        for (f, s) in [("capture", include_str!("capture.rs")), ("control", include_str!("control.rs")), ("dock", include_str!("dock.rs")), ("finder", include_str!("finder.rs")), ("notch", include_str!("notch.rs")), ("overlay", include_str!("overlay.rs")), ("settings", include_str!("settings.rs")), ("wallpaper", include_str!("wallpaper.rs")), ("widgets", include_str!("widgets.rs"))] {
             for (i, l) in s.lines().enumerate() {
                 let after = |k: &str| l.split(k).skip(1).filter_map(|r| r.split(')').next()?.parse::<f32>().ok()).collect::<Vec<_>>();
                 for v in after("reg(").into_iter().chain(after("semi(")) {

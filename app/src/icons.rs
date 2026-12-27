@@ -4,6 +4,7 @@
 use egui::{Color32, ColorImage, TextureHandle};
 use std::collections::HashMap;
 use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::Instant;
 use windows::core::{GUID, HSTRING};
 use windows::Win32::Foundation::{HWND, PROPERTYKEY, SIZE};
 use windows::Win32::Graphics::Gdi::{DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HBITMAP};
@@ -12,7 +13,8 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyS
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::UI::Shell::*;
 
-static CACHE: Mutex<Option<HashMap<String, Option<TextureHandle>>>> = Mutex::new(None);
+/// Every picture in use, and when it was last drawn.
+static CACHE: Mutex<Option<HashMap<String, (Option<TextureHandle>, Instant)>>> = Mutex::new(None);
 static TX: OnceLock<Mutex<mpsc::Sender<(egui::Context, String)>>> = OnceLock::new();
 
 pub fn com() {
@@ -23,34 +25,103 @@ pub fn com() {
 
 /// The icon for a program path or a `shell:AppsFolder\…` id, when it is ready.
 pub fn get(ctx: &egui::Context, key: &str) -> Option<TextureHandle> {
-    if key.is_empty() {
+    if key.is_empty() || key.starts_with("demo:") {
         return None;
     }
     let mut g = CACHE.lock().unwrap();
     let m = g.get_or_insert_with(HashMap::new);
-    if let Some(t) = m.get(key) {
-        return t.clone();
+    if let Some(t) = m.get_mut(key) {
+        t.1 = Instant::now();
+        return t.0.clone();
     }
-    m.insert(key.to_string(), None);
+    m.insert(key.to_string(), (None, Instant::now()));
     drop(g);
     let tx = TX.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<(egui::Context, String)>();
-        std::thread::Builder::new().name("icons".into()).spawn(move || {
+        let rx = std::sync::Arc::new(Mutex::new(rx));
+        for _ in 0..3 {
+            let rx = rx.clone();
+            std::thread::Builder::new().name("icons".into()).spawn(move || {
             com();
-            while let Ok((ctx, key)) = rx.recv() {
-                if let Some(img) = load(&key, 256).map(even) {
+            loop {
+                let Ok((ctx, key)) = rx.lock().unwrap().recv() else { break };
+                if let Some(img) = picture(&key) {
                     let t = ctx.load_texture(format!("icon:{key}"), img, crate::theme::SMOOTH);
-                    CACHE.lock().unwrap().as_mut().unwrap().insert(key, Some(t));
+                    CACHE.lock().unwrap().as_mut().unwrap().insert(key, (Some(t), Instant::now()));
                     for v in crate::surfaces() {
                         ctx.request_repaint_of(v);
                     }
                 }
             }
-        }).unwrap();
+            }).unwrap();
+        }
         Mutex::new(tx)
     });
     let _ = tx.lock().unwrap().send((ctx.clone(), key.to_string()));
     None
+}
+
+/// Pixels of a finished picture. The largest an icon is drawn is 108.
+const SIDE: usize = 128;
+
+/// Let go of the pictures the app list has shown, except those in `keep`: 190 apps
+/// are 60 MB. They wait a while first, the list is often opened twice.
+pub fn trim(keep: &[String]) {
+    let mut g = CACHE.lock().unwrap();
+    if let Some(m) = g.as_mut().filter(|m| m.len() > keep.len()) {
+        let n = m.len();
+        m.retain(|k, v| v.1.elapsed().as_secs() < 12 || keep.contains(k));
+        let gone = n - m.len();
+        drop(g);
+        if gone > 20 {
+            // the drawing side frees them with its next picture; then Windows may have the room back
+            crate::pulse::repaint(crate::OVERLAY_ID);
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            crate::platform::give_back();
+        }
+    }
+}
+
+/// An app's picture in LaneKit's size.
+fn picture(key: &str) -> Option<ColorImage> {
+    let i = load(key, 256)?;
+    // An old program only has small pictures. Windows then draws a thin frame with
+    // the small one in the middle; take the small one and set it on a plate.
+    if framed(&i) { load(key, 48).map(plated) } else { Some(even(i)) }
+}
+/// A line around the edge and nothing right behind it.
+fn framed(i: &ColorImage) -> bool {
+    let [w, h] = i.size;
+    if w < 200 || h < 200 {
+        return false;
+    }
+    let row = |y: usize| (0..w).filter(|x| i.pixels[y * w + x].a() > 24).count();
+    let first = (0..h / 4).find(|y| row(*y) > w / 2);
+    first.is_some_and(|y| (8..h / 5).all(|d| row(y + d) <= 14))
+}
+fn plated(i: ColorImage) -> ColorImage {
+    const N: usize = SIDE;
+    const IN: usize = SIDE * 92 / 160;
+    let small = even(i);
+    let src = image::RgbaImage::from_fn(N as u32, N as u32, |x, y| image::Rgba(small.pixels[y as usize * N + x as usize].to_array()));
+    let s = image::imageops::resize(&src, IN as u32, IN as u32, image::imageops::FilterType::Triangle);
+    let mut out = ColorImage::new([N, N], Color32::TRANSPARENT);
+    let o = (N - IN) / 2;
+    for y in 0..N {
+        for x in 0..N {
+            let d = crate::theme::squircle((x as f32 + 0.5) / N as f32, (y as f32 + 0.5) / N as f32) * N as f32;
+            let shade = 250 - (y * 22 / N) as u8;
+            let mut c = Color32::from_rgb(shade, shade, shade.saturating_add(3));
+            if (o..o + IN).contains(&x) && (o..o + IN).contains(&y) {
+                let p = s.get_pixel((x - o) as u32, (y - o) as u32).0;
+                let k = 255 - p[3] as u32;
+                let f = |a: u8, b: u8| (a as u32 + b as u32 * k / 255).min(255) as u8;
+                c = Color32::from_rgb(f(p[0], c.r()), f(p[1], c.g()), f(p[2], c.b()));
+            }
+            out.pixels[y * N + x] = c.gamma_multiply((d + 0.5).clamp(0.0, 1.0));
+        }
+    }
+    out
 }
 
 pub fn load(key: &str, size: i32) -> Option<ColorImage> {
@@ -66,7 +137,7 @@ pub fn load(key: &str, size: i32) -> Option<ColorImage> {
 /// Give every icon the same visual size. Empty borders go, the picture itself
 /// stays. A full square plate gets the corner of LaneKit's own icons.
 fn even(img: ColorImage) -> ColorImage {
-    const N: usize = 160;
+    const N: usize = SIDE;
     let [w, h] = img.size;
     let solid = |x: usize, y: usize| img.pixels[y * w + x].a();
     let (mut l, mut t, mut r, mut b) = (w, h, 0, 0);
@@ -130,11 +201,35 @@ mod tests {
         assert!(width(&a).abs_diff(width(&b)) <= 1 && width(&a).abs_diff(width(&c)) <= 2, "{} {} {}", width(&a), width(&b), width(&c));
     }
     #[test]
+    fn a_small_picture_in_a_frame_is_noticed() {
+        let mut f = drawn(256, 104, 152, false);
+        for k in 0..256 {
+            for p in [k, 255 * 256 + k, k * 256, k * 256 + 255] {
+                f.pixels[p] = Color32::GRAY;
+            }
+        }
+        assert!(framed(&f));
+        assert!(!framed(&drawn(256, 0, 256, false)) && !framed(&drawn(256, 40, 216, true)) && !framed(&drawn(256, 0, 256, true)));
+        let p = plated(drawn(48, 0, 48, false));
+        assert_eq!((p.pixels[0].a(), p.pixels[64 * SIDE + 64]), (0, Color32::RED));
+    }
+    /// cargo test frames -- --ignored --nocapture: what Windows gives for old icons
+    #[test]
+    #[ignore]
+    fn frames() {
+        for a in installed().iter().filter(|a| ["About Java", "XAMPP Control Panel", "Database Compare"].contains(&a.name.as_str())) {
+            let i = load(&a.target, 256).unwrap();
+            let [w, h] = i.size;
+            println!("{} {w}x{h} framed {}", a.name, framed(&i));
+            for y in [0, 1, 2, 3, 4, 5, 8, 20, 40] { println!("  row {y}: {} over 24, {} over 0", (0..w).filter(|x| i.pixels[y * w + x].a() > 24).count(), (0..w).filter(|x| i.pixels[y * w + x].a() > 0).count()); }
+        }
+    }
+    #[test]
     fn square_plates_get_round_corners_and_round_ones_keep_theirs() {
         let p = even(drawn(256, 0, 256, false));
-        assert_eq!(p.pixels[4 * 160 + 4].a(), 0);
-        assert_eq!(p.pixels[80 * 160 + 80], Color32::RED);
-        assert!(width(&p) >= 153);
+        assert_eq!(p.pixels[3 * SIDE + 3].a(), 0);
+        assert_eq!(p.pixels[64 * SIDE + 64], Color32::RED);
+        assert!(width(&p) >= 122);
         let empty = even(ColorImage::new([64, 64], Color32::TRANSPARENT));
         assert_eq!(empty.size, [64, 64]);
     }
@@ -206,7 +301,10 @@ pub fn installed() -> Vec<App> {
                 };
                 if let (Some(name), Some(id)) = (get(SIGDN_NORMALDISPLAY), get(SIGDN_PARENTRELATIVEPARSING)) {
                     let low = name.to_lowercase();
-                    if low.contains("uninstall") || low.contains("readme") || id.starts_with("http") {
+                    // manuals and web pages are in the Start Menu too, but they are no apps
+                    let end = id.to_lowercase();
+                    let paper = [".txt", ".chm", ".htm", ".html", ".url", ".pdf", ".rtf", ".hlp", ".md", ".doc", ".ini"].iter().any(|e| end.ends_with(e));
+                    if paper || low.contains("uninstall") || low.contains("readme") || id.starts_with("http") {
                         continue;
                     }
                     let kind = if id.contains('!') { "Store" } else { "App" };

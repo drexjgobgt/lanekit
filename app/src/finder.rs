@@ -4,7 +4,7 @@
 
 use crate::config::Config;
 use crate::shared::{self, ClipItem};
-use crate::motion::{self, enter};
+use crate::motion::{self, enter, nth, Feel};
 use crate::theme::{self, alpha, ic, pal, reg, semi, tr};
 use crate::wm::{self, Action};
 use crate::{hotkeys, overlay, platform as p};
@@ -285,6 +285,18 @@ fn action_hit(id: &str, cfg: &Config, score: f32) -> Hit {
     Hit { title: tr(d.name_id, d.name_en).into(), sub: hotkeys::key_of(cfg, id), tag: "LaneKit", icon: Err(look(d)), act: Do::Act(d.action), score }
 }
 
+/// Open an app from the app list.
+pub fn open_app(a: &crate::icons::App) {
+    run_hit(&app_hit(a, 0.0), false);
+}
+/// Take the words from the app list to the search that knows everything.
+pub fn look_for(q: &str) {
+    overlay::prepare(shared::Ov::Search);
+    let mut s = shared::get();
+    s.open(shared::Ov::Search);
+    s.query = q.into();
+}
+
 fn run_hit(h: &Hit, run: bool) {
     if let Do::Launch(t) = &h.act {
         let k = if run { format!("run:{t}") } else { t.clone() };
@@ -342,7 +354,7 @@ pub fn search(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, run: bool) {
         (s.query.clone(), s.sel)
     };
     let scr = ctx.screen_rect();
-    let a = enter(age, 0.14);
+    let a = enter();
     let c = pal();
     let pa = ui.painter().clone();
     pa.rect_filled(scr, 0.0, Color32::from_black_alpha((70.0 * a) as u8));
@@ -362,7 +374,7 @@ pub fn search(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, run: bool) {
     let head = 56.0;
     let label = if q.trim().is_empty() && shown > 0 { 24.0 } else { 0.0 };
     let want_h = head + label + shown as f32 * ROW + if shown > 0 { 8.0 } else { 0.0 } + 36.0;
-    let h = motion::value(ctx, Id::new("sh"), want_h, 0.22, 1.0, age < 0.05);
+    let h = motion::value(ctx, Id::new("sh"), want_h, Feel::Normal, age < 0.05);
     let r = Rect::from_min_size(pos2(scr.center().x - 330.0, scr.height() * 0.17 + (1.0 - a) * 10.0), vec2(660.0, h));
     theme::shadow(&pa, r, 18, (170.0 * a) as u8);
     pa.rect(r, CornerRadius::same(18), alpha(c.shell, a), Stroke::new(1.0_f32, alpha(c.border, a)), egui::StrokeKind::Inside);
@@ -393,7 +405,7 @@ pub fn search(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, run: bool) {
     let mut hit = false;
     if n > 0 {
         // the marker glides to the chosen row
-        let at = motion::value(ctx, Id::new("mark"), (sel - first) as f32, 0.18, 1.0, age < 0.05);
+        let at = motion::value(ctx, Id::new("mark"), (sel - first) as f32, Feel::Quick, age < 0.05);
         let row = Rect::from_min_size(pos2(r.left() + 8.0, y + 4.0 + at * ROW), vec2(r.width() - 16.0, ROW));
         clip.rect_filled(row, CornerRadius::same(10), alpha(c.raised, a));
         clip.rect_filled(Rect::from_min_size(row.left_top() + vec2(0.0, 15.0), vec2(3.0, ROW - 30.0)), 1.5, alpha(c.accent, a));
@@ -409,6 +421,8 @@ pub fn search(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, run: bool) {
             hit = true;
             go = Some(i);
         }
+        let a = nth(a, i - first);
+        let row = row.translate(vec2(0.0, (1.0 - a) * 8.0));
         let ir = Rect::from_center_size(pos2(row.left() + 32.0, row.center().y), Vec2::splat(34.0));
         match &h.icon {
             Ok(k) => overlay::win_icon(ctx, &clip, ir, k, &h.title, a),
@@ -446,125 +460,15 @@ pub fn search(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, run: bool) {
     }
 }
 
-// ----------------------------------------------------------------- app grid
-
-pub fn apps(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
-    const COLS: usize = 7;
-    const ROWS: usize = 5;
-    let (mut q, mut sel, all) = {
-        let s = shared::get();
-        (s.query.clone(), s.sel, s.apps.clone())
-    };
-    let scr = ctx.screen_rect();
-    let a = enter(age, 0.2);
-    let pa = ui.painter().clone();
-    pa.rect_filled(scr, 0.0, Color32::from_black_alpha((214.0 * a) as u8));
-    let w = |v: f32| Color32::WHITE.gamma_multiply(v * a);
-    let box_ = Rect::from_center_size(pos2(scr.center().x, 58.0), vec2(360.0, 40.0));
-    pa.rect(box_, CornerRadius::same(20), w(0.1), Stroke::new(1.0_f32, w(0.16)), egui::StrokeKind::Inside); // pill
-    theme::icon(&pa, box_.left_center() + vec2(22.0, 0.0), ic::SEARCH, 14.0, w(0.6));
-    let e = egui::TextEdit::singleline(&mut q).id(Id::new("gq")).frame(false).font(reg(14.0)).text_color(Color32::WHITE).hint_text(egui::RichText::new(tr("Cari aplikasi", "Search apps")).color(Color32::from_white_alpha(170))).vertical_align(egui::Align::Center);
-    let res = ui.put(Rect::from_min_max(box_.min + vec2(40.0, 4.0), box_.max - vec2(14.0, 4.0)), e);
-    res.request_focus();
-    if res.changed() {
-        sel = 0;
-    }
-    let low = q.trim().to_lowercase();
-    let mut list: Vec<(f32, &crate::icons::App)> = all.iter().filter(|a| a.kind != "Tool" || !low.is_empty()).map(|a| (if low.is_empty() { 1.0 } else { score(&a.name, &low) }, a)).filter(|x| x.0 > 0.0).collect();
-    if !low.is_empty() {
-        list.sort_by(|x, y| y.0.total_cmp(&x.0));
-    }
-    let n = list.len();
-    let per = COLS * ROWS;
-    let (mut go, mut quit) = (None, false);
-    ctx.input(|i| {
-        let mut d = 0i32;
-        if i.key_pressed(Key::ArrowRight) { d = 1 }
-        if i.key_pressed(Key::ArrowLeft) { d = -1 }
-        if i.key_pressed(Key::ArrowDown) { d = COLS as i32 }
-        if i.key_pressed(Key::ArrowUp) { d = -(COLS as i32) }
-        if i.key_pressed(Key::PageDown) || i.raw_scroll_delta.y < 0.0 { d = per as i32 }
-        if i.key_pressed(Key::PageUp) || i.raw_scroll_delta.y > 0.0 { d = -(per as i32) }
-        if n > 0 {
-            sel = (sel as i32 + d).clamp(0, n as i32 - 1) as usize;
-            if i.key_pressed(Key::Enter) { go = Some(sel) }
-        }
-        quit = i.key_pressed(Key::Escape);
-    });
-    let pages = n.div_ceil(per).max(1);
-    let page = sel / per;
-    let slide = motion::value(ctx, Id::new("page"), page as f32, 0.34, 0.95, age < 0.05);
-    let area = Rect::from_min_max(pos2(scr.left() + 90.0, 112.0), pos2(scr.right() - 90.0, scr.bottom() - 74.0));
-    let cell = vec2(area.width() / COLS as f32, area.height() / ROWS as f32);
-    let size = (cell.y * 0.52).min(70.0);
-    let mut hit = false;
-    for (i, (_, app)) in list.iter().enumerate() {
-        let off = (i / per) as f32 - slide;
-        if off.abs() >= 1.0 {
-            continue;
-        }
-        let k = i % per;
-        let q = area.min + vec2(((k % COLS) as f32 + 0.5) * cell.x + off * scr.width(), ((k / COLS) as f32 + 0.5) * cell.y);
-        let r = Rect::from_center_size(q, cell - vec2(16.0, 8.0));
-        let res = ui.interact(r, Id::new(("app", i)), Sense::click());
-        if res.clicked() {
-            hit = true;
-            go = Some(i);
-        }
-        if i == sel && !low.is_empty() || res.hovered() || i == sel && sel != 0 {
-            pa.rect_filled(r, CornerRadius::same(18), w(if res.hovered() { 0.13 } else { 0.09 }));
-        }
-        let s = size * (0.9 + 0.1 * a);
-        overlay::win_icon(ctx, &pa, Rect::from_center_size(q - vec2(0.0, 12.0), Vec2::splat(s)), &app.target, &app.name, a);
-        theme::text(&pa, q + vec2(0.0, size / 2.0 + 6.0), Align2::CENTER_CENTER, &app.name, reg(12.0), w(0.95), cell.x - 26.0);
-    }
-    if n == 0 {
-        pa.text(area.center(), Align2::CENTER_CENTER, if all.is_empty() { tr("Memuat daftar aplikasi…", "Loading the app list…") } else { tr("Tidak ada aplikasi dengan nama itu", "No app with that name") }, reg(16.0), w(0.7));
-    }
-    for d in 0..pages {
-        let q = pos2(scr.center().x + (d as f32 - (pages - 1) as f32 / 2.0) * 18.0, scr.bottom() - 44.0);
-        pa.circle_filled(q, if d == page { 4.5 } else { 3.5 }, w(if d == page { 1.0 } else { 0.35 }));
-        if ui.interact(Rect::from_center_size(q, Vec2::splat(18.0)), Id::new(("dot", d)), Sense::click()).clicked() {
-            hit = true;
-            sel = d * per;
-        }
-    }
-    for (on, x, g, to) in [(page > 0, scr.left() + 44.0, ic::LEFT, page.wrapping_sub(1)), (page + 1 < pages, scr.right() - 44.0, ic::RIGHT, page + 1)] {
-        if on {
-            let r = Rect::from_center_size(pos2(x, scr.center().y), Vec2::splat(44.0));
-            let res = ui.interact(r, Id::new(("arrow", g)), Sense::click());
-            pa.circle_filled(r.center(), 22.0, w(if res.hovered() { 0.22 } else { 0.1 }));
-            theme::icon(&pa, r.center(), g, 15.0, w(1.0));
-            if res.clicked() {
-                hit = true;
-                sel = to * per;
-            }
-        }
-    }
-    if !hit && ctx.input(|i| i.pointer.primary_clicked()) && !box_.contains(ctx.pointer_latest_pos().unwrap_or_default()) {
-        quit = true;
-    }
-    {
-        let mut s = shared::get();
-        s.query = q;
-        s.sel = sel;
-    }
-    if let Some((_, app)) = go.and_then(|i| list.get(i)) {
-        run_hit(&app_hit(app, 0.0), false);
-    } else if quit {
-        shared::dismiss(true);
-    }
-}
-
 // ---------------------------------------------------------------- clipboard
 
-pub fn clips(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
+pub fn clips(ctx: &egui::Context, ui: &mut egui::Ui) {
     let (mut q, mut sel, all) = {
         let s = shared::get();
         (s.query.clone(), s.sel, s.clips.clone())
     };
     let scr = ctx.screen_rect();
-    let a = enter(age, 0.14);
+    let a = enter();
     let c = pal();
     let pa = ui.painter().clone();
     pa.rect_filled(scr, 0.0, Color32::from_black_alpha((60.0 * a) as u8));
@@ -604,6 +508,8 @@ pub fn clips(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
             hit = true;
             go = Some(k);
         }
+        let a = nth(a, k - first);
+        let row = row.translate(vec2(0.0, (1.0 - a) * 8.0));
         if k == sel || res.hovered() {
             clip.rect_filled(row, 10.0, alpha(if k == sel { c.raised } else { c.shell_card }, a));
         }

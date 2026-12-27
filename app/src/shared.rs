@@ -30,6 +30,8 @@ pub enum Ov {
     Capture,
     Draw,
     Zoom,
+    /// what is running, opened by the arrow in the Dock
+    Tray,
 }
 
 #[derive(Clone, Debug)]
@@ -37,6 +39,22 @@ pub enum Hud {
     Badge(String),
     Desktop(usize, usize),
     Volume(u32, bool),
+    /// a new notification
+    Note(crate::notify::Note),
+    /// the song that has just begun
+    Song,
+    /// the charger came or went
+    Charge(u8, bool),
+}
+impl Hud {
+    /// How long it stays.
+    pub fn time(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(match self { Hud::Note(_) => 4200, Hud::Song => 3000, Hud::Charge(..) => 2600, _ => 1500 })
+    }
+    /// Worth covering a film or a game for a moment: only what the user has just done.
+    pub fn urgent(&self) -> bool {
+        !matches!(self, Hud::Note(_) | Hud::Song | Hud::Charge(..))
+    }
 }
 
 #[derive(Clone)]
@@ -104,6 +122,12 @@ pub struct Shared {
     /// 0 saver, 1 balanced, 2 performance
     pub power: Option<u8>,
     pub media: Option<Media>,
+    /// the microphone is muted; None = there is none
+    pub mic: Option<bool>,
+    /// the screen may not go dark
+    pub awake: bool,
+    /// when it rings, and how many seconds it was set to
+    pub timer: Option<(Instant, u32)>,
     pub clips: Vec<ClipEntry>,
     pub shelf: Vec<std::path::PathBuf>,
     pub paused: bool,
@@ -153,6 +177,9 @@ pub fn init(cfg: Config) {
         ssid: String::new(),
         power: None,
         media: None,
+        mic: None,
+        awake: false,
+        timer: None,
         clips: vec![],
         shelf: vec![],
         paused: false,
@@ -230,6 +257,12 @@ impl Shared {
     }
 }
 
+/// Pictures for checks and the README: made-up windows, and our own wallpaper.
+pub static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn is_demo() -> bool {
+    DEMO.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Close the overlay and give the focus back (unless something else takes it).
 pub fn dismiss(refocus: bool) {
     close_overlay(refocus, true);
@@ -239,8 +272,9 @@ pub fn dismiss_now(refocus: bool) {
     close_overlay(refocus, false);
 }
 fn close_overlay(refocus: bool, fade: bool) {
-    let (before, leaving) = {
+    let (before, leaving, tray) = {
         let mut s = get();
+        let tray = s.ov == Some(Ov::Tray);
         if let Some(o) = s.ov {
             // the Alt+Tab list always takes its moment, or it would only flash
             let can = fade && (crate::motion::small() || o == Ov::Switcher) && crate::fx::placed() && !matches!(o, Ov::Capture | Ov::Draw | Ov::Zoom);
@@ -250,7 +284,7 @@ fn close_overlay(refocus: bool, fade: bool) {
             s.front = s.before;
         }
         s.close();
-        (s.before, s.leaving.is_some())
+        (s.before, s.leaving.is_some(), tray)
     };
     if !crate::fx::active() && !leaving {
         crate::fx::place(false);
@@ -259,6 +293,9 @@ fn close_overlay(refocus: bool, fade: bool) {
         p::activate(before);
     }
     crate::pulse::repaint(crate::OVERLAY_ID);
+    if tray {
+        crate::pulse::repaint(crate::DOCK_ID);
+    }
 }
 
 /// Change settings: save, then tell every part that depends on them.

@@ -4,7 +4,7 @@
 use crate::config::{Config, PinnedApp};
 use crate::platform::{self as p};
 use crate::shared;
-use crate::motion::{self, Spring};
+use crate::motion::{self, Feel, Spring};
 use crate::theme::{self, alpha, ic, pal, semi, tr};
 use crate::wm::{self, Action, Win};
 use crate::{fx, overlay};
@@ -24,6 +24,8 @@ pub enum Kind {
     Launcher,
     Pin(PinnedApp),
     Run,
+    /// the arrow: what is running
+    Tray,
     Settings,
     Trash,
 }
@@ -97,7 +99,10 @@ pub fn items(cfg: &Config, wins: &[Win], cur: usize) -> Vec<Item> {
         }
     }
     out.extend(groups);
-    out.push(Item { kind: Kind::Settings, name: tr("Pengaturan LaneKit", "LaneKit settings").into(), icon: "@settings".into(), wins: vec![], split: true });
+    if cfg.show_running {
+        out.push(Item { kind: Kind::Tray, name: tr("Yang sedang berjalan", "What is running").into(), icon: String::new(), wins: vec![], split: true });
+    }
+    out.push(Item { kind: Kind::Settings, name: tr("Pengaturan LaneKit", "LaneKit settings").into(), icon: "@settings".into(), wins: vec![], split: !cfg.show_running });
     if cfg.show_trash {
         out.push(Item { kind: Kind::Trash, name: tr("Tempat sampah", "Recycle Bin").into(), icon: String::new(), wins: vec![], split: false });
     }
@@ -107,6 +112,7 @@ pub fn items(cfg: &Config, wins: &[Win], cur: usize) -> Vec<Item> {
 fn click(i: &Item) {
     match &i.kind {
         Kind::Launcher => wm::send(Action::AppGrid),
+        Kind::Tray => wm::send(Action::Tray),
         Kind::Settings => wm::send(Action::Settings),
         Kind::Trash => { p::launch_with("shell:RecycleBinFolder", ""); }
         Kind::Pin(a) if i.wins.is_empty() => {
@@ -136,7 +142,7 @@ pub fn activate_nth(n: usize) {
         let s = shared::get();
         items(&s.cfg, &s.wins, s.desktops.0)
     };
-    if let Some(i) = l.iter().filter(|i| !matches!(i.kind, Kind::Launcher)).nth(n) {
+    if let Some(i) = l.iter().filter(|i| !matches!(i.kind, Kind::Launcher | Kind::Tray)).nth(n) {
         click(i);
     }
 }
@@ -152,6 +158,8 @@ struct Anim {
     shown: Spring,
     last: f64,
     mag: Spring,
+    /// the arrow: 0 points up, 1 points down
+    turn: Spring,
     /// the pointer at the last picture
     at: (i32, i32),
     pass: Option<bool>,
@@ -165,9 +173,9 @@ static AN: Mutex<Option<Anim>> = Mutex::new(None);
 /// `demo` puts the pointer over an icon and skips everything that touches the desktop.
 pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     let live = demo.is_none();
-    let (cfg, wins, cur, fg, show, full) = {
+    let (cfg, wins, cur, fg, show, full, running) = {
         let s = shared::get();
-        (s.cfg.clone(), s.wins.clone(), s.desktops.0, s.foreground, s.dock.show, s.trash)
+        (s.cfg.clone(), s.wins.clone(), s.desktops.0, s.foreground, s.dock.show, s.trash, s.ov == Some(shared::Ov::Tray))
     };
     let mut guard = AN.lock().unwrap();
     let an = guard.get_or_insert_with(Anim::default);
@@ -192,10 +200,12 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
         if show && an.shown == Spring::at(0.0) {
             an.shown.v = 3.0;
         }
-        an.shown.to(up, 0.34 * cfg.motion(), if show { 0.74 } else { 1.0 }, dt);
+        if show { an.shown.hop(up, dt) } else { an.shown.go(up, Feel::Normal, dt) }
     } else {
-        an.shown = Spring::at(1.0);
+        an.shown = Spring::at(motion::filmed());
     }
+    let turned = running as u8 as f32;
+    if live { an.turn.go(turned, Feel::Normal, dt) } else { an.turn = Spring::at(turned * motion::enter()) }
     let out = an.shown.x;
     // ---- layout along the Dock
     let len = if side { scr.height() } else { scr.width() };
@@ -224,7 +234,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     let menu_open = an.menu.is_some();
     let goal = if near && !menu_open && cfg.magnification { 1.0 } else { 0.0 };
     if live {
-        an.mag.to(goal, 0.2 * cfg.motion(), 0.9, dt);
+        an.mag.go(goal, Feel::Quick, dt);
     } else {
         an.mag = Spring::at(goal);
     }
@@ -287,6 +297,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
                 }
                 Kind::Trash => theme::art(&pa, r, if full { "sampah_isi" } else { "sampah" }, 1.0),
                 Kind::Settings => theme::art(&pa, r, "setelan", 1.0),
+                Kind::Tray => arrow(&pa, r, an.turn.x, match cfg.dock_position.as_str() { "left" => vec2(1.0, 0.0), "right" => vec2(-1.0, 0.0), _ => vec2(0.0, -1.0) }),
                 _ => match generic(&it.icon).filter(|_| cfg.generic_icons || it.icon.starts_with('@')) {
                     Some(art) => theme::art(&pa, r, art, dim),
                     None => overlay::win_icon(ctx, &pa, r, &it.icon, &it.name, dim),
@@ -308,6 +319,9 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
             let o = ctx.input(|i| i.viewport().inner_rect).map(|r| r.min.to_vec2()).unwrap_or_default();
             let rest = rect(centers[i] - size * 0.45, size * 0.9, EDGE + 11.0 + hide, size * 0.9).translate(o);
             let at = p::Rect { l: (rest.left() * ppp) as i32, t: (rest.top() * ppp) as i32, r: (rest.right() * ppp) as i32, b: (rest.bottom() * ppp) as i32 };
+            if live && it.kind == Kind::Tray {
+                *crate::tray::ARROW.lock().unwrap() = at;
+            }
             slots.insert(-1 - i as isize, at); // by place, for `--cmd state`
             for w in &it.wins {
                 slots.insert(w.hwnd, at);
@@ -334,7 +348,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
                     p::launch_with(&a.command, "");
                 }
             }
-            if res.secondary_clicked() && !matches!(it.kind, Kind::Launcher | Kind::Settings) {
+            if res.secondary_clicked() && !matches!(it.kind, Kind::Launcher | Kind::Settings | Kind::Tray) {
                 an.menu = Some(i);
             }
             // drag a pinned icon to a new place
@@ -359,7 +373,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
                 }
             }
         }
-        if let Some((i, r)) = hovered.filter(|_| an.menu.is_none() && an.drag.is_none()) {
+        if let Some((i, r)) = hovered.filter(|h| an.menu.is_none() && an.drag.is_none() && !(running && list[h.0].kind == Kind::Tray)) {
             let g = pa.layout_no_wrap(list[i].name.chars().take(46).collect(), semi(12.0), c.text);
             let s = g.size() + vec2(20.0, 10.0);
             let q = if !side { pos2(r.center().x, r.top() - 10.0 - s.y / 2.0) } else if right { pos2(r.left() - 10.0 - s.x / 2.0, r.center().y) } else { pos2(r.right() + 10.0 + s.x / 2.0, r.center().y) };
@@ -400,7 +414,11 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
         an.pass = Some(pass);
         p::click_through(hwnd, pass);
     }
-    let moving = !an.shown.still(up) || !an.mag.still(goal);
+    if hwnd != 0 && !pass && hover && ctx.input(|i| i.pointer.latest_pos()).is_none() {
+        p::tell_pointer(hwnd);
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+    }
+    let moving = !an.turn.still(turned) || !an.shown.still(up) || !an.mag.still(goal);
     if moving || an.drag.is_some() {
         ctx.request_repaint();
     } else if hover || an.mag.x > 0.0 || menu_open {
@@ -419,6 +437,17 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
         }
         ctx.request_repaint();
     }
+}
+
+/// A quiet round button with an arrow that turns over while its list is open.
+fn arrow(pa: &egui::Painter, r: Rect, turn: f32, away: Vec2) {
+    let c = pal();
+    let k = r.width();
+    pa.rect(r.shrink(k * 0.07), k * 0.26, alpha(c.text, 0.09 + 0.09 * turn), Stroke::new(1.0_f32, alpha(c.text, 0.10)), egui::StrokeKind::Inside);
+    // the tip travels from one side to the other, the ends the opposite way
+    let (side, tip) = (vec2(-away.y, away.x) * k * 0.17, away * k * 0.09 * (1.0 - 2.0 * turn));
+    let m = r.center();
+    pa.add(egui::Shape::line(vec![m - side - tip, m + tip, m + side - tip], Stroke::new(k * 0.062, alpha(c.text, 0.92))));
 }
 
 fn menu(ctx: &egui::Context, an: &mut Anim, cfg: &Config, list: &[Item], pos: &[f32], bar: Rect, side: bool) {

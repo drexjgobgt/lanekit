@@ -2,7 +2,7 @@
 //! pictures); a folder of your own can be added. Also the picker.
 
 use crate::shared;
-use crate::motion::{self, enter};
+use crate::motion::{self, enter, Feel};
 use crate::theme::{self, pal, semi, tr};
 use crate::{fx, platform as p};
 use egui::{pos2, vec2, Align2, Color32, ColorImage, CornerRadius, Rect, Stroke, TextureHandle};
@@ -12,20 +12,21 @@ use std::sync::Mutex;
 
 struct Scene {
     name: &'static str,
+    en: &'static str,
     /// sky top, sky bottom, sun, far ridge, near ridge, water
     c: [u32; 6],
     sun: (f32, f32),
     seed: f32,
 }
 const SCENES: &[Scene] = &[
-    Scene { name: "Danau Pagi", c: [0x9CC3CF, 0xF1E3D3, 0xFFF6DC, 0xA9C3CE, 0x2E4F50, 0x5E9AA3], sun: (0.5, 0.47), seed: 1.3 },
-    Scene { name: "Senja Merah", c: [0x2B1B4D, 0xF27A54, 0xFFE0A3, 0x7A3F6D, 0x1C1030, 0x6B2F55], sun: (0.66, 0.55), seed: 4.1 },
-    Scene { name: "Malam Aurora", c: [0x050B1F, 0x0F4C5C, 0x7CFFCB, 0x123A4A, 0x040A14, 0x0B2F3D], sun: (0.35, 0.3), seed: 7.7 },
-    Scene { name: "Gurun Emas", c: [0x3F6C93, 0xF7D9A1, 0xFFF3CF, 0xD99C5B, 0x7A4423, 0xC98B52], sun: (0.74, 0.38), seed: 2.9 },
-    Scene { name: "Kabut Pinus", c: [0x86A39C, 0xE0E8DF, 0xFFFFFF, 0x8FAFA5, 0x1D3730, 0x6F9489], sun: (0.42, 0.33), seed: 9.4 },
-    Scene { name: "Biru Kutub", c: [0x10305E, 0x9FD0F2, 0xFFFFFF, 0x7FB0DC, 0x123157, 0x2F6CA6], sun: (0.58, 0.44), seed: 5.6 },
-    Scene { name: "Sakura", c: [0x6B3E75, 0xFBC7D4, 0xFFF1E6, 0xC687AB, 0x40204D, 0xA76796], sun: (0.3, 0.46), seed: 3.2 },
-    Scene { name: "Bara", c: [0x120608, 0x8C2A1C, 0xFFB45E, 0x54181A, 0x0B0305, 0x3C1014], sun: (0.5, 0.58), seed: 8.8 },
+    Scene { name: "Danau Pagi", en: "Morning Lake", c: [0x9CC3CF, 0xF1E3D3, 0xFFF6DC, 0xA9C3CE, 0x2E4F50, 0x5E9AA3], sun: (0.5, 0.47), seed: 1.3 },
+    Scene { name: "Senja Merah", en: "Red Dusk", c: [0x2B1B4D, 0xF27A54, 0xFFE0A3, 0x7A3F6D, 0x1C1030, 0x6B2F55], sun: (0.66, 0.55), seed: 4.1 },
+    Scene { name: "Malam Aurora", en: "Aurora Night", c: [0x050B1F, 0x0F4C5C, 0x7CFFCB, 0x123A4A, 0x040A14, 0x0B2F3D], sun: (0.35, 0.3), seed: 7.7 },
+    Scene { name: "Gurun Emas", en: "Golden Desert", c: [0x3F6C93, 0xF7D9A1, 0xFFF3CF, 0xD99C5B, 0x7A4423, 0xC98B52], sun: (0.74, 0.38), seed: 2.9 },
+    Scene { name: "Kabut Pinus", en: "Pine Mist", c: [0x86A39C, 0xE0E8DF, 0xFFFFFF, 0x8FAFA5, 0x1D3730, 0x6F9489], sun: (0.42, 0.33), seed: 9.4 },
+    Scene { name: "Biru Kutub", en: "Polar Blue", c: [0x10305E, 0x9FD0F2, 0xFFFFFF, 0x7FB0DC, 0x123157, 0x2F6CA6], sun: (0.58, 0.44), seed: 5.6 },
+    Scene { name: "Sakura", en: "Sakura", c: [0x6B3E75, 0xFBC7D4, 0xFFF1E6, 0xC687AB, 0x40204D, 0xA76796], sun: (0.3, 0.46), seed: 3.2 },
+    Scene { name: "Bara", en: "Embers", c: [0x120608, 0x8C2A1C, 0xFFB45E, 0x54181A, 0x0B0305, 0x3C1014], sun: (0.5, 0.58), seed: 8.8 },
 ];
 
 /// Paint built-in landscape `i`.
@@ -85,9 +86,18 @@ pub enum Item {
     File(PathBuf),
 }
 impl Item {
+    /// What is shown, in the language of the app.
     pub fn name(&self) -> String {
         match self {
-            Item::Anime(i) => crate::anime::NAMES[*i].into(),
+            Item::Anime(i) => tr(crate::anime::NAMES[*i].0, crate::anime::NAMES[*i].1).into(),
+            Item::Scene(i) => tr(SCENES[*i].name, SCENES[*i].en).into(),
+            Item::File(_) => self.key(),
+        }
+    }
+    /// What is saved: it stays the same in every language.
+    pub fn key(&self) -> String {
+        match self {
+            Item::Anime(i) => crate::anime::NAMES[*i].0.into(),
             Item::Scene(i) => SCENES[*i].name.into(),
             Item::File(p) => p.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
         }
@@ -156,11 +166,36 @@ pub fn drop_thumbs() {
 }
 
 static DESK: Mutex<Option<Option<TextureHandle>>> = Mutex::new(None);
+static SOFT: Mutex<Option<Option<TextureHandle>>> = Mutex::new(None);
+/// The desktop's picture out of focus, for behind the app list. Small: 0.5 MB.
+pub fn soft(ctx: &egui::Context) -> Option<TextureHandle> {
+    let mut g = SOFT.lock().unwrap();
+    if let Some(t) = g.as_ref() {
+        return t.clone();
+    }
+    *g = Some(None);
+    let (ctx, vp, demo) = (ctx.clone(), ctx.viewport_id(), crate::shared::is_demo());
+    std::thread::spawn(move || {
+        let img = if demo { crate::anime::paint(0, 160, 90) } else { load(std::path::Path::new(&p::desktop_wallpaper()), 160).unwrap_or_else(|| scene(0, 160, 90)) };
+        let [w, h] = img.size;
+        let rgb = image::RgbImage::from_fn(w as u32, h as u32, |x, y| { let c = img.pixels[y as usize * w + x as usize]; image::Rgb([c.r(), c.g(), c.b()]) });
+        let big = image::imageops::resize(&image::imageops::blur(&rgb, 5.0), 480, (480 * h / w.max(1)).max(1) as u32, image::imageops::FilterType::CatmullRom);
+        let i = ColorImage::from_rgb([big.width() as usize, big.height() as usize], &big);
+        let t = ctx.load_texture("soft", i, egui::TextureOptions::LINEAR);
+        *SOFT.lock().unwrap() = Some(Some(t));
+        crate::repaint_live(&ctx, vp);
+    });
+    None
+}
 pub fn forget() {
+    *SOFT.lock().unwrap() = None;
     *DESK.lock().unwrap() = None;
 }
 /// The picture that is on the desktop now.
 pub fn current(ctx: &egui::Context) -> Option<TextureHandle> {
+    if crate::shared::is_demo() {
+        return thumb(ctx, &Item::Anime(0), 1600);
+    }
     let mut g = DESK.lock().unwrap();
     if let Some(t) = g.as_ref() {
         return t.clone();
@@ -214,7 +249,7 @@ pub fn set(i: usize) {
     match r {
         Ok(()) => {
             let mut c = shared::get().cfg.clone();
-            c.current_wallpaper = it.name();
+            c.current_wallpaper = it.key();
             shared::apply(&c);
             shared::log('i', format!("wallpaper: {}", it.name()));
         }
@@ -236,7 +271,7 @@ pub fn step(random: bool) {
     rescan();
     let lib = library();
     let cur = shared::get().cfg.current_wallpaper.clone();
-    let i = lib.iter().position(|x| x.name() == cur).unwrap_or(lib.len() - 1);
+    let i = lib.iter().position(|x| x.key() == cur).unwrap_or(lib.len() - 1);
     let n = lib.len();
     let next = if random {
         let r = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() as usize / 100).unwrap_or(0);
@@ -259,7 +294,7 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     };
     let scr = ctx.screen_rect();
     let pa = ui.painter().clone();
-    let a = enter(age, 0.22);
+    let a = enter();
     pa.rect_filled(scr, 0.0, Color32::from_black_alpha((205.0 * a) as u8));
     let n = lib.len() as i32;
     let cols = if style == "grid" { 5 } else if style == "hex" { 6 } else { 1 };
@@ -280,7 +315,7 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
             new_style = Some(STYLES[(k + 1) % 4].0.to_string());
         }
     });
-    let smooth = motion::value(ctx, egui::Id::new("wall-pos"), sel as f32, 0.3, 0.95, age < 0.05);
+    let smooth = motion::value(ctx, egui::Id::new("wall-pos"), sel as f32, Feel::Normal, age < 0.05);
     let mut order: Vec<usize> = (0..lib.len()).collect();
     if cols == 1 {
         order.sort_by(|x, y| (*y as f32 - smooth).abs().total_cmp(&(*x as f32 - smooth).abs()));
@@ -329,16 +364,22 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         let big = cols == 1;
         let tint = Color32::WHITE.gamma_multiply(a * if on || !big { 1.0 } else { (1.0 - d.abs() * 0.16).max(0.25) });
         let t = thumb(ctx, &lib[i], if big { 960 } else { 320 });
+        let ready = motion::value(ctx, egui::Id::new(("wall-ready", i, big)), t.is_some() as u8 as f32, Feel::Quick, false);
         if poly.is_empty() {
             if big {
-                theme::shadow(&pa, r, 18, 130);
+                theme::shadow(&pa, r, 18, (130.0 * a) as u8);
             }
             match &t {
-                Some(t) => theme::image(&pa, r, t.id(), 14.0, tint, theme::cover_uv(t.size_vec2(), r)),
-                None => { pa.rect_filled(r, 14.0, Color32::from_gray(28)); }
+                Some(t) if ready >= 1.0 => theme::image(&pa, r, t.id(), 14.0, tint, theme::cover_uv(t.size_vec2(), r)),
+                _ => {
+                    pa.rect_filled(r, 14.0, Color32::from_gray(28).gamma_multiply(a));
+                    if let Some(t) = &t {
+                        theme::image(&pa, r, t.id(), 14.0, tint.gamma_multiply(ready), theme::cover_uv(t.size_vec2(), r));
+                    }
+                }
             }
             if on {
-                pa.rect_stroke(r.expand(4.0), CornerRadius::same(18), Stroke::new(2.5_f32, accent), egui::StrokeKind::Inside);
+                pa.rect_stroke(r.expand(4.0), CornerRadius::same(18), Stroke::new(2.5_f32, accent.gamma_multiply(a)), egui::StrokeKind::Inside);
             }
         } else {
             let b = Rect::from_points(&poly);
@@ -354,7 +395,7 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
                 }
                 pa.add(m);
             }
-            pa.add(egui::Shape::closed_line(poly.clone(), Stroke::new(if on { 3.0_f32 } else { 1.0 }, if on { accent } else { Color32::from_white_alpha(40) })));
+            pa.add(egui::Shape::closed_line(poly.clone(), Stroke::new(if on { 3.0_f32 } else { 1.0 }, if on { accent } else { Color32::from_white_alpha(40) }.gamma_multiply(a))));
         }
         let res = ui.interact(r, egui::Id::new(("wall", i)), egui::Sense::click());
         if res.clicked() {
@@ -368,15 +409,15 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     for (k, l) in STYLES {
         let r = Rect::from_min_size(pos2(x, y + 24.0), vec2(90.0, 28.0));
         let on = k == style;
-        pa.rect_filled(r, 14.0, if on { pal().fill } else { Color32::from_white_alpha(22) });
-        pa.text(r.center(), Align2::CENTER_CENTER, l, semi(12.0), Color32::WHITE);
+        pa.rect_filled(r, 14.0, if on { pal().fill } else { Color32::from_white_alpha(22) }.gamma_multiply(a));
+        pa.text(r.center(), Align2::CENTER_CENTER, l, semi(12.0), Color32::WHITE.gamma_multiply(a));
         if ui.interact(r, egui::Id::new(("ws", k)), egui::Sense::click()).clicked() {
             hit = true;
             new_style = Some(k.into());
         }
         x += 96.0;
     }
-    pa.text(pos2(c.x, y + 74.0), Align2::CENTER_CENTER, tr("Panah pilih   ·   Enter pasang   ·   Tab ganti gaya   ·   Esc tutup", "Arrows choose   ·   Enter apply   ·   Tab changes style   ·   Esc closes"), theme::reg(12.0), Color32::from_white_alpha(150));
+    pa.text(pos2(c.x, y + 74.0), Align2::CENTER_CENTER, tr("Panah pilih   ·   Enter pasang   ·   Tab ganti gaya   ·   Esc tutup", "Arrows choose   ·   Enter apply   ·   Tab changes style   ·   Esc closes"), theme::reg(12.0), Color32::from_white_alpha(150).gamma_multiply(a));
     if !hit && !go && ui.input(|i| i.pointer.primary_clicked()) {
         quit = true;
     }

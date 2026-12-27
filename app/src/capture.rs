@@ -245,7 +245,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, ov: Ov) {
                 s.zoom = (s.zoom * 1.18f32.powf(d)).clamp(1.0, 8.0);
                 done |= i.pointer.secondary_clicked();
             });
-            let z = crate::motion::value(ctx, Id::new("zoom"), s.zoom, 0.24, 1.0, false);
+            let z = crate::motion::value(ctx, Id::new("zoom"), s.zoom, crate::motion::Feel::Normal, false);
             // the picture glides so the pointer reaches every corner
             let want = vec2(pointer.x / scr.width(), pointer.y / scr.height());
             s.at += (want - s.at) * 0.35;

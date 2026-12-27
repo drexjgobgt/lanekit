@@ -1,34 +1,85 @@
+<div align="center">
+
+<img src="docs/logo.png" width="112" alt="LaneKit logo">
+
 # LaneKit
 
-Pengganti Dock, bar atas, Alt+Tab, dan Win+Tab untuk Windows 11. Ditulis dengan Rust dan egui, tanpa hak admin, tanpa Electron.
+**A Dock, a Notch, Mission Control and a better Alt+Tab for Windows 11.**
 
-![Dock LaneKit](docs/gambar/dock.png)
+One native program written in Rust. No Electron, no admin rights, no account.
 
-## Fitur
+[![Windows 11](https://img.shields.io/badge/Windows-11-2340F0?style=flat-square)](#requirements)
+[![Rust](https://img.shields.io/badge/Rust-2021-B7410E?style=flat-square&logo=rust&logoColor=white)](app/Cargo.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3FA66A?style=flat-square)](LICENSE)
+[![Last commit](https://img.shields.io/github/last-commit/drexjgobgt/lanekit?style=flat-square&color=5B6B8C)](https://github.com/drexjgobgt/lanekit/commits/main)
 
-- **Dock** dengan pembesaran, titik status, geser urutan, dan sembunyi otomatis saat tertutup jendela.
-- **Notch dan Control Center**: jam, baterai, Wi-Fi, Bluetooth, volume, kecerahan, musik, dan notifikasi.
-- **Alt+Tab dan Win+Tab** milik LaneKit. Tampilan bawaan Windows kembali saat LaneKit ditutup.
-- **Desktop virtual, Mission Control, dan snap jendela** dengan animasi.
-- **Pencarian** aplikasi, jendela, setelan, dan hitungan dalam satu kotak.
-- **Alat**: tangkap layar dengan OCR, riwayat clipboard, coret layar, zoom, remap tombol, makro.
-- **Wallpaper**: 14 pemandangan yang dilukis oleh kode, plus folder gambar sendiri.
+[Features](#features) · [Install](#install) · [Shortcuts](#shortcuts) · [Performance](#performance) · [Privacy](#privacy-and-safety) · [Contributing](#contributing)
 
-| Control Center | Pengaturan |
+<img src="docs/images/hero.gif" width="860" alt="Alt+Tab, Control Center and Mission Control in LaneKit">
+
+</div>
+
+## Features
+
+| | |
 |---|---|
-| ![Control Center](docs/gambar/panel.png) | ![Pengaturan](docs/gambar/settings.png) |
+| **Dock** | Magnification, running dots, drag to reorder, pinned apps. Hides when a window covers it. |
+| **Notch** | Clock, battery, desktops and live messages for music, charging, timers and notifications. It grows only as wide as it needs to. |
+| **Control Center** | Tiles you arrange yourself, with sound per app, speaker choice, power modes, timers and a file shelf. |
+| **Alt+Tab and Win+Tab** | LaneKit's own switcher and Mission Control. The Windows versions return when you quit. |
+| **Virtual desktops** | Up to nine, with a slide you can reverse halfway. Send windows between them from the keyboard. |
+| **Window snapping** | Halves, quarters and centre with <kbd>Win</kbd> + arrows. Windows glide to their place. |
+| **App list** | Every app over a soft picture of your wallpaper. Kinds, most used first, letters at the side, search as you type. <kbd>Win</kbd> closes it. |
+| **What is running** | The arrow in the Dock lists apps in the background and apps with windows, with the memory each one takes. Open or end them from there. |
+| **Search** | Apps, open windows, settings, folders and sums from one box. |
+| **Tools** | Screen capture with text recognition, clipboard history, drawing on screen, zoom, key remaps and macros. |
+| **Wallpapers** | 14 scenes painted by code, six of them anime skies, plus your own folder. |
+| **Themes** | 15 colour themes, light and dark, three icon styles. |
+| **Two languages** | English and Indonesian. Switch in Settings, no restart. |
 
-| Pencarian | Alt+Tab |
-|---|---|
-| ![Pencarian](docs/gambar/search.png) | ![Alt+Tab](docs/gambar/switcher.png) |
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/mission.png" alt="Mission Control"><br><sub><b>Mission Control</b>: every window and desktop at a glance</sub></td>
+    <td width="50%"><img src="docs/images/panel.png" alt="Control Center"><br><sub><b>Control Center</b>: opens from the Notch</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/apps.png" alt="App list"><br><sub><b>App list</b>: all apps by kind, letter or use</sub></td>
+    <td><img src="docs/images/running.png" alt="What is running"><br><sub><b>What is running</b>: opens from the arrow in the Dock</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/search.png" alt="Search"><br><sub><b>Search</b>: apps, windows, settings and sums</sub></td>
+    <td><img src="docs/images/settings.png" alt="Settings"><br><sub><b>Settings</b>: nearly everything can be changed</sub></td>
+  </tr>
+</table>
 
-Enam wallpaper bergaya anime, semuanya buatan sendiri di [`anime.rs`](app/src/anime.rs):
+<img src="docs/images/dock.png" alt="The LaneKit Dock">
 
-![Wallpaper bergaya anime](docs/gambar/langit.png)
+### Make the Control Center yours
 
-## Memasang
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/arrange.png" alt="Arranging the Control Center"><br><sub><b>Arrange</b>: drag, resize, add and remove</sub></td>
+    <td width="50%"><img src="docs/images/sound.png" alt="Sound page"><br><sub><b>Sound</b>: pick a speaker, set each app</sub></td>
+  </tr>
+</table>
 
-Belum ada unduhan siap pakai. Bangun sendiri di Windows 11 dengan [Rust](https://rustup.rs) dan Visual Studio Build Tools (C++):
+- **23 tiles and sliders.** Click the pencil, then drag to reorder. One click brings the first arrangement back.
+- **Pages open out of their tile.** Sound, power mode, timer and power each have one, and go back into the tile they came from.
+- **Notch or island.** Choose the shape, the width, and what stands on the left and right.
+- **Scroll on the Notch** for the volume or the next desktop. Middle click plays or pauses.
+- **Messages where you look.** A new song, a charger or a notification shows in the Notch. Each kind can be turned off.
+
+## Install
+
+There is no download yet, so build it from source. It takes a few minutes the first time.
+
+### Requirements
+
+- Windows 11
+- [Rust](https://rustup.rs) (stable)
+- [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the C++ workload
+
+### Build and run
 
 ```powershell
 git clone https://github.com/drexjgobgt/lanekit
@@ -37,78 +88,98 @@ cargo build --release
 .\target\release\lanekit.exe
 ```
 
-Setelan disimpan di `%APPDATA%\LaneKit\config.json`. Untuk keluar, klik tombol daya di kiri bawah Pengaturan atau jalankan `lanekit.exe --cmd quit`.
+To start it with Windows, turn on **Settings → System & Log → Start at sign-in**. To quit, use the power button at the bottom of Settings, or run `lanekit.exe --cmd quit`.
 
-## Pintasan utama
+## Shortcuts
 
-| Tombol | Fungsi |
+| Keys | Action |
 |---|---|
-| `Alt+Tab` | Pindah jendela di desktop ini |
-| `Win+Tab` | Mission Control |
-| `Alt+Space` | Pencarian |
-| `Alt+G` | App Grid |
-| `Alt+B` / `Alt+N` | Control Center / notifikasi |
-| `Win+panah` | Snap jendela |
-| `Alt+1` sampai `Alt+9` | Pindah desktop |
-| `Alt+Shift+1` sampai `9` | Kirim jendela ke desktop lain |
-| `Shift+Win+W` | Pilih wallpaper |
-| `Win+/` | Daftar semua pintasan |
+| <kbd>Alt</kbd> + <kbd>Tab</kbd> | Switch windows on this desktop |
+| <kbd>Win</kbd> + <kbd>Tab</kbd> | Mission Control |
+| <kbd>Alt</kbd> + <kbd>Space</kbd> | Search |
+| <kbd>Alt</kbd> + <kbd>G</kbd> | App list |
+| <kbd>Win</kbd> | Show the Dock, or close whatever is open |
+| <kbd>Win</kbd> + <kbd>B</kbd> | What is running |
+| <kbd>Alt</kbd> + <kbd>B</kbd> / <kbd>Alt</kbd> + <kbd>N</kbd> | Control Center / notifications |
+| <kbd>Win</kbd> + arrows | Snap a window |
+| <kbd>Alt</kbd> + <kbd>1</kbd>…<kbd>9</kbd> | Go to a desktop |
+| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd>…<kbd>9</kbd> | Send a window to a desktop |
+| <kbd>Shift</kbd> + <kbd>Win</kbd> + <kbd>W</kbd> | Pick a wallpaper |
+| <kbd>Win</kbd> + <kbd>/</kbd> | Show all shortcuts |
 
-Hampir semuanya bisa diubah di Pengaturan.
+Most of them can be changed in Settings.
 
-## Yang diubah di Windows
+## Performance
 
-LaneKit bisa menyembunyikan taskbar dan mengambil alih gestur touchpad. Setelan aslinya dicatat dulu. Proses penjaga mengembalikannya, juga saat LaneKit mati paksa.
+Measured from outside the app on an Intel i5-1235U laptop with a 60 Hz screen, on the release build.
 
-LaneKit memakai penangkap tombol tingkat rendah untuk pintasan. Tombol tidak dikirim ke mana pun. Untuk mencari bug, LaneKit mengingat 160 kejadian terakhir di memori, hanya Alt, Win, Tab, Shift, Esc, dan panah. Catatan itu baru ditulis ke file kalau diminta lewat `--cmd state`. Riwayat clipboard hanya ada di memori.
-
-## Batasan
-
-- Hanya dicoba di satu PC: Windows 11, satu monitor 1920×1080, skala 125%.
-- Jendela yang berjalan sebagai administrator tetap ditangani Windows.
-- Saat game layar penuh eksklusif, pintasan LaneKit dijeda. Ini bisa dimatikan.
-- Belum diuji: beberapa monitor, gestur touchpad dengan jari asli, layar 120 Hz.
-
-## Hasil ukur
-
-Build rilis di i5-1235U:
-
-| Hal | Hasil |
+| | |
 |---|---|
-| CPU saat diam | 0,32% dari satu inti |
-| Memori private | 57 MB |
-| Alt+Tab sampai daftar terlihat | 156 ms (Windows bawaan 227 ms) |
-| 1.000 urutan Alt+Tab dan Win+Tab acak | 0 salah jendela, 0 panel nyangkut, 0 tampilan Windows |
+| Alt+Tab, key press to first picture | 135 ms |
+| Control Center, command to first movement | 33 ms |
+| Repeated frames in Dock, Control Center, Mission Control and desktop slides | 0 |
+| Desktop slide, time between frames | 16.7 ms median, 20.3 ms worst |
+| Processor use at rest | 0.5 to 0.7 % of one core |
+| Private memory at rest | 57 MB |
+| Size of the program | 11 MB, one file |
 
-## Pengembangan
+Every animation uses one of three springs, follows your input, and can be turned round halfway without a jump. Set **Animations** to *Off* and nothing moves.
+
+## Privacy and safety
+
+- **Your keys stay on your PC.** LaneKit uses a low-level keyboard hook for its shortcuts and sends nothing anywhere. To help find bugs it keeps the last 160 events of <kbd>Alt</kbd>, <kbd>Win</kbd>, <kbd>Tab</kbd>, <kbd>Shift</kbd>, <kbd>Esc</kbd> and the arrow keys in memory. They reach a file only when you run `--cmd state <file>`.
+- **Clipboard history lives in memory** and is gone when you quit.
+- **Windows goes back to how it was.** LaneKit can hide the taskbar and take over touchpad gestures. It notes the original settings first, and a small guardian process restores them even if LaneKit is killed.
+- **Settings** are one file, `%APPDATA%\LaneKit\config.json`.
+
+## Limitations
+
+- Tested on one PC only: Windows 11, a single 1920×1080 monitor at 125 % scale.
+- Windows that run as administrator keep the normal Windows shortcuts.
+- Shortcuts pause while an exclusive full-screen game runs. You can turn this off.
+- The arrow in the Dock opens or ends a background app. An app's own tray menu is not available there, because LaneKit does not reach into Explorer.
+- Choosing a speaker uses a Windows interface that Microsoft has not documented. A Windows update could break it.
+- Not tested yet: several monitors, touchpad gestures with real fingers, 120 Hz screens, switching speakers on a PC with more than one.
+
+## How it is built
+
+| File in `app/src` | What it does |
+|---|---|
+| `switch.rs` | Decides what every Alt+Tab and Win+Tab key press means |
+| `hotkeys.rs` | Keyboard hook and shortcuts |
+| `wm.rs`, `glide.rs` | Virtual desktops, window rules and snapping |
+| `overlay.rs` | Mission Control, Alt+Tab, shortcut list |
+| `apps.rs`, `tray.rs`, `finder.rs` | App list, what is running, search and clipboard |
+| `dock.rs`, `notch.rs`, `control.rs` | Dock, Notch, Control Center |
+| `sound.rs` | Speakers, microphone and volume per app |
+| `motion.rs`, `fx.rs` | The three springs behind every animation, and the full-screen effects |
+| `guard.rs` | The guardian that restores Windows |
+
+The interface is drawn with [egui](https://github.com/emilk/egui). The logo and icons are generated by `tools/ikon` (`npm install`, then `node buat.js`).
+
+## Contributing
+
+Bug reports and pull requests are welcome. Please say which Windows build, scale and monitors you use, because those are the parts tested the least.
 
 ```powershell
 cd app
 cargo test
 ```
 
-Tes langsung ada di `tools/tests`. Tes ini memakai keyboard dan mouse asli, jadi tutup LaneKit dan jangan sentuh PC selama berjalan:
+The live tests in `tools/tests` use the real keyboard and mouse. Close LaneKit first and leave the PC alone while they run:
 
 ```powershell
-.\tools\tests\live.ps1 -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
+.\tools\tests\live.ps1   -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
 .\tools\tests\switch.ps1 -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk -What random -Count 100
+.\tools\tests\baru.ps1   -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
+.\tools\tests\atur.ps1   -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
+.\tools\tests\gerak.ps1  -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
 ```
 
-| File | Isi |
-|---|---|
-| `switch.rs` | Keputusan tombol Alt+Tab dan Win+Tab |
-| `hotkeys.rs` | Penangkap tombol dan pintasan |
-| `wm.rs` | Desktop virtual, snap, aturan jendela |
-| `overlay.rs` | Mission Control, Alt+Tab, daftar pintasan |
-| `dock.rs`, `notch.rs` | Dock, bar atas, Control Center |
-| `guard.rs` | Penjaga yang memulihkan Windows |
+## Credits
 
-Gambar ikon dibuat dari `tools/ikon` (`npm install`, lalu `node buat.js`).
+The look and workflow are inspired by SnapyLane. LaneKit is a separate project. It is not affiliated with SnapyLane and contains none of its code or assets.
 
-## Catatan
+## License
 
-Tampilan dan alurnya terinspirasi SnapyLane. LaneKit proyek terpisah, tidak berafiliasi dengannya, dan tidak memuat kode atau asetnya.
-
-## Lisensi
-
-[MIT](LICENSE). Bebas dipakai, diubah, dan disebarkan selama pemberitahuan hak ciptanya ikut disertakan.
+[MIT](LICENSE)

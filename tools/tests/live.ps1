@@ -14,14 +14,14 @@ try {
 
   $s = State
   # ---- snap with the real keys (Win+arrow)
-  Keys 0x5B, 0x25; Start-Sleep -Milliseconds 250; $l = Frame $A
-  Keys 0x5B, 0x27; Start-Sleep -Milliseconds 250; $r1 = Frame $A
-  Keys 0x5B, 0x26; Start-Sleep -Milliseconds 250; $u = Frame $A
-  Cmd 'snap_left'; Start-Sleep -Milliseconds 250; $l2 = Frame $A
+  Keys 0x5B, 0x25; Start-Sleep -Milliseconds 500; $l = Frame $A
+  Keys 0x5B, 0x27; Start-Sleep -Milliseconds 500; $r1 = Frame $A
+  Keys 0x5B, 0x26; Start-Sleep -Milliseconds 500; $u = Frame $A
+  Cmd 'snap_left'; Start-Sleep -Milliseconds 500; $l2 = Frame $A
   $L = $l2.Split(',') | % { [int]$_ }
   Check 'Win+Left: left half, padding 36/8/8 px like the original' ($L[0] -eq 8 -and $L[1] -eq 36 -and [Math]::Abs($L[2] - 956) -le 2) $l2
   Check 'Win+Left / Win+Right / Win+Up give 3 places' ((@($l, $r1, $u) | sort -Unique).Count -eq 3) "$l | $r1 | $u"
-  Cmd 'snap_right'; Start-Sleep -Milliseconds 250; Cmd 'snap_right'; Start-Sleep -Milliseconds 250; $R = (Frame $A).Split(',') | % { [int]$_ }
+  Cmd 'snap_right'; Start-Sleep -Milliseconds 500; Cmd 'snap_right'; Start-Sleep -Milliseconds 500; $R = (Frame $A).Split(',') | % { [int]$_ }
   Check 'Win+Right: gap between halves is 8 px like the original' ([Math]::Abs($R[0] - $L[2] - 8) -le 1 -and $R[2] -eq 1912) "$($L[2]) -> $($R[0])"
   # ---- desktops
   Focus $B

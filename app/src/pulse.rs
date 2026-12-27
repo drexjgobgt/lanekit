@@ -118,6 +118,8 @@ pub fn command(s: &str) {
         "zoom" => Action::Zoom,
         "draw" => Action::Draw,
         "dock" => Action::ToggleDock,
+        "win" => Action::WinKey,
+        "tray" => Action::Tray,
         "escape" => return drop(std::thread::spawn(|| shared::dismiss(true))),
         "lose-hook" if std::env::var_os("LANEKIT_FX").is_some() => return hotkeys::lose_hook(),
         "quit" => {
@@ -156,6 +158,8 @@ fn repaint_root() {
 fn write_state(path: &str) {
     // take the other locks first, never while holding the shared one
     let (desk, placed, times) = (wm::desktops(), fx::placed(), fx::TIMES.lock().unwrap().clone());
+    let running = crate::tray::known();
+    let (cc, page, edit) = (crate::control::spots(), crate::control::page_name(), crate::control::editing());
     let mut icons: Vec<(isize, Rect)> = fx::SLOTS.lock().unwrap().iter().flatten().filter(|s| *s.0 < 0).map(|s| (-s.0, *s.1)).collect();
     icons.sort_by_key(|i| i.0);
     let s = shared::get();
@@ -165,9 +169,11 @@ fn write_state(path: &str) {
         "desktop": desk.0 + 1, "count": desk.1,
         "overlay": s.ov.map(|o| format!("{o:?}")), "placed": placed,
         "dock": {"show": s.dock.show, "rest": r(s.dock.rest), "live": r(s.dock.live), "hover": s.dock.hover, "icons": icons},
-        "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "notes_page": s.notes_page}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
+        "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "cc": cc, "page": page, "edit": edit, "hud": s.hud.as_ref().map(|h| format!("{:?}", h.0).split(['(', ' ']).next().unwrap_or("").to_string()), "timer": s.timer.map(|t| t.0.saturating_duration_since(Instant::now()).as_secs()), "awake": s.awake, "mic": s.mic, "notes_page": s.notes_page}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
         "settings": s.settings_open, "clips": s.clips.len(), "apps": s.apps.len(), "stats": format!("{:?}", s.stats),
         "windows": s.wins.iter().map(|w| serde_json::json!({"hwnd": w.hwnd, "title": w.title, "desktop": w.desktop + 1, "minimized": w.minimized, "frame": r(w.frame)})).collect::<Vec<_>>(),
+        "paints": crate::PAINTS.iter().map(|p| p.load(Ordering::Relaxed)).collect::<Vec<_>>(), "refreshes": REFRESHES.load(Ordering::Relaxed),
+        "arrow": r(*crate::tray::ARROW.lock().unwrap()), "running": running.iter().map(|x| serde_json::json!({"path": x.0, "windows": x.1})).collect::<Vec<_>>(), "sel": s.sel, "query": s.query,
         "fx_ms": times, "keys": switch::diary(),
         "logs": s.logs.iter().rev().take(20).map(|l| format!("{} {}", l.1, l.2)).collect::<Vec<_>>(),
     });
@@ -194,7 +200,13 @@ fn status() {
     let mut drawn = Instant::now();
     let mut mail = (None, Instant::now() - Duration::from_secs(60));
     let mut online = true;
+    let mut awake = false;
     loop {
+        let want = shared::get().awake;
+        if want != awake {
+            awake = want;
+            p::stay_awake(awake);
+        }
         if n % 4 == 0 {
             online = p::online();
         }
@@ -214,14 +226,27 @@ fn status() {
         minute = now;
         {
             let mut s = shared::get();
-            // the meters follow every 3 s, and only when they are on screen
+            // the meters follow every 3 s, and only when they are on screen; every
+            // 10 s when nobody has touched the PC for a while
+            let pace = Duration::from_millis(if p::untouched() < 15 { 2900 } else { 9900 });
             let meters = s.cfg.show_ram && s.stats.ram != st.ram || s.cfg.show_cpu && s.stats.cpu.abs_diff(st.cpu) >= 3;
-            changed |= s.stats.battery != st.battery || s.stats.online != st.online || meters && drawn.elapsed() >= Duration::from_millis(2900);
+            changed |= s.stats.battery != st.battery || s.stats.online != st.online || meters && drawn.elapsed() >= pace;
             changed &= s.notch.show || s.stats.battery != st.battery;
+            // the charger came or went
+            if let (Some(a), Some(b), true) = (s.stats.battery, st.battery, s.cfg.live_charge) {
+                if a.1 != b.1 && n > 2 {
+                    s.hud = Some((Hud::Charge(b.0, b.1), Instant::now()));
+                    changed = true;
+                }
+            }
             if changed || !s.notch.show {
                 s.stats = st;
             }
             if let Some(m) = media {
+                let new = |a: &Option<sys::Media>| a.as_ref().filter(|m| m.playing).map(|m| m.title.clone());
+                if s.cfg.live_song && n > 3 && new(&m).is_some() && new(&m) != s.media.as_ref().map(|m| m.title.clone()) && !s.panel {
+                    s.hud = Some((Hud::Song, Instant::now()));
+                }
                 changed |= s.media != m;
                 s.media = m;
             }
@@ -233,6 +258,15 @@ fn status() {
         if changed {
             drawn = Instant::now();
             repaint(crate::NOTCH_ID);
+        }
+        if n % 5 == 3 {
+            let keep: Vec<String> = {
+                let s = shared::get();
+                if s.ov.is_some() { vec![] } else { s.wins.iter().map(|w| w.icon.clone()).chain(s.cfg.pinned.iter().map(|p| p.command.clone())).chain(s.notes.iter().map(|n| n.target.clone())).collect() }
+            };
+            if !keep.is_empty() {
+                icons::trim(&keep);
+            }
         }
         if n % 15 == 14 {
             let wins = shared::get().wins.clone(); // on its own line: the lock must be free again before the next one is taken
@@ -289,7 +323,7 @@ fn notes() {
         }
     }
     if let Some(n) = fresh {
-        wm::push_ui(UiEvent::Note(if n.app == n.title { n.title } else { format!("{}: {}", n.app, n.title) }));
+        wm::push_ui(UiEvent::Note(n));
     }
     repaint(crate::NOTCH_ID);
 }
@@ -399,6 +433,8 @@ fn decide(b: &Bar, t: &mut Timing, w: &Want, hide: Duration, dwell: Duration) ->
     }
 }
 
+/// for the tests: how often the list of windows was read anew
+static REFRESHES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 fn beat() {
     let (mut td, mut tn) = (Timing::default(), Timing::default());
     let mut last_refresh = Instant::now() - Duration::from_secs(1);
@@ -449,6 +485,7 @@ fn beat() {
         if (DIRTY.load(Ordering::Relaxed) && last_refresh.elapsed() > Duration::from_millis(110)) || last_refresh.elapsed() > Duration::from_secs(5) {
             DIRTY.store(false, Ordering::Relaxed);
             last_refresh = Instant::now();
+            REFRESHES.fetch_add(1, Ordering::Relaxed);
             let wins = wm::refresh();
             let fg = p::foreground();
             let desk = wm::desktops();
@@ -479,7 +516,7 @@ fn beat() {
             let was = std::mem::replace(&mut shared::get().paused, game);
             if was != game {
                 hotkeys::apply(&Config { shortcuts_enabled: cfg.shortcuts_enabled && !game, alt_drag: cfg.alt_drag && !game, ..cfg.clone() });
-                shared::log('i', if game { "game in full screen: shortcuts paused" } else { "game closed: shortcuts are back" });
+                shared::log('i', if game { crate::theme::tr("game layar penuh, pintasan dijeda", "game in full screen, shortcuts paused") } else { crate::theme::tr("game ditutup, pintasan aktif lagi", "game closed, shortcuts are back") });
             }
         }
         bars(&cfg, cursor, last_move, &mut td, &mut tn);
@@ -512,7 +549,7 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
         mode: if fullscreen { "hidden" } else { &cfg.reveal_mode },
         covered: covers(&s, rest),
         edge: edge && !fullscreen,
-        forced: s.summoned.is_some(),
+        forced: s.summoned.is_some() || s.ov == Some(Ov::Tray),
         idle: cfg.smart_dodge_idle_hide && last_move.elapsed().as_secs() >= 5,
     };
     let show = decide(&s.dock, td, &want, hide, dwell);
@@ -524,7 +561,7 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
     let hover = s.notch.show && inside(s.notch.live, x, y);
     let mut notch_changed = hover != s.notch.hover;
     s.notch.hover = hover;
-    let hud = s.hud.as_ref().is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(1500));
+    let hud = s.hud.as_ref().is_some_and(|(h, t)| t.elapsed() < h.time() && (h.urgent() || !fullscreen));
     let low = cfg.low_battery_always_show && s.low_battery();
     let want = Want { mode: if fullscreen { "hidden" } else { &cfg.notch_visibility }, covered: covers(&s, nr), edge, forced: hud || s.panel || low && !fullscreen, idle: false };
     let show = decide(&s.notch, tn, &want, hide, dwell);
@@ -542,11 +579,20 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
         s.panel_at = Instant::now();
         panel_changed = true;
     }
-    if s.hud.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_millis(1600)) {
+    if s.hud.as_ref().is_some_and(|(h, t)| t.elapsed() > h.time() && !(hover && matches!(h, Hud::Note(_)))) {
         s.hud = None;
         panel_changed = true;
     }
+    let rang = s.timer.is_some_and(|t| t.0 <= Instant::now());
+    if rang {
+        s.timer = None;
+        s.hud = Some((Hud::Badge(crate::theme::tr("Waktu habis", "Time is up").into()), Instant::now() + Duration::from_secs(4)));
+        panel_changed = true;
+    }
     drop(s);
+    if rang {
+        p::chime();
+    }
     if dock_changed {
         repaint(crate::DOCK_ID);
     }
@@ -555,7 +601,16 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
     }
 }
 
+fn close_panel() {
+    {
+        let mut s = shared::get();
+        s.panel = false;
+        s.panel_at = Instant::now();
+    }
+    repaint(crate::NOTCH_ID);
+}
 pub fn open_panel(notes: bool) {
+    crate::control::fresh();
     {
         let mut s = shared::get();
         // Alt+N also brings the notification side in when it was hidden
@@ -575,13 +630,14 @@ pub fn open_panel(notes: bool) {
             s.brightness = b;
         }
         repaint(crate::NOTCH_ID);
-        let (r, n, w, m) = (sys::radios(), sys::wifi_name(), sys::power_mode(), sys::media());
+        let (r, n, w, m, mic) = (sys::radios(), sys::wifi_name(), sys::power_mode(), sys::media(), crate::sound::mic_muted());
         {
             let mut s = shared::get();
             s.radios = r;
             s.ssid = n;
             s.power = w;
             s.media = m;
+            s.mic = mic;
         }
         repaint(crate::NOTCH_ID);
     });
@@ -691,7 +747,7 @@ fn events() {
                 shared::log('i', b.clone());
                 hud(Hud::Badge(b));
             }
-            UiEvent::Note(b) => hud(Hud::Badge(b)),
+            UiEvent::Note(b) => hud(Hud::Note(b)),
             UiEvent::Desktop(i, n) => {
                 shared::get().desktops = (i, n);
                 shared::log('i', format!("desktop {}", i + 1));
@@ -737,6 +793,34 @@ fn act(a: Action) {
             drop(s);
             repaint_root();
             repaint(crate::SETTINGS_ID);
+        }
+        Action::Tray => {
+            open(Ov::Tray);
+            repaint(crate::DOCK_ID); // the arrow turns
+        }
+        Action::WinKey => {
+            // whatever is open goes first, the way Start does it
+            let (open_now, grid) = {
+                let mut s = shared::get();
+                let busy = s.ov.is_some() || s.panel;
+                if busy {
+                    s.summoned = None;
+                }
+                (busy.then_some((s.ov.is_some(), s.panel)), s.cfg.solo_win == "app_grid")
+            };
+            match open_now {
+                Some((ov, panel)) => {
+                    *LATER.lock().unwrap() = None;
+                    if ov {
+                        shared::dismiss(true);
+                    }
+                    if panel {
+                        close_panel();
+                    }
+                }
+                None if LATER.lock().unwrap().take().is_some() => {}
+                None => act(if grid { Action::AppGrid } else { Action::ToggleDock }),
+            }
         }
         Action::ToggleDock => {
             let mut s = shared::get();

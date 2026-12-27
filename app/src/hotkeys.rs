@@ -165,7 +165,9 @@ fn build(cfg: &Config) -> Table {
     add(cfg.plugin_clipboard, &["Win+V"], Action::Clipboard);
     add(cfg.plugin_zoom, &["Ctrl+1"], Action::Draw);
     add(cfg.plugin_zoom, &["Ctrl+2"], Action::Zoom);
-    add(cfg.block_taskbar_keys, &["Win+T", "Win+B"], Action::Nothing);
+    // Windows goes to its tray with Win+B; the list of running apps takes its place
+    add(cfg.block_taskbar_keys, &["Win+B"], Action::Tray);
+    add(cfg.block_taskbar_keys, &["Win+T"], Action::Nothing);
     add(cfg.block_win_m, &["Win+M", "Win+Home"], Action::Nothing);
     add(cfg.block_win_z, &["Win+Z"], Action::Nothing);
     if cfg.win_number != "windows" {
@@ -179,11 +181,7 @@ fn build(cfg: &Config) -> Table {
         v.push((Chord { vk: 0xAF, ..Default::default() }, Action::Volume(2)));
     }
     let remap = if cfg.plugin_remap { cfg.remaps.iter().filter_map(|r| Some((key_vk(&r.from)?, key_vk(&r.to)))).collect() } else { vec![] };
-    let solo = match cfg.solo_win.as_str() {
-        "dock" => Some(Action::ToggleDock),
-        "app_grid" => Some(Action::AppGrid),
-        _ => None,
-    };
+    let solo = matches!(cfg.solo_win.as_str(), "dock" | "app_grid").then_some(Action::WinKey);
     let mission = parse(&key_of(cfg, "mission")) == parse("Win+Tab");
     Table { keys: v, remap, solo, mission }
 }
@@ -497,7 +495,7 @@ mod imp {
             // The hook always hears a key before Windows counts it as down, so once is enough.
             unsafe { PostThreadMessageW(KEYS.load(Ordering::Relaxed), REHOOK, 0, 0) };
             switch::note("the keyboard hook was gone -> installed again");
-            crate::shared::log('w', "the keyboard hook was gone and is back");
+            crate::shared::log('w', crate::theme::tr("Windows melepas pendengar keyboard, sudah dipasang lagi", "Windows had dropped the keyboard hook, it is back"));
         }
     }
     /// For the tests: lose the hook the way Windows does it.

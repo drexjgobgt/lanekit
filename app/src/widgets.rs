@@ -86,7 +86,7 @@ pub fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
         res.mark_changed();
     }
     res.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *on, ""));
-    let t = theme::ease_out(ui.ctx().animate_bool_with_time(res.id, *on, 0.16));
+    let t = crate::motion::value(ui.ctx(), res.id.with("on"), *on as u8 as f32, crate::motion::Feel::Quick, false);
     ui.painter().rect_filled(r, 10.5, mix(c.off, c.accent, t));
     ui.painter().circle_filled(pos2(r.left() + 10.5 + 17.0 * t, r.center().y), 8.0, Color32::WHITE);
     res

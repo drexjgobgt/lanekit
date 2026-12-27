@@ -22,7 +22,8 @@ const S = {
   sampah: { c: ['#8795B2', '#3D4860'], draw: (i, s, k) => ['', bin(i, s, k)] },
   sampah_isi: { c: ['#8795B2', '#3D4860'], draw: (i, s, k) => ['', `<path d="M83 96l8-30 22-9 14 15 17-20 25 9 5 35z" fill="#fff" stroke="#fff" stroke-width="7" stroke-linejoin="round"/><path d="M91 66l12 22M127 72l-4 20M144 52l4 26 21-17M148 78l14 14" fill="none" stroke="#8795B2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>${pail(i, k)}`] },
   musik: { c: ['#FF7DB4', '#CF1F68'], draw: i => ['', `<path d="M98 82c0-7 5-12 11-14l64-15c8-2 15 4 15 12v24l-90 21z" fill="${i}"/><path d="M106 84v88M180 70v86" stroke="${i}" stroke-width="16" fill="none"/><ellipse cx="89" cy="175" rx="26" ry="20" transform="rotate(-16 89 175)" fill="${i}"/><ellipse cx="163" cy="159" rx="26" ry="20" transform="rotate(-16 163 159)" fill="${i}"/>`] },
-  lanekit: { c: ['#4CD3FF', '#2546F5'], draw: (i, s) => ['', `<path d="M82 50h92v10c0 12-9 21-21 21h-50c-12 0-21-9-21-21z" fill="${i}"/><rect x="52" y="102" width="42" height="98" rx="16" fill="${s}"/><rect x="107" y="102" width="42" height="98" rx="16" fill="${i}"/><rect x="162" y="102" width="42" height="98" rx="16" fill="${s}"/>`] },
+  // an L of one lane and the Dock, holding a window
+  lanekit: { c: ['#3FC6FF', '#2340F0'], draw: (i, s) => ['', `<path d="M72 54h12a18 18 0 0 1 18 18V142a14 14 0 0 0 14 14H184a18 18 0 0 1 18 18v10a18 18 0 0 1 -18 18H80a26 26 0 0 1 -26 -26V72a18 18 0 0 1 18 -18z" fill="${i}"/><rect x="114" y="54" width="88" height="90" rx="22" fill="${s}"/>`] },
 };
 function pail(i, k) { return `<path d="M76 104h104l-8 84c-1 9-8 15-17 15h-54c-9 0-16-6-17-15z" fill="${i}" stroke="${i}" stroke-width="6" stroke-linejoin="round"/><path d="M106 126l3 54M128 126v54M150 126l-3 54" stroke="${k}" stroke-width="9" stroke-linecap="round"/>`; }
 function bin(i, s, k) { return `<path d="M107 66c0-10 6-15 14-15h14c8 0 14 5 14 15" fill="none" stroke="${s}" stroke-width="10"/><rect x="64" y="66" width="128" height="22" rx="11" fill="${i}"/>${pail(i, k)}`; }
@@ -65,4 +66,14 @@ for (const bg of ['#000000', '#EEF1F6']) for (const st of styles) {
 }
 function img(st, n, x, y, s) { return `<image x="${x}" y="${y}" width="${s}" height="${s}" href="data:image/png;base64,${png(svg(n, st), s * 1).toString('base64')}"/>`; }
 fs.writeFileSync('lembar.png', new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${y}">${body}</svg>`).render().asPng());
+// the app itself: exe icon (PNG inside ICO), window icon, README
+{
+  const logo = svg('lanekit', 'padat').replace('<filter id="sh"', '<filter id="none"').replace('<g filter="url(#sh)">', '<g>');
+  const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256], pics = sizes.map(z => png(logo, z));
+  const head = Buffer.alloc(6 + 16 * sizes.length); head.writeUInt16LE(1, 2); head.writeUInt16LE(sizes.length, 4);
+  let at = head.length;
+  sizes.forEach((z, i) => { const o = 6 + 16 * i; head[o] = head[o + 1] = z % 256; head.writeUInt16LE(1, o + 4); head.writeUInt16LE(32, o + 6); head.writeUInt32LE(pics[i].length, o + 8); head.writeUInt32LE(at, o + 12); at += pics[i].length; });
+  fs.writeFileSync('../../app/assets/lanekit.ico', Buffer.concat([head, ...pics]));
+  fs.writeFileSync('../../docs/logo.svg', logo); fs.writeFileSync('../../docs/logo.png', png(logo, 512)); fs.writeFileSync('../../app/assets/lanekit.png', png(logo, 64));
+}
 console.log('ok', y);

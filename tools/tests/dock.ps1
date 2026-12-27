@@ -23,7 +23,7 @@ function Pins { ((Conf).pinned | % name) -join ' ' }
 if (-not (Until { [DK]::Quiet() -gt 25000 } 480000)) { 'NOT RUN: the PC stayed in use'; return }
 Begin '{"onboarded":true,"language":"id","hide_taskbar":true,"touchpad_enabled":false,"auto_takeover_windows_gestures":false,"reveal_mode":"always","pinned":[{"name":"Satu","command":"C:\\none\\satu.exe"},{"name":"Dua","command":"C:\\none\\dua.exe"},{"name":"Tiga","command":"C:\\none\\tiga.exe"}]}'
 try {
-  Start-Sleep -Milliseconds 1200; $n = @((State).dock.icons).Count; Check 'launcher, 3 pins, 1 running app, settings, bin' ($n -eq 7) "$n icons"
+  Start-Sleep -Milliseconds 1200; $n = @((State).dock.icons).Count; Check 'launcher, 3 pins, 1 running app, settings, arrow, bin' ($n -eq 8) "$n icons"
   Tap 0; Check 'first icon opens the App Grid' (Until { "$((State).overlay)" -like 'Apps*' }); Cmd 'escape'; [void](Until { -not (State).overlay }); Away
   Focus $A; $seen = @(); 1..3 | % { Tap 4; Start-Sleep -Milliseconds 250; $seen += "$(Fg)"; Away }
   Check 'clicks go through the three windows' (@($seen | sort -Unique).Count -eq 3) ($seen -join ' ')

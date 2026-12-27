@@ -79,10 +79,21 @@ config! {
     show_cpu: bool = true;
     show_ram: bool = true;
     show_music: bool = true;
+    notch_size: String = "fit".into();              // fit = as wide as what is in it | wide
+    notch_shape: String = "notch".into();           // notch = grows out of the edge | island = floats below it
+    notch_left: Vec<String> = vec!["clock".into()];
+    notch_right: Vec<String> = ["network", "cpu", "ram", "battery"].map(String::from).to_vec();
+    clock_style: String = "auto".into();            // auto | 24 | 12
+    clock_date: bool = true;
+    notch_scroll: String = "volume".into();         // volume | desktop | off
+    live_song: bool = true;                         // a new song shows its cover for a moment
+    live_charge: bool = true;                       // so does the charger
     hover_expand: bool = false;
     file_shelf: bool = false;
     notifications: bool = true;
     notif_panel_open: bool = true;
+    // the Control Center: "name:columns", in order
+    cc_items: Vec<String> = crate::control::DEFAULT.map(String::from).to_vec();
     notif_quiet: bool = false;                      // no notices in the Notch; the list keeps filling
 
     // dock
@@ -100,6 +111,7 @@ config! {
     magnified_size: u32 = 64;
     show_indicators: bool = true;
     show_trash: bool = true;
+    show_running: bool = true;                      // the arrow with everything that runs
     pinned: Vec<PinnedApp> = vec![pin("Files", "@files"), pin("Browser", "@browser"), pin("Terminal", "@terminal")];
 
     // workspace
@@ -188,7 +200,10 @@ impl Config {
     }
 
     pub fn load() -> Self {
-        std::fs::read_to_string(Self::dir().join("config.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        std::fs::read_to_string(Self::dir().join("config.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| {
+            // the first start speaks the language of Windows
+            Self { language: if crate::platform::speaks_indonesian() { "id" } else { "en" }.into(), ..Self::default() }
+        })
     }
 
     pub fn save(&self) {

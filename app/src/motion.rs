@@ -1,14 +1,36 @@
 //! Motion that can be interrupted. A spring keeps its speed when its goal
-//! changes half way, so nothing stops dead or jumps.
+//! changes half way, so nothing stops dead or jumps. Everything that moves in
+//! LaneKit uses one of three springs; only the Dock is allowed to bounce.
 
 use crate::config::Config;
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
 /// 0 follow Windows, 1 always, 2 never
 static LEVEL: AtomicU8 = AtomicU8::new(0);
+/// The user's speed setting, as a factor on every length.
+static PACE: AtomicU32 = AtomicU32::new(0x3F80_0000);
+
+/// The whole family.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Feel {
+    /// answers a key or the pointer: lists, markers, switches
+    Quick,
+    /// something comes, goes, or changes size
+    Normal,
+    /// crosses the screen: desktops, windows, wallpaper
+    Big,
+}
+impl Feel {
+    /// Seconds of one swing; 95 % of the way takes three quarters of it.
+    pub fn response(self) -> f32 {
+        let s: f32 = match self { Feel::Quick => 0.18, Feel::Normal => 0.28, Feel::Big => 0.44 };
+        s * f32::from_bits(PACE.load(Ordering::Relaxed))
+    }
+}
 
 pub fn configure(cfg: &Config) {
     LEVEL.store(match cfg.animations.as_str() { "on" => 1, "off" => 2, _ => 0 }, Ordering::Relaxed);
+    PACE.store(cfg.motion().to_bits(), Ordering::Relaxed);
 }
 /// Small motion: Dock, Notch and panels. Off only when the user says so.
 pub fn small() -> bool {
@@ -32,6 +54,23 @@ pub struct Spring {
 impl Spring {
     pub fn at(x: f32) -> Self {
         Self { x, v: 0.0 }
+    }
+    pub fn go(&mut self, goal: f32, feel: Feel, dt: f32) {
+        self.to(goal, feel.response(), 1.0, dt);
+    }
+    /// The Dock comes in with a small bounce.
+    pub fn hop(&mut self, goal: f32, dt: f32) {
+        self.to(goal, Feel::Normal.response() * 1.15, 0.78, dt);
+    }
+    /// `go` for a picture that covers the screen: it aims a hair past the goal
+    /// and stops on it, because the last thousandth of a spring takes as long as
+    /// the rest and the real screen should come back. `from` is where the move began.
+    pub fn land(&mut self, goal: f32, from: f32, feel: Feel, dt: f32) {
+        let way = goal - from;
+        self.go(goal + way * 0.008, feel, dt);
+        if !small() || way == 0.0 && self.x == goal || way != 0.0 && (self.x - goal) * way.signum() >= 0.0 && self.v * way >= 0.0 {
+            *self = Self::at(goal);
+        }
     }
     /// Move towards `goal` for `dt` seconds. `response` is the time of one swing;
     /// damping 1 never passes the goal, less gives a small bounce. The exact
@@ -74,7 +113,7 @@ pub fn step(last: &mut f64, now: f64) -> f32 {
 }
 
 /// A spring kept by egui under `id`. `jump` puts it on the goal at once.
-pub fn value(ctx: &egui::Context, id: egui::Id, goal: f32, response: f32, damping: f32, jump: bool) -> f32 {
+pub fn value(ctx: &egui::Context, id: egui::Id, goal: f32, feel: Feel, jump: bool) -> f32 {
     let now = ctx.input(|i| i.time);
     let (mut s, mut last) = ctx.data(|d| d.get_temp::<(Spring, f64)>(id)).unwrap_or((Spring::at(goal), now));
     if jump {
@@ -83,7 +122,7 @@ pub fn value(ctx: &egui::Context, id: egui::Id, goal: f32, response: f32, dampin
     // scaled so that pixels settle as finely as shares do
     let dt = step(&mut last, now);
     if !s.still(goal) {
-        s.to(goal, response, damping, dt);
+        s.go(goal, feel, dt);
         if (s.x - goal).abs() < 0.02 && s.v.abs() < 2.0 {
             s = Spring::at(goal);
         }
@@ -95,16 +134,35 @@ pub fn value(ctx: &egui::Context, id: egui::Id, goal: f32, response: f32, dampin
     s.x
 }
 
-/// While an overlay fades out: how much of it is left. 1 = it is not leaving.
-static LEAVE: AtomicU32 = AtomicU32::new(0x3F80_0000);
-pub const LEAVE_S: f32 = 0.15;
-pub fn set_leave(a: f32) {
-    LEAVE.store(a.to_bits(), Ordering::Relaxed);
+/// How far the open overlay has come in, 0 to 1. One spring for both ways, so an
+/// overlay that is closed half way turns round where it is.
+static ENTER: AtomicU32 = AtomicU32::new(0x3F80_0000);
+pub fn set_enter(a: f32) {
+    ENTER.store(a.to_bits(), Ordering::Relaxed);
 }
-/// How far an overlay has come in, `age` seconds after it was opened. One that is
-/// closed half way goes back from where it was.
-pub fn enter(age: f32, seconds: f32) -> f32 {
-    if small() { crate::theme::ease_out(age / seconds) * f32::from_bits(LEAVE.load(Ordering::Relaxed)) } else { 1.0 }
+/// A film is one real move, in and out, painted at an exact 60 pictures a second.
+pub fn film(s: &mut Spring, frame: usize, frames: usize, feel: Option<Feel>) {
+    let goal = (frame >= 6 && frame < frames * 6 / 10) as u8 as f32;
+    match feel {
+        Some(f) => s.go(goal, f, 1.0 / 60.0),
+        None if goal == 1.0 => s.hop(1.0, 1.0 / 60.0),
+        None => s.go(0.0, Feel::Normal, 1.0 / 60.0),
+    }
+    set_enter(s.x);
+    FILM.store(s.x.to_bits(), Ordering::Relaxed);
+}
+static FILM: AtomicU32 = AtomicU32::new(0x3F80_0000);
+/// How far the filmed move is; 1 when nothing is filmed.
+pub fn filmed() -> f32 {
+    f32::from_bits(FILM.load(Ordering::Relaxed))
+}
+pub fn enter() -> f32 {
+    f32::from_bits(ENTER.load(Ordering::Relaxed)).clamp(0.0, 1.0)
+}
+/// The same for part `i` of a panel: each one follows the last by a little.
+pub fn nth(a: f32, i: usize) -> f32 {
+    let late = (i as f32 * 0.045).min(0.36);
+    ((a - late) / (1.0 - late)).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -139,6 +197,34 @@ mod tests {
         let top = run(&mut b, 1.0, 0.75, 60.0, 0.8);
         assert!(top > 1.01 && top < 1.06, "{top}");
         assert!(b.still(1.0));
+    }
+
+    #[test]
+    fn lands_on_the_goal_from_both_sides() {
+        for (from, goal) in [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (2.0, 3.0)] {
+            let mut s = Spring::at(from);
+            let mut n = 0;
+            while !s.still(goal) && n < 200 {
+                s.land(goal, from, Feel::Big, 1.0 / 60.0);
+                assert!((s.x - goal) * (goal - from) <= 0.0001, "never past the goal");
+                n += 1;
+            }
+            assert!((15..36).contains(&n), "{from} -> {goal}: {n} frames");
+        }
+        // turned round half way: back to the start, first onwards for a moment
+        let mut s = Spring::at(0.0);
+        (0..6).for_each(|_| s.land(1.0, 0.0, Feel::Big, 1.0 / 60.0));
+        let half = s;
+        s.land(0.0, 1.0, Feel::Big, 1.0 / 60.0);
+        assert!(s.v < half.v && s.v > 0.0, "{half:?} {s:?}");
+        (0..60).for_each(|_| s.land(0.0, 1.0, Feel::Big, 1.0 / 60.0));
+        assert!(s.still(0.0), "{s:?}");
+    }
+
+    #[test]
+    fn parts_follow_each_other_and_all_arrive() {
+        assert!(nth(0.5, 0) > nth(0.5, 1) && nth(0.5, 1) > nth(0.5, 5));
+        assert!((0..40).all(|i| nth(1.0, i) == 1.0 && nth(0.0, i) == 0.0));
     }
 
     #[test]

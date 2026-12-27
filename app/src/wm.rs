@@ -3,10 +3,10 @@
 
 use crate::config::Config;
 use crate::platform::{self as p, Rect};
-use crate::{fx, guard, theme::tr};
-use std::collections::{HashMap, HashSet};
+use crate::{fx, glide, guard, theme::tr};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Condvar, Mutex, MutexGuard};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -18,6 +18,9 @@ pub enum Action {
     /// Dock click: focus, minimise or restore
     DockClick(isize), Focus(isize), DockItem(usize), Launch(usize),
     MissionControl, MissionOpen, MissionClose, Search, Run, AppGrid, Cheat, ControlCenter, Notifications, Settings, Clipboard, Capture, Draw, Zoom,
+    /// the Win key on its own
+    WinKey,
+    Tray,
     ToggleDock, ShowDesktop, Volume(i32),
     /// Touchpad swipe through windows: +1 previous, -1 oldest
     SwitchApp(i32),
@@ -30,7 +33,7 @@ pub enum Action {
 pub enum UiEvent {
     Badge(String),
     /// like Badge, but private: never written to the log
-    Note(String),
+    Note(crate::notify::Note),
     Desktop(usize, usize),
     Volume(u32, bool),
     Act(Action),
@@ -67,7 +70,10 @@ pub struct Desktops {
 
 static WS: Mutex<Option<Desktops>> = Mutex::new(None);
 static CFG: Mutex<Option<Config>> = Mutex::new(None);
-static TX: OnceLock<Mutex<mpsc::Sender<Action>>> = OnceLock::new();
+/// What the worker still has to do. An effect may look at the front of the line,
+/// so that asking for the opposite turns it round instead of waiting for its end.
+static LINE: Mutex<VecDeque<Action>> = Mutex::new(VecDeque::new());
+static MORE: Condvar = Condvar::new();
 static UI: Mutex<Vec<UiEvent>> = Mutex::new(Vec::new());
 static PENDING: AtomicUsize = AtomicUsize::new(0);
 static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -123,22 +129,52 @@ fn badge(id: &str, en: &str) {
 
 pub fn start(cfg: &Config) {
     set_config(cfg);
-    let (tx, rx) = mpsc::channel::<Action>();
-    let _ = TX.set(Mutex::new(tx));
     std::thread::Builder::new().name("wm".into()).spawn(move || {
-        while let Ok(a) = rx.recv() {
-            RUNNING.store(true, Ordering::SeqCst);
-            PENDING.fetch_sub(1, Ordering::SeqCst);
+        loop {
+            let a = {
+                let mut l = MORE.wait_while(LINE.lock().unwrap(), |l| l.is_empty()).unwrap();
+                RUNNING.store(true, Ordering::SeqCst);
+                PENDING.fetch_sub(1, Ordering::SeqCst);
+                l.pop_front().unwrap()
+            };
             run(a);
             RUNNING.store(false, Ordering::SeqCst);
         }
     }).unwrap();
 }
 pub fn send(a: Action) {
-    if let Some(tx) = TX.get() {
-        PENDING.fetch_add(1, Ordering::SeqCst);
-        let _ = tx.lock().unwrap().send(a);
-    }
+    PENDING.fetch_add(1, Ordering::SeqCst);
+    LINE.lock().unwrap().push_back(a);
+    MORE.notify_one();
+}
+/// Take the next job if `f` can use it.
+fn take_if<T>(f: impl Fn(Action) -> Option<T>) -> Option<T> {
+    let mut l = LINE.lock().unwrap();
+    let r = f(*l.front()?)?;
+    l.pop_front();
+    PENDING.fetch_sub(1, Ordering::SeqCst);
+    Some(r)
+}
+/// While the genie plays for `w`: was the same window asked to go the other way?
+fn turned(w: isize, open: bool) -> bool {
+    take_if(|a| match a {
+        Action::DockClick(x) if x == w => Some(true),
+        Action::Focus(x) if x == w => Some(!open),
+        Action::Minimize if open => Some(true),
+        _ => None,
+    }).unwrap_or(false)
+}
+/// The desktop a job leads to.
+fn aim(a: Action) -> Option<usize> {
+    let (cur, n) = desktops();
+    let wrap = cfg().wrap_around;
+    match a {
+        Action::WsNext => if cur + 1 < n { Some(cur + 1) } else { wrap.then_some(0) },
+        Action::WsPrev => if cur > 0 { Some(cur - 1) } else { wrap.then_some(n - 1) },
+        Action::WsToggleLast => Some(ws().last),
+        Action::WsGoto(i) => Some(i),
+        _ => None,
+    }.filter(|i| *i < n)
 }
 
 fn target() -> Option<isize> {
@@ -156,20 +192,11 @@ fn run(a: Action) {
                 snap(w, a, &c);
             }
         }
-        WsPrev | WsNext => {
-            let (cur, n) = desktops();
-            let to = if a == WsNext { cur + 1 } else { cur.wrapping_sub(1) };
-            if to < n {
+        WsPrev | WsNext | WsToggleLast | WsGoto(_) => {
+            if let Some(to) = aim(a) {
                 switch_to(to);
-            } else if c.wrap_around {
-                switch_to(if a == WsNext { 0 } else { n - 1 });
             }
         }
-        WsToggleLast => {
-            let l = ws().last;
-            switch_to(l);
-        }
-        WsGoto(i) => switch_to(i),
         WsCreate => {
             let n = {
                 let mut w = ws();
@@ -307,7 +334,7 @@ fn current_slot(hwnd: isize, area: Rect, c: &Config) -> Slot {
     if p::is_maximized(hwnd) {
         return Max;
     }
-    let fr = p::frame_rect(hwnd);
+    let fr = glide::frame(hwnd);
     [Left, Right, TopLeft, TopRight, BottomLeft, BottomRight, Max, Center].into_iter().find(|&s| fr.near(&slot_rect(area, s, c), 12)).unwrap_or(Other)
 }
 
@@ -345,7 +372,7 @@ fn next_slot(cur: Slot, a: Action, c: &Config) -> Option<Slot> {
 fn snap(w: isize, a: Action, c: &Config) {
     let area = snap_area(w, c);
     match next_slot(current_slot(w, area, c), a, c) {
-        Some(s) => p::place_frame(w, slot_rect(area, s, c)),
+        Some(s) => glide::to(w, slot_rect(area, s, c)),
         None => minimize(w, c),
     }
 }
@@ -355,13 +382,13 @@ fn cycle(w: isize, c: &Config) {
     let (_, work) = p::monitor_of(w);
     let area = snap_area(w, &Config { fullscreen_padding: true, ..c.clone() });
     if p::is_maximized(w) {
-        return p::place_frame(w, area);
+        return glide::to(w, area);
     }
-    let fr = p::frame_rect(w);
+    let fr = glide::frame(w);
     if fr.near(&area, 12) && area != work {
-        p::place_frame(w, centered(area, 0.72));
+        glide::to(w, centered(area, 0.72));
     } else if fr.near(&centered(area, 0.72), 12) {
-        p::place_frame(w, centered(area, 0.5));
+        glide::to(w, centered(area, 0.5));
     } else {
         p::maximize(w);
     }
@@ -401,7 +428,7 @@ fn monitors(swap: bool) {
 // ------------------------------------------------------- minimise and focus
 
 fn minimize(w: isize, c: &Config) {
-    fx::minimize(w, c);
+    fx::minimize(w, c, |open| turned(w, open));
 }
 
 fn focus(w: isize, c: &Config) {
@@ -411,8 +438,8 @@ fn focus(w: isize, c: &Config) {
             switch_to(d);
         }
     }
-    if p::is_minimized(w) {
-        fx::restore(w, c);
+    if p::is_minimized(w) && !fx::restore(w, c, |open| turned(w, open)) {
+        return; // sent back on the way
     }
     p::activate(w);
 }
@@ -579,15 +606,20 @@ pub fn switch_to(to: usize) {
         return;
     }
     let c = cfg();
-    let mut focus = None;
     // when more switches are already waiting, skip straight through
     let instant = BY_KEY.swap(false, Ordering::Relaxed) && c.shortcut_instant_switch;
-    let animate = !instant && c.transition == "slide" && PENDING.load(Ordering::SeqCst) == 0 && crate::motion::big();
-    fx::slide(animate, if to > cur { 1.0 } else { -1.0 }, &c, || focus = swap(to));
-    match focus {
+    let animate = !instant && c.transition == "slide" && PENDING.load(Ordering::SeqCst) == 0 && crate::motion::big() && fx::OVERLAY.load(Ordering::Relaxed) != 0;
+    // the keyboard belongs to the new desktop at once, not when the picture has arrived
+    let go = |to: usize| match swap(to) {
         Some(f) => p::activate(f),
         None => p::focus_desktop(),
+    };
+    if animate {
+        fx::slide(cur, to, &c, go, || take_if(aim).filter(|t| *t != desktops().0));
+    } else {
+        go(to);
     }
+    let to = desktops().0;
     if c.show_badge {
         push_ui(UiEvent::Desktop(to, n));
     }

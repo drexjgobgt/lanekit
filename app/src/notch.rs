@@ -1,99 +1,178 @@
-//! The Notch: a status capsule at the top edge that grows into the Control Center.
+//! The Notch: a status capsule at the top edge. It is as wide as what it holds,
+//! turns into whatever has just happened, and grows into the Control Center.
 
 use crate::config::Config;
+use crate::control::{self, Acts, Panel, MUSIC, SIDE, W};
+use crate::motion::{self, Feel, Spring};
 use crate::shared::{self, Hud, Stats};
 use crate::sys::{self, Media};
-use crate::motion::{self, Spring};
-use crate::theme::{self, alpha, ic, pal, reg, semi, tr};
+use crate::theme::{self, alpha, ic, mix, pal, reg, semi, tr};
 use crate::wm::{self, Action};
 use crate::{fx, platform as p};
-use egui::{pos2, vec2, Align2, Color32, CornerRadius, Id, Painter, Rect, Sense, Stroke, Vec2};
+use egui::{pos2, vec2, Align2, Color32, CornerRadius, Id, Painter, Pos2, Rect, Sense, Stroke, Vec2};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::Duration;
 
-/// Sizes measured on the original at 125 % (495 x 40 pixels, panel 891 x 478).
-pub const W: f32 = 396.0;
+/// Height of the bar; the wide style is as wide as the panel under it.
 pub const H: f32 = 32.0;
-/// The Control Center hangs under the Notch; notifications open beside it.
-const TALL: f32 = 382.0;
-const SIDE: f32 = 316.0;
-const MUSIC: f32 = 136.0;
 const GAP: f32 = 11.0;
-pub const WINDOW: Vec2 = vec2(2.0 * (W / 2.0 + SIDE + 16.0), 622.0);
+pub const WINDOW: Vec2 = vec2(2.0 * (W / 2.0 + SIDE + 16.0), 800.0);
+/// Everything that can stand in the bar.
+pub const ITEMS: [&str; 5] = ["clock", "network", "cpu", "ram", "battery"];
 
-/// Draw the status line inside `r` (also used by the previews in Settings).
-pub fn status(pa: &Painter, r: Rect, k: f32, cfg: &Config, st: &Stats, media: Option<&Media>, art: Option<egui::TextureId>, clock: &str, bt: bool, fg: Color32) {
-    let y = r.center().y - 0.5 * k;
-    let f = semi(11.5 * k);
-    let left = r.left() + 14.0 * k;
-    let song = media.filter(|m| m.playing && cfg.show_music);
-    // a song takes the place of the clock
-    if cfg.show_clock && song.is_none() {
-        theme::text(pa, pos2(left, y), Align2::LEFT_CENTER, clock, f.clone(), fg, 220.0 * k);
-    }
-    let mut x = r.right() - 14.0 * k;
-    let mut put = |glyph: Option<(&str, Color32)>, text: &str| {
-        if !text.is_empty() {
-            x -= theme::text(pa, pos2(x, y), Align2::RIGHT_CENTER, text, f.clone(), fg, 60.0 * k) + 4.0 * k;
-        }
-        if let Some((g, c)) = glyph {
-            theme::icon(pa, pos2(x - 6.5 * k, y), g, 12.5 * k, c);
-            x -= 13.0 * k + 9.0 * k;
-        }
-    };
-    if let (true, Some((v, plugged))) = (cfg.show_battery, st.battery) {
-        put(None, &format!("{v}%"));
-        x -= 1.0 * k;
-        let b = Rect::from_min_size(pos2(x - 22.0 * k, y - 5.0 * k), vec2(20.0, 10.0) * k);
-        let c = if !plugged && (v as u32) < cfg.low_battery_threshold { theme::RED } else { theme::GREEN };
-        pa.rect_stroke(b, 3.0 * k, Stroke::new(1.0 * k, alpha(fg, 0.55)), egui::StrokeKind::Inside);
-        pa.rect_filled(Rect::from_min_size(b.min + vec2(2.0, 2.0) * k, vec2(16.0 * v as f32 / 100.0, 6.0) * k), 1.5 * k, c);
-        pa.rect_filled(Rect::from_min_size(b.right_center() + vec2(0.6, -1.8) * k, vec2(1.6, 3.6) * k), 0.8 * k, alpha(fg, 0.55));
-        if plugged {
-            theme::icon(pa, b.center(), ic::BOLT, 8.0 * k, fg);
-        }
-        x = b.left() - 9.0 * k;
-    }
-    let mut put = |glyph: &str, text: &str, c: Color32| {
-        if !text.is_empty() {
-            x -= theme::text(pa, pos2(x, y), Align2::RIGHT_CENTER, text, f.clone(), fg, 60.0 * k) + 4.0 * k;
-        }
-        theme::icon(pa, pos2(x - 6.5 * k, y), glyph, 12.5 * k, c);
-        x -= 22.0 * k;
-    };
-    if cfg.show_ram {
-        put(ic::RAM, &format!("{}%", st.ram), alpha(fg, 0.85));
-    }
-    if cfg.show_cpu {
-        put(ic::CPU, &format!("{}%", st.cpu), alpha(fg, 0.85));
-    }
-    if cfg.show_network {
-        put(if st.online { ic::WIFI } else { ic::NO_WIFI }, "", fg);
-        if bt {
-            put(ic::BLUETOOTH, "", theme::hex(0x4DA3FF));
+pub fn shown(cfg: &Config, id: &str) -> bool {
+    match id { "clock" => cfg.show_clock, "network" => cfg.show_network, "cpu" => cfg.show_cpu, "ram" => cfg.show_ram, "battery" => cfg.show_battery, _ => false }
+}
+pub fn show(cfg: &mut Config, id: &str, on: bool) {
+    match id { "clock" => cfg.show_clock = on, "network" => cfg.show_network = on, "cpu" => cfg.show_cpu = on, "ram" => cfg.show_ram = on, "battery" => cfg.show_battery = on, _ => {} }
+}
+/// The items of both sides. One that is in no list (an older config) goes to the right.
+pub fn sides(cfg: &Config) -> [Vec<&str>; 2] {
+    let known = |l: &[String]| -> Vec<&'static str> { l.iter().filter_map(|i| ITEMS.into_iter().find(|k| k == i)).collect() };
+    let l = known(&cfg.notch_left);
+    let mut r: Vec<&str> = known(&cfg.notch_right).into_iter().filter(|i| !l.contains(i)).collect();
+    for i in ITEMS {
+        if !l.contains(&i) && !r.contains(&i) {
+            r.push(i);
         }
     }
-    if let Some(m) = song {
-        let mut at = r.left() + 11.0 * k;
-        if let Some(t) = art {
-            theme::image(pa, Rect::from_min_size(pos2(at, y - 7.5 * k), Vec2::splat(16.0 * k)), t, 4.0 * k, Color32::WHITE, theme::UV);
-            at += 22.0 * k;
-        }
-        bars(pa, pos2(at, y + 0.5), 0.8 * k, m.accent, None);
-        at += 17.0 * k;
-        theme::text(pa, pos2(at, y), Align2::LEFT_CENTER, &m.title, f.clone(), fg, x - at - 8.0 * k);
-    }
+    [l, r]
 }
 
-/// Four little level bars. They only move while the Control Center is open.
-fn bars(pa: &Painter, at: egui::Pos2, k: f32, c: Color32, time: Option<f64>) {
+/// What the bar tells.
+pub struct Facts<'a> {
+    pub st: &'a Stats,
+    pub media: Option<&'a Media>,
+    pub art: Option<egui::TextureId>,
+    pub clock: &'a str,
+    pub bt: bool,
+    pub timer: Option<(String, f32)>,
+    /// seconds, when the bars of the song should move
+    pub time: Option<f64>,
+}
+
+fn wide(pa: &Painter, s: &str, f: &egui::FontId) -> f32 {
+    pa.layout_no_wrap(s.into(), f.clone(), Color32::WHITE).size().x
+}
+/// One item with its left end at `x`; returns its width. Without `draw` it is only measured.
+fn item(pa: &Painter, id: &str, x: f32, y: f32, k: f32, cfg: &Config, a: &Facts, fg: Color32, draw: bool) -> f32 {
+    let f = semi(11.5 * k);
+    let label = |x: f32, s: &str| {
+        // room for the widest digits, so the bar does not twitch with every number
+        let w = wide(pa, &s.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect::<String>(), &f);
+        if draw {
+            pa.text(pos2(x, y), Align2::LEFT_CENTER, s, f.clone(), fg);
+        }
+        w
+    };
+    let sign = |x: f32, g: &str, c: Color32| if draw { theme::icon(pa, pos2(x + 6.5 * k, y), g, 12.5 * k, c) };
+    let meter = |g: &str, v: u32| {
+        sign(x, g, alpha(fg, 0.85));
+        17.0 * k + label(x + 17.0 * k, &format!("{v:>2}%"))
+    };
+    match id {
+        "clock" => label(x, a.clock),
+        "cpu" => meter(ic::CPU, a.st.cpu),
+        "ram" => meter(ic::RAM, a.st.ram),
+        "network" => {
+            sign(x, if a.st.online { ic::WIFI } else { ic::NO_WIFI }, fg);
+            if a.bt {
+                sign(x + 20.0 * k, ic::BLUETOOTH, theme::hex(0x4DA3FF));
+            }
+            if a.bt { 33.0 * k } else { 13.0 * k }
+        }
+        "battery" => {
+            let Some((v, plugged)) = a.st.battery else { return 0.0 };
+            if draw {
+                let b = Rect::from_min_size(pos2(x, y - 5.0 * k), vec2(20.0, 10.0) * k);
+                let c = if !plugged && (v as u32) < cfg.low_battery_threshold { theme::RED } else { theme::GREEN };
+                pa.rect_stroke(b, 3.0 * k, Stroke::new(1.0 * k, alpha(fg, 0.55)), egui::StrokeKind::Inside);
+                pa.rect_filled(Rect::from_min_size(b.min + vec2(2.0, 2.0) * k, vec2(16.0 * v as f32 / 100.0, 6.0) * k), 1.5 * k, c);
+                pa.rect_filled(Rect::from_min_size(b.right_center() + vec2(0.6, -1.8) * k, vec2(1.6, 3.6) * k), 0.8 * k, alpha(fg, 0.55));
+                if plugged {
+                    theme::icon(pa, b.center(), ic::BOLT, 8.0 * k, fg);
+                }
+            }
+            27.0 * k + label(x + 27.0 * k, &format!("{v}%"))
+        }
+        "timer" => {
+            let Some((s, part)) = &a.timer else { return 0.0 };
+            if draw {
+                ring(pa, pos2(x + 7.0 * k, y), 5.5 * k, 2.0 * k, *part, theme::ORANGE, alpha(fg, 0.2));
+            }
+            19.0 * k + label(x + 19.0 * k, s)
+        }
+        "song" => {
+            let Some(m) = a.media else { return 0.0 };
+            let mut at = x;
+            if let Some(t) = a.art {
+                if draw {
+                    theme::image(pa, Rect::from_min_size(pos2(at, y - 8.0 * k), Vec2::splat(16.0 * k)), t, 4.0 * k, Color32::WHITE, theme::UV);
+                }
+                at += 23.0 * k;
+            }
+            if draw {
+                bars(pa, pos2(at, y + 0.5), 0.8 * k, m.accent, a.time);
+            }
+            at += 18.0 * k;
+            let w = wide(pa, &m.title, &f).min(150.0 * k);
+            if draw {
+                theme::text(pa, pos2(at, y), Align2::LEFT_CENTER, &m.title, f.clone(), fg, w + 1.0);
+            }
+            at + w - x
+        }
+        _ => 0.0,
+    }
+}
+/// A ring that is `part` full, from the top clockwise.
+fn ring(pa: &Painter, c: Pos2, r: f32, w: f32, part: f32, on: Color32, off: Color32) {
+    pa.circle_stroke(c, r, Stroke::new(w, off));
+    let n = 28;
+    let pts: Vec<Pos2> = (0..=n).map(|i| { let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * part.clamp(0.0, 1.0) * i as f32 / n as f32; c + vec2(a.cos(), a.sin()) * r }).collect();
+    pa.add(egui::Shape::line(pts, Stroke::new(w, on)));
+}
+
+/// Draw the status line inside `r` (also used by the previews in Settings), or
+/// only measure it. Returns the width it wants, with its ends.
+pub fn status(pa: &Painter, r: Rect, k: f32, cfg: &Config, a: &Facts, fg: Color32, draw: bool) -> f32 {
+    let y = r.center().y - 0.5 * k;
+    let gap = 11.0 * k;
+    let playing = cfg.show_music && a.media.is_some_and(|m| m.playing);
+    let [mut left, mut right] = sides(cfg).map(|l| l.into_iter().filter(|i| shown(cfg, i)).collect::<Vec<_>>());
+    // a song takes the place of the clock, a timer stands next to the middle
+    if playing {
+        left.retain(|i| *i != "clock");
+        right.retain(|i| *i != "clock");
+        left.insert(0, "song");
+    }
+    if a.timer.is_some() {
+        right.insert(0, "timer");
+    }
+    let put = |l: &[&str], from: f32, draw: bool| -> f32 {
+        let mut x = from;
+        for i in l {
+            let w = item(pa, i, x, y, k, cfg, a, fg, draw);
+            x += if w > 0.0 { w + gap } else { 0.0 };
+        }
+        (x - from - gap).max(0.0)
+    };
+    let (l, q) = (put(&left, 0.0, false), put(&right, 0.0, false));
+    if draw {
+        put(&left, r.left() + 14.0 * k, true);
+        put(&right, r.right() - 14.0 * k - q, true);
+    }
+    l + q + 28.0 * k + if l > 0.0 && q > 0.0 { 26.0 * k } else { 0.0 }
+}
+
+/// Four little level bars; they move while somebody looks at them.
+pub fn bars(pa: &Painter, at: Pos2, k: f32, c: Color32, time: Option<f64>) {
     for i in 0..4 {
         let h = match time {
-            Some(t) => 5.0 + 6.0 * ((t * (5.0 + i as f64 * 1.3) + i as f64 * 2.1).sin().abs() as f32),
+            Some(t) => 4.0 + 8.0 * ((t * (4.2 + i as f64 * 1.1) + i as f64 * 2.1).sin() * 0.5 + 0.5) as f32,
             None => [7.0, 11.0, 8.0, 10.0][i],
         } * k;
-        pa.rect_filled(Rect::from_min_size(pos2(at.x + i as f32 * 4.0 * k, at.y - h / 2.0), vec2(2.0 * k, h)), k, c);
+        pa.rect_filled(Rect::from_min_size(pos2(at.x + i as f32 * 4.0 * k, at.y - h / 2.0), vec2(2.2 * k, h)), 1.1 * k, c);
     }
 }
 
@@ -122,36 +201,121 @@ struct Anim {
     shown: Spring,
     open: Spring,
     side: Spring,
+    /// size of the bar and height of the panel, in hundreds of points
+    w: Spring,
+    h: Spring,
+    tall: Spring,
+    /// the message that is shown or fading, and how far it has come in
+    msg: Option<Hud>,
+    hud: Spring,
+    /// the lit dot travels from desktop to desktop; the volume bar glides
+    dot: Spring,
+    vol: Spring,
+    lift: Spring,
     last: f64,
     pass: Option<bool>,
 }
 static AN: Mutex<Option<Anim>> = Mutex::new(None);
 
-pub fn clock() -> String {
-    let n = chrono::Local::now();
-    if tr("a", "b") == "b" {
-        return n.format("%a %-d %b  %-I:%M %p").to_string();
-    }
+/// Day and time, written the way the user likes.
+pub fn when(cfg: &Config) -> (String, String) {
     use chrono::{Datelike, Timelike};
-    let d = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"][n.weekday().num_days_from_monday() as usize];
-    let m = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"][n.month0() as usize];
-    format!("{d} {} {m}  {:02}.{:02}", n.day(), n.hour(), n.minute())
+    let n = chrono::Local::now();
+    let en = tr("a", "b") == "b";
+    let half = match cfg.clock_style.as_str() { "24" => false, "12" => true, _ => en };
+    let time = if half { n.format("%-I:%M %p").to_string() } else { format!("{:02}{}{:02}", n.hour(), if en { ':' } else { '.' }, n.minute()) };
+    let day = if en { n.format("%a %-d %b").to_string() } else {
+        let d = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"][n.weekday().num_days_from_monday() as usize];
+        let m = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"][n.month0() as usize];
+        format!("{d} {} {m}", n.day())
+    };
+    (day, time)
+}
+fn clock(cfg: &Config) -> String {
+    let (d, t) = when(cfg);
+    if cfg.clock_date { format!("{d}  {t}") } else { t }
+}
+
+/// Width and height of a message.
+fn size_of(pa: &Painter, h: &Hud) -> Vec2 {
+    match h {
+        Hud::Badge(t) => vec2((wide(pa, t, &semi(12.0)) + 48.0).clamp(150.0, W), H),
+        Hud::Desktop(_, n) => vec2((*n as f32 * 26.0 + 40.0).max(150.0), H + 2.0),
+        Hud::Volume(..) => vec2(300.0, H + 2.0),
+        Hud::Charge(..) => vec2(236.0, H + 4.0),
+        Hud::Note(_) => vec2(W, 62.0),
+        Hud::Song => vec2(340.0, 60.0),
+    }
+}
+
+/// Draw a message inside `r`.
+#[allow(clippy::too_many_arguments)]
+fn message(ctx: &egui::Context, pa: &Painter, r: Rect, h: &Hud, dot: f32, vol: f32, st: &Stats, media: Option<&Media>, art: Option<egui::TextureId>) {
+    let c = pal();
+    let (y, cx) = (r.center().y, r.center().x);
+    match h {
+        Hud::Badge(t) => { theme::text(pa, r.center(), Align2::CENTER_CENTER, t, semi(12.0), c.text, r.width() - 24.0); }
+        Hud::Desktop(_, n) => {
+            let x0 = cx - (*n as f32 - 1.0) * 13.0;
+            for k in 0..*n {
+                pa.circle_filled(pos2(x0 + k as f32 * 26.0, y), 10.0, c.shell_card);
+            }
+            pa.circle_filled(pos2(x0 + dot * 26.0, y), 11.0, c.fill);
+            for k in 0..*n {
+                let near = 1.0 - (dot - k as f32).abs().min(1.0);
+                pa.text(pos2(x0 + k as f32 * 26.0, y - 0.5), Align2::CENTER_CENTER, format!("{}", k + 1), semi(11.0), mix(alpha(c.text, 0.75), Color32::WHITE, near));
+            }
+        }
+        Hud::Volume(v, m) => {
+            theme::icon(pa, pos2(r.left() + 24.0, y), if *m || *v == 0 { ic::MUTE } else { ic::VOLUME }, 14.0, c.text);
+            let b = Rect::from_min_max(pos2(r.left() + 42.0, y - 3.0), pos2(r.right() - 54.0, y + 3.0));
+            pa.rect_filled(b, 3.0, alpha(c.text, 0.2));
+            pa.rect_filled(Rect::from_min_size(b.min, vec2(b.width() * vol.clamp(0.0, 1.0), 6.0)), 3.0, if *m { c.off } else { c.text });
+            pa.text(pos2(r.right() - 16.0, y), Align2::RIGHT_CENTER, format!("{v}%"), semi(12.0), c.text);
+        }
+        Hud::Charge(v, on) => {
+            let v = st.battery.map(|b| b.0).unwrap_or(*v);
+            let tint = if *on { theme::GREEN } else { theme::ORANGE };
+            ring(pa, pos2(r.left() + 25.0, y), 9.0, 2.4, v as f32 / 100.0, tint, alpha(c.text, 0.16));
+            theme::icon(pa, pos2(r.left() + 25.0, y), if *on { ic::BOLT } else { ic::BATTERY }, 8.5, tint);
+            pa.text(pos2(r.left() + 45.0, y), Align2::LEFT_CENTER, if *on { tr("Mengisi daya", "Charging") } else { tr("Pakai baterai", "On battery") }, semi(12.0), c.text);
+            pa.text(pos2(r.right() - 18.0, y), Align2::RIGHT_CENTER, format!("{v}%"), semi(12.0), tint);
+        }
+        Hud::Note(n) => {
+            crate::overlay::win_icon(ctx, pa, Rect::from_center_size(pos2(r.left() + 36.0, y), Vec2::splat(34.0)), &n.target, &n.app, 1.0);
+            let (x, w) = (r.left() + 64.0, r.width() - 84.0);
+            theme::text(pa, pos2(x, y - 9.0), Align2::LEFT_CENTER, &n.title, semi(12.0), c.text, w - 60.0);
+            theme::text(pa, pos2(x, y + 10.0), Align2::LEFT_CENTER, if n.body.is_empty() { &n.app } else { &n.body }, reg(11.0), c.sub, w);
+            theme::text(pa, pos2(r.right() - 18.0, y - 9.0), Align2::RIGHT_CENTER, &n.app, reg(10.0), c.sub, 64.0);
+        }
+        Hud::Song => {
+            let Some(m) = media else { return };
+            let t = Rect::from_center_size(pos2(r.left() + 34.0, y), Vec2::splat(40.0));
+            match art {
+                Some(i) => theme::image(pa, t, i, 9.0, Color32::WHITE, theme::UV),
+                None => theme::art(pa, t, "musik", 1.0),
+            }
+            let (x, w) = (r.left() + 66.0, r.width() - 112.0);
+            theme::text(pa, pos2(x, y - 9.0), Align2::LEFT_CENTER, &m.title, semi(12.0), c.text, w);
+            theme::text(pa, pos2(x, y + 10.0), Align2::LEFT_CENTER, &m.artist, reg(11.0), c.sub, w);
+            bars(pa, pos2(r.right() - 34.0, y), 1.1, m.accent, Some(ctx.input(|i| i.time)));
+        }
+    }
 }
 
 pub fn paint(ctx: &egui::Context, demo: bool) {
-    let (cfg, st, media, hud, show, panel, desk, bt, low, shelf, side) = {
+    let (cfg, st, media, hud, show, hover, panel, desk, bt, low, shelf, side, timer, unseen) = {
         let s = shared::get();
-        (s.cfg.clone(), s.stats.clone(), s.media.clone(), s.hud.clone(), s.notch.show, s.panel, s.desktops, s.radios.bluetooth == Some(true), s.low_battery(), s.shelf.clone(), s.notes_page && s.cfg.notifications)
+        (s.cfg.clone(), s.stats.clone(), s.media.clone(), s.hud.clone().map(|h| h.0), s.notch.show, s.notch.hover, s.panel, s.desktops, s.radios.bluetooth == Some(true), s.low_battery(), s.shelf.clone(), s.notes_page && s.cfg.notifications, s.timer, s.unseen)
     };
     let art = cover(ctx, media.as_ref());
     let mut g = AN.lock().unwrap();
     let an = g.get_or_insert_with(Anim::default);
     let now = ctx.input(|i| i.time);
     let dt = motion::step(&mut an.last, now);
-    let m = cfg.motion();
     let goals = [show, panel, side].map(|b| b as u8 as f32);
-    for ((s, g), t) in [&mut an.shown, &mut an.open, &mut an.side].into_iter().zip(goals).zip([0.28, 0.30, 0.26]) {
-        if demo { *s = Spring::at(g) } else { s.to(g, t * m, 1.0, dt) }
+    for (s, g) in [&mut an.shown, &mut an.open, &mut an.side].into_iter().zip(goals) {
+        if demo { *s = Spring::at(g * motion::filmed()) } else { s.go(g, Feel::Normal, dt) }
     }
     if demo {
         an.shown = Spring::at(1.0);
@@ -160,136 +324,192 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
     let c = pal();
     let scr = ctx.screen_rect();
     let full = cfg.notch_layout == "full_width_bar";
-    let up = (1.0 - an.shown.x) * (H + 4.0);
-    let mut cx = scr.center().x;
-    if !full {
-        cx = match cfg.notch_position.as_str() {
-            "top_left" => scr.left() + W / 2.0 + 18.0,
-            "top_right" => scr.right() - W / 2.0 - 18.0,
-            _ => cx,
-        };
+    let island = cfg.notch_shape == "island" && !full;
+    // ---- how big the bar wants to be
+    let pa0 = ctx.layer_painter(egui::LayerId::background());
+    let song = cfg.show_music && media.as_ref().is_some_and(|m| m.playing);
+    let facts = Facts { st: &st, media: media.as_ref(), art, clock: &clock(&cfg), bt, timer: timer.map(|t| (control::left(t), t.0.saturating_duration_since(std::time::Instant::now()).as_secs_f32() / t.1.max(1) as f32)), time: (hover && song && !panel).then_some(now) };
+    let bar_h = if island { 28.0 } else { H };
+    let plain = vec2(if cfg.notch_size == "wide" { W } else { (status(&pa0, Rect::ZERO, 1.0, &cfg, &facts, c.text, false).max(desk.1 as f32 * 14.0 + 60.0) / 4.0).ceil().clamp(30.0, W * 1.25 / 4.0) * 4.0 }, bar_h);
+    if let Some(h) = &hud {
+        if an.msg.as_ref().is_none_or(|m| std::mem::discriminant(m) != std::mem::discriminant(h)) {
+            an.hud = Spring::at(0.0);
+            if let Hud::Volume(v, _) = h { an.vol = Spring::at(*v as f32 / 100.0) }
+            if let Hud::Desktop(..) = h { an.dot = Spring::at(an.dot.x) }
+        }
+        an.msg = Some(h.clone());
     }
-    let mut rest = Rect::from_min_size(pos2(cx - W / 2.0, scr.top()), vec2(W, H));
-    if full {
-        rest = Rect::from_min_size(scr.min, vec2(scr.width(), H));
+    let talk = hud.is_some() && !panel;
+    let want = match (&an.msg, talk) { (Some(m), true) => size_of(&pa0, m), _ => plain };
+    let lift = hover && !panel && !talk;
+    let tall = control::tall(&cfg);
+    // the panel may use what the cards under it leave of the screen
+    let cards = if cfg.show_music && media.is_some() && !control::editing() { MUSIC + GAP } else { 0.0 } + if cfg.file_shelf && !shelf.is_empty() { 64.0 + GAP } else { 0.0 };
+    let tall = tall.min(scr.height() - cards - 14.0);
+    let (dot, vol) = match &an.msg { Some(Hud::Desktop(i, _)) => (*i as f32, an.vol.x), Some(Hud::Volume(v, m)) => (an.dot.x, if *m { 0.0 } else { *v as f32 / 100.0 }), _ => (desk.0 as f32, an.vol.x) };
+    let quiet = an.w.x == 0.0 || demo;
+    let mut moving = false;
+    for (s, goal, feel) in [
+        (&mut an.w, (want.x + lift as u8 as f32 * 10.0) / 100.0, Feel::Normal),
+        (&mut an.h, (want.y + lift as u8 as f32 * 2.0) / 100.0, Feel::Normal),
+        (&mut an.tall, tall / 100.0, Feel::Normal),
+        (&mut an.hud, talk as u8 as f32, Feel::Normal),
+        (&mut an.dot, dot, Feel::Normal),
+        (&mut an.vol, vol, Feel::Quick),
+        (&mut an.lift, lift as u8 as f32, Feel::Quick),
+    ] {
+        if quiet { *s = Spring::at(goal) } else { s.go(goal, feel, dt) }
+        // hundreds of points: a tenth of a pixel is the end of the way
+        if (s.x - goal).abs() < 0.001 && s.v.abs() < 0.03 {
+            *s = Spring::at(goal);
+        }
+        moving |= !s.still(goal);
     }
+    if o < 0.01 {
+        an.tall = Spring::at(tall / 100.0);
+    }
+    let tall = an.tall.x * 100.0;
+    let (bw, bh) = (an.w.x * 100.0, an.h.x * 100.0);
+    let top = scr.top() + if island { 5.0 } else { 0.0 };
+    let up = (1.0 - an.shown.x) * (bh + 9.0);
+    // a bar of width `w` keeps its place: the corner it sits in, or the middle
+    let spread = |w: f32| -> f32 {
+        match cfg.notch_position.as_str() {
+            _ if full => scr.center().x - w / 2.0,
+            "top_left" => scr.left() + 18.0,
+            "top_right" => scr.right() - 18.0 - w,
+            _ => scr.center().x - w / 2.0,
+        }
+    };
+    let rest = if full { Rect::from_min_size(scr.min, vec2(scr.width(), H)) } else { Rect::from_min_max(pos2(spread(plain.x), scr.top()), pos2(spread(plain.x) + plain.x, top + plain.y)) };
     // the notification side grows to the left, or to the right when the Notch sits in the left corner
-    let wide = SIDE * an.side.x.clamp(0.0, 1.0) * o;
+    let beside = SIDE * an.side.x.clamp(0.0, 1.0) * o;
     let flip = cfg.notch_position == "top_left" && !full;
-    let main = Rect::from_min_size(pos2(cx - W / 2.0, scr.top() - up), vec2(W, H + (TALL - H) * o));
-    let r = if flip { Rect::from_min_max(main.min, main.max + vec2(wide, 0.0)) } else { Rect::from_min_max(main.min - vec2(wide, 0.0), main.max) };
+    let mw = bw + (W - bw) * o;
+    let main = Rect::from_min_size(pos2(spread(mw), top - up), vec2(mw, bh + (tall - bh) * o));
+    let r = if flip { Rect::from_min_max(main.min, main.max + vec2(beside, 0.0)) } else { Rect::from_min_max(main.min - vec2(beside, 0.0), main.max) };
     let mut hot = r.union(rest);
-    let radius = match cfg.corner_style.as_str() { "pill" => 16.0, "square" => 4.0, _ => 13.0 } + 7.0 * o;
+    let round = match cfg.corner_style.as_str() { "pill" => 16.0, "square" => 4.0, _ => 13.0 };
+    let radius = (round + 3.0 * an.hud.x * (bh > 40.0) as u8 as f32 + 7.0 * o).min(bh / 2.0 + 7.0 * o);
     // the bar can follow the theme, the wallpaper, or stay solid
-    let solid = if cfg.notch_backdrop == "solid" { c.shell } else { alpha(c.shell, 0.86) };
     let fg = c.text;
-    let mut acts: Vec<Box<dyn FnOnce() + Send>> = vec![];
+    let mut acts: Acts = vec![];
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
         let pa = ui.painter().clone();
         if an.shown.x <= 0.001 {
             return;
         }
-        let backdrop = |r: Rect, rad: f32| {
+        let corners = CornerRadius { nw: if island { radius as u8 } else { 0 }, ne: if island { radius as u8 } else { 0 }, sw: radius as u8, se: radius as u8 };
+        let backdrop = |r: Rect| {
             if cfg.notch_backdrop != "solid" {
                 if let Some(t) = crate::wallpaper::current(ctx) {
                     let q = (r.left() - scr.left()) / scr.width() * 0.25 + 0.36;
                     // "frosted" samples a tiny strip, which the GPU smears into a soft blur
                     let h = if cfg.notch_backdrop == "frosted" { 0.004 } else { r.height() / 860.0 };
                     let uv = Rect::from_min_size(pos2(q, 0.0), vec2(r.width() / 1536.0, h));
-                    pa.add(egui::epaint::RectShape::filled(r, CornerRadius { nw: 0, ne: 0, sw: rad as u8, se: rad as u8 }, Color32::WHITE).with_texture(t.id(), uv));
+                    pa.add(egui::epaint::RectShape::filled(r, corners, Color32::WHITE).with_texture(t.id(), uv));
                 }
-                pa.rect_filled(r, CornerRadius { nw: 0, ne: 0, sw: rad as u8, se: rad as u8 }, alpha(c.shell, if cfg.notch_backdrop == "frosted" { 0.62 } else { 0.42 }));
+                pa.rect_filled(r, corners, alpha(c.shell, if cfg.notch_backdrop == "frosted" { 0.62 } else { 0.42 }));
+                pa.rect_stroke(r, corners, Stroke::new(1.0_f32, alpha(c.text, 0.10)), egui::StrokeKind::Inside);
+            } else if island {
+                pa.rect_filled(r, corners, c.shell);
             } else {
-                capsule(&pa, r, rad, solid);
+                capsule(&pa, r, radius, c.shell);
             }
         };
         if full && o < 0.999 {
             pa.rect_filled(Rect::from_min_size(pos2(scr.left(), scr.top() - up), vec2(scr.width(), H)), 0.0, c.shell);
         }
-        if !full || o > 0.0 {
-            backdrop(r, radius);
+        if !full || o > 0.0 || an.hud.x > 0.0 {
+            backdrop(r);
         }
-        let line = Rect::from_min_size(if full { pos2(scr.left() + 6.0, scr.top() - up) } else { main.left_top() }, vec2(if full { scr.width() - 12.0 } else { W }, H));
-        if full || o < 0.35 {
-        match hud.filter(|_| o < 0.05) {
-            Some((h, _)) => {
-                let y = line.center().y;
-                match h {
-                    Hud::Badge(t) => { theme::text(&pa, pos2(cx, y), Align2::CENTER_CENTER, &t, semi(12.0), fg, W - 40.0); }
-                    Hud::Desktop(i, n) => {
-                        // one numbered dot per desktop, the current one lit; the numbers on the right stay
-                        for k in 0..n {
-                            let q = pos2(line.left() + 20.0 + k as f32 * 24.0, y);
-                            let on = k == i;
-                            pa.circle_filled(q, 10.0, if on { c.fill } else { c.shell_card });
-                            pa.text(q, Align2::CENTER_CENTER, format!("{}", k + 1), semi(11.0), if on { Color32::WHITE } else { alpha(fg, 0.75) });
-                        }
-                        status(&pa, line, 1.0, &Config { show_clock: false, show_music: false, ..cfg.clone() }, &st, None, None, "", bt, fg);
-                    }
-                    Hud::Volume(v, m) => {
-                        theme::icon(&pa, pos2(cx - 150.0, y), if m || v == 0 { ic::MUTE } else { ic::VOLUME }, 14.0, fg);
-                        let b = Rect::from_min_size(pos2(cx - 130.0, y - 2.5), vec2(240.0, 5.0));
-                        pa.rect_filled(b, 2.5, alpha(fg, 0.2));
-                        pa.rect_filled(Rect::from_min_size(b.min, vec2(b.width() * if m { 0.0 } else { v as f32 / 100.0 }, 5.0)), 2.5, fg);
-                        pa.text(pos2(cx + 152.0, y), Align2::RIGHT_CENTER, format!("{v}%"), semi(12.0), fg);
-                    }
-                }
+        let line = if full { Rect::from_min_size(pos2(scr.left() + 6.0, scr.top() - up), vec2(scr.width() - 12.0, H)) } else { Rect::from_min_size(main.min, vec2(main.width(), bh)) };
+        // the bar's own content makes way for a message, and both for the panel
+        let gone = 1.0 - (o / 0.3).min(1.0);
+        let faded = |a: f32| { let mut p = pa.with_clip_rect(if full { scr } else { r }); p.set_opacity(a.clamp(0.0, 1.0)); p };
+        let base = if full { 1.0 } else { gone * (1.0 - an.hud.x * 2.4).clamp(0.0, 1.0) };
+        if base > 0.0 {
+            // laid out at the width it is made for, so nothing slides about while the bar grows
+            let sit = if full { line } else { Rect::from_center_size(line.center(), vec2(plain.x.min(line.width().max(plain.x * 0.94)), line.height())) };
+            let p = faded(base);
+            status(&p, sit, 1.0, &cfg, &facts, fg, true);
+            if cfg.notifications && unseen {
+                p.circle_filled(pos2(line.left() + 6.5, line.center().y), 2.6, theme::RED);
             }
-            None => {
-                status(&pa, line, 1.0, &cfg, &st, media.as_ref(), art, &clock(), bt, fg);
-                if cfg.notifications && shared::get().unseen {
-                    pa.circle_filled(pos2(line.left() + 7.0, line.center().y), 2.6, theme::RED);
-                }
-                if cfg.show_badge && !full && desk.1 > 1 && o < 0.3 {
-                    let w = 14.0;
-                    let x0 = cx - desk.1 as f32 * w / 2.0;
-                    for k in 0..desk.1 {
-                        let q = Rect::from_min_size(pos2(x0 + k as f32 * w + 2.0, line.bottom() - 4.0), vec2(w - 4.0, 1.6));
-                        pa.rect_filled(q, 0.8, if k == desk.0 { c.accent.lerp_to_gamma(fg, 0.2) } else { alpha(fg, 0.16) });
-                    }
+            if cfg.show_badge && !full && desk.1 > 1 {
+                let w = 14.0;
+                let x0 = line.center().x - desk.1 as f32 * w / 2.0;
+                for k in 0..desk.1 {
+                    let near = 1.0 - (an.dot.x - k as f32).abs().min(1.0);
+                    let q = Rect::from_min_size(pos2(x0 + k as f32 * w + 2.0, line.bottom() - 4.0), vec2(w - 4.0, 1.6));
+                    p.rect_filled(q, 0.8, mix(alpha(fg, 0.16), c.accent.lerp_to_gamma(fg, 0.2), near));
                 }
             }
         }
+        if let (Some(m), true) = (&an.msg, an.hud.x > 0.02 && gone > 0.0) {
+            let size = size_of(&pa, m);
+            let q = Rect::from_center_size(pos2(main.center().x, main.top() + bh / 2.0), size);
+            message(ctx, &faded((an.hud.x - 0.3) / 0.7 * gone), q.translate(vec2(0.0, (1.0 - an.hud.x) * -6.0)), m, an.dot.x, an.vol.x, &st, media.as_ref(), art);
         }
         if low && o < 0.05 {
             pa.rect_filled(Rect::from_min_size(line.left_bottom() + vec2(12.0, -2.0), vec2(line.width() - 24.0, 2.0)), 1.0, theme::RED);
         }
-        if o > 0.35 && (panel || demo) {
-            let f = ((o - 0.35) / 0.65).clamp(0.0, 1.0);
+        if o > 0.0 {
+            // it takes clicks from its first picture on, and none on its way out
+            ui.add_enabled_ui(panel || demo, |ui| {
+            let f = ((o - 0.12) / 0.88).clamp(0.0, 1.0);
             let clip = pa.with_clip_rect(r);
-            ui.set_clip_rect(r);
-            let on = Panel { ctx, a: f, cfg: &cfg, shelf: &shelf, st: &st };
-            let body = Rect::from_min_size(main.min, vec2(W, TALL));
+            ui.set_clip_rect(scr);
+            let body = Rect::from_min_size(pos2(spread(W), main.top()), vec2(W, tall));
+            if panel {
+                hot = hot.union(body);
+            }
+            let on = Panel { ctx, a: f, cfg: &cfg, shelf: &shelf, st: &st, live: panel || demo, off: ctx.input(|i| i.viewport().inner_rect).map(|r| r.min.to_vec2()).unwrap_or_default() };
             on.control(ui, &clip, body, side, &mut acts);
             if an.side.x > 0.6 && side {
                 let x = if flip { body.right() } else { body.left() - SIDE };
-                on.notes(ui, &clip, Rect::from_min_size(pos2(x, body.top()), vec2(SIDE, TALL)), &mut acts);
+                on.notes(ui, &clip, Rect::from_min_size(pos2(x, body.top()), vec2(SIDE, tall)), &mut acts);
                 clip.vline(if flip { body.right() } else { body.left() }, (body.top() + 15.0)..=(body.bottom() - 14.0), Stroke::new(1.0_f32, alpha(c.border, f)));
             }
             // cards under the panel: the song, and files waiting on the shelf
-            ui.set_clip_rect(scr);
+            let shell = alpha(c.shell, (f * 3.0).min(1.0));
             let mut y = main.bottom() + GAP;
-            if let (Some(m), true) = (&media, cfg.show_music) {
-                let q = Rect::from_min_size(pos2(main.left(), y), vec2(W, MUSIC));
-                backdrop_card(&pa, q, alpha(c.shell, f));
+            if let (Some(m), true) = (&media, cfg.show_music && !control::editing()) {
+                let q = Rect::from_min_size(pos2(body.left(), y), vec2(W, MUSIC));
+                pa.rect_filled(q, CornerRadius::same(18), shell);
                 on.music(ui, &pa, q, m, art, &mut acts);
                 hot = hot.union(q);
                 y += MUSIC + GAP;
             }
             if cfg.file_shelf && !shelf.is_empty() {
-                let q = Rect::from_min_size(pos2(main.left(), y), vec2(W, 64.0));
-                backdrop_card(&pa, q, alpha(c.shell, f));
+                let q = Rect::from_min_size(pos2(body.left(), y), vec2(W, 64.0));
+                pa.rect_filled(q, CornerRadius::same(18), shell);
                 on.files(ui, &pa, q);
                 hot = hot.union(q);
             }
+            });
         }
         if !demo && an.shown.x > 0.5 && !panel {
-            let res = ui.interact(line, Id::new("notch"), Sense::click());
+            let res = ui.interact(line.union(if an.hud.x > 0.5 { r } else { line }), Id::new("notch"), Sense::click());
             if res.clicked() {
-                acts.push(Box::new(|| crate::pulse::open_panel(false)));
+                match an.msg.clone().filter(|_| talk) {
+                    Some(Hud::Note(n)) if !n.target.is_empty() => control::open_note(n.id, n.target, &mut acts),
+                    _ => acts.push(Box::new(|| crate::pulse::open_panel(false))),
+                }
             }
             if res.secondary_clicked() {
                 acts.push(Box::new(|| wm::send(Action::Settings)));
+            }
+            if res.middle_clicked() && media.is_some() {
+                acts.push(Box::new(|| sys::media_key(0)));
+            }
+            if res.hovered() {
+                let d: f32 = ctx.input(|i| i.events.iter().map(|e| if let egui::Event::MouseWheel { delta, .. } = e { delta.y } else { 0.0 }).sum());
+                match cfg.notch_scroll.as_str() {
+                    "volume" if d != 0.0 => wm::send(Action::Volume(if d > 0.0 { 4 } else { -4 })),
+                    "desktop" if d != 0.0 => wm::send(if d > 0.0 { Action::WsPrev } else { Action::WsNext }),
+                    _ => {}
+                }
             }
         }
         // files dropped on the Notch wait on the shelf
@@ -327,10 +547,21 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
         an.pass = Some(pass);
         p::click_through(hwnd, pass);
     }
-    if !an.shown.still(goals[0]) || !an.open.still(goals[1]) || !an.side.still(goals[2]) {
+    if hwnd != 0 && !pass && hover && ctx.input(|i| i.pointer.latest_pos()).is_none() {
+        p::tell_pointer(hwnd);
+        ctx.request_repaint_after(Duration::from_millis(16));
+    }
+    if !an.shown.still(goals[0]) || !an.open.still(goals[1]) || !an.side.still(goals[2]) || moving {
         ctx.request_repaint();
+    } else if !show {
+    } else if song && (panel || hover) || matches!(hud, Some(Hud::Song)) {
+        ctx.request_repaint_after(Duration::from_millis(33)); // the bars of the song
+    } else if timer.is_some() {
+        // just after the second that is shown is over
+        let ms = timer.map_or(0, |t| t.0.saturating_duration_since(std::time::Instant::now()).subsec_millis());
+        ctx.request_repaint_after(Duration::from_millis(ms as u64 + 20));
     } else if panel {
-        ctx.request_repaint_after(Duration::from_millis(400));
+        ctx.request_repaint_after(Duration::from_millis(1000));
     }
     drop(g);
     if fx::NOTCH.load(Ordering::Relaxed) == 0 {
@@ -342,430 +573,19 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
     }
 }
 
-fn backdrop_card(pa: &Painter, r: Rect, fill: Color32) {
-    pa.rect_filled(r, CornerRadius::same(18), fill);
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-type Acts = Vec<Box<dyn FnOnce() + Send>>;
-
-/// Everything the open Control Center needs to draw itself.
-struct Panel<'a> {
-    ctx: &'a egui::Context,
-    a: f32,
-    cfg: &'a Config,
-    shelf: &'a [std::path::PathBuf],
-    st: &'a Stats,
-}
-
-impl Panel<'_> {
-    fn card(&self, pa: &Painter, r: Rect, radius: u8, lit: bool, over: bool) {
-        let c = pal();
-        pa.rect_filled(r, CornerRadius::same(radius), alpha(if lit { c.fill } else if over { c.raised } else { c.shell_card }, self.a));
-        if !lit {
-            pa.rect_stroke(r, CornerRadius::same(radius), Stroke::new(1.0_f32, alpha(c.border, self.a * 0.8)), egui::StrokeKind::Inside);
+    #[test]
+    fn every_item_stands_somewhere_once() {
+        let mut c = Config { notch_left: vec!["battery".into(), "nonsense".into()], notch_right: vec!["clock".into(), "battery".into()], ..Config::default() };
+        let [l, r] = sides(&c);
+        assert_eq!(l, ["battery"]);
+        assert_eq!(r, ["clock", "network", "cpu", "ram"]);
+        for i in ITEMS {
+            show(&mut c, i, false);
+            assert!(!shown(&c, i));
         }
     }
-
-    /// A round button in the header.
-    fn round(&self, ui: &mut egui::Ui, pa: &Painter, at: egui::Pos2, glyph: &str, fill: Option<Color32>, tip: &str) -> bool {
-        let c = pal();
-        let res = ui.interact(Rect::from_center_size(at, Vec2::splat(30.0)), Id::new(("round", tip)), Sense::click());
-        pa.circle(at, 14.0, alpha(fill.unwrap_or(if res.hovered() { c.raised } else { c.shell_card }), self.a), Stroke::new(1.0_f32, alpha(c.border, self.a * 0.8)));
-        theme::icon(pa, at, glyph, 13.0, alpha(if fill.is_some() { Color32::WHITE } else { c.text }, self.a));
-        res.on_hover_text(tip).clicked()
-    }
-
-    /// A slider that fills like a glass.
-    fn level(&self, ui: &mut egui::Ui, pa: &Painter, r: Rect, glyph: &str, v: &mut u32, id: &str) -> bool {
-        let c = pal();
-        let res = ui.interact(r, Id::new(id), Sense::click_and_drag());
-        let mut ch = false;
-        if let Some(q) = res.interact_pointer_pos() {
-            let n = ((q.x - r.left()) / r.width() * 100.0).round().clamp(0.0, 100.0) as u32;
-            ch = n != *v;
-            *v = n;
-        }
-        pa.rect_filled(r, CornerRadius::same(14), alpha(c.raised, self.a));
-        let w = r.width() * *v as f32 / 100.0;
-        if *v > 0 {
-            // short fills keep the round left end of the track
-            pa.with_clip_rect(Rect::from_min_size(r.min, vec2(w.max(10.0), r.height())).intersect(pa.clip_rect())).rect_filled(Rect::from_min_size(r.min, vec2(w.max(27.0), r.height())), CornerRadius::same(14), alpha(c.fill, self.a));
-        }
-        pa.rect_stroke(r, CornerRadius::same(14), Stroke::new(1.0_f32, alpha(c.border, self.a * 0.8)), egui::StrokeKind::Inside);
-        theme::icon(pa, r.left_center() + vec2(20.0, 0.0), glyph, 14.0, alpha(if w > 30.0 { Color32::WHITE } else { c.text }, self.a));
-        pa.text(r.right_center() - vec2(15.0, 0.0), Align2::RIGHT_CENTER, format!("{v}"), semi(12.0), alpha(if w > r.width() - 24.0 { Color32::WHITE } else { c.text }, self.a));
-        ch
-    }
-
-    fn control(&self, ui: &mut egui::Ui, pa: &Painter, r: Rect, side: bool, acts: &mut Acts) {
-        let c = pal();
-        let a = self.a;
-        let (mut vol, muted, mut bright, radios, ssid, power) = {
-            let s = shared::get();
-            (s.volume.0, s.volume.1, s.brightness, s.radios, s.ssid.clone(), s.power)
-        };
-        let menu = Id::new("power-menu");
-        let mut open: u8 = self.ctx.data(|d| d.get_temp(menu)).unwrap_or(0);
-        let was = open;
-        let (x0, x1) = (r.left() + 14.4, r.right() - 14.4);
-        let w = x1 - x0;
-        // ---- header
-        let y = r.top() + 33.0;
-        let now = chrono::Local::now();
-        let full = clock();
-        let (day, _) = full.split_once("  ").unwrap_or((&full, ""));
-        let mut x = x0 + theme::text(pa, pos2(x0, y), Align2::LEFT_CENTER, &now.format("%H:%M").to_string(), semi(12.0), alpha(c.text, a), 60.0) + 8.0;
-        x += theme::text(pa, pos2(x, y), Align2::LEFT_CENTER, day, reg(12.0), alpha(c.sub, a), 90.0) + 10.0;
-        if let Some((v, plugged)) = self.st.battery {
-            let g = if plugged { ic::BOLT } else { ic::BATTERY };
-            theme::icon(pa, pos2(x + 6.0, y), g, if plugged { 12.0 } else { 17.0 }, alpha(if !plugged && (v as u32) < self.cfg.low_battery_threshold { theme::RED } else { theme::GREEN }, a));
-            theme::text(pa, pos2(x + if plugged { 15.0 } else { 19.0 }, y), Align2::LEFT_CENTER, &format!("{v}%"), semi(12.0), alpha(c.text, a), 50.0);
-        }
-        let at = |i: f32| pos2(x1 - 14.0 - i * 34.4, y);
-        if self.round(ui, pa, at(0.0), ic::POWER, Some(if open > 0 { theme::RED } else { theme::hex(if c.dark { 0x3A1214 } else { 0xC4322A }) }), tr("Daya", "Power")) {
-            open = (open == 0) as u8;
-        }
-        if self.round(ui, pa, at(1.0), ic::GEAR, None, tr("Pengaturan", "Settings")) {
-            shared::get().panel = false;
-            wm::send(Action::Settings);
-        }
-        if self.cfg.notifications && self.round(ui, pa, at(2.0), ic::BELL, side.then_some(c.fill), tr("Panel notifikasi", "Notification panel")) {
-            show_side(!side, acts);
-        }
-        // ---- tiles
-        let (tw, th) = (179.0, 51.5);
-        let gap = w - 2.0 * tw;
-        let yes = |b: bool| if b { tr("Nyala", "On") } else { tr("Mati", "Off") };
-        let none = tr("Tidak ada", "Not available");
-        let tile = |i: usize, g: &str, name: &str, sub: &str, on: bool, enabled: bool| -> bool {
-            let q = Rect::from_min_size(pos2(x0 + (i % 2) as f32 * (tw + gap), r.top() + 61.0 + (i / 2) as f32 * 62.2), vec2(tw, th));
-            let res = ui.interact(q, Id::new(("cc", i)), Sense::click());
-            self.card(pa, q, 15, on, res.hovered() && enabled);
-            let k = if enabled { a } else { a * 0.5 };
-            pa.circle_filled(q.left_center() + vec2(25.5, 0.0), 15.0, alpha(if on { c.fill.lerp_to_gamma(Color32::WHITE, 0.16) } else { c.raised }, k));
-            let (fg, sc) = if on { (Color32::WHITE, Color32::from_white_alpha(232)) } else { (c.text, c.sub) };
-            theme::icon(pa, q.left_center() + vec2(25.5, 0.0), g, 14.5, alpha(fg, k));
-            theme::text(pa, q.left_center() + vec2(49.5, -8.0), Align2::LEFT_CENTER, name, semi(12.0), alpha(fg, k), tw - 58.0);
-            theme::text(pa, q.left_center() + vec2(49.5, 8.5), Align2::LEFT_CENTER, sub, reg(11.0), alpha(sc, k), tw - 58.0);
-            res.clicked() && enabled
-        };
-        let wifi = if radios.wifi == Some(true) && !ssid.is_empty() { ssid.as_str() } else { radios.wifi.map(yes).unwrap_or(none) };
-        if tile(0, ic::WIFI, "Wi-Fi", wifi, radios.wifi == Some(true), radios.wifi.is_some()) {
-            let on = radios.wifi != Some(true);
-            shared::get().radios.wifi = Some(on);
-            acts.push(Box::new(move || sys::set_radio(false, on)));
-        }
-        if tile(1, ic::BLUETOOTH, "Bluetooth", radios.bluetooth.map(yes).unwrap_or(none), radios.bluetooth == Some(true), radios.bluetooth.is_some()) {
-            let on = radios.bluetooth != Some(true);
-            shared::get().radios.bluetooth = Some(on);
-            acts.push(Box::new(move || sys::set_radio(true, on)));
-        }
-        let game = !self.cfg.shortcuts_enabled;
-        if tile(2, ic::GAME, tr("Mode Game", "Game mode"), if game { tr("Pintasan dijeda", "Shortcuts paused") } else { tr("Mati", "Off") }, game, true) {
-            change(acts, move |n| n.shortcuts_enabled = game);
-        }
-        let names = [tr("Hemat", "Saver"), tr("Seimbang", "Balanced"), tr("Performa", "Performance")];
-        if tile(3, ic::BOLT, tr("Mode Baterai", "Power mode"), power.map(|p| names[p.min(2) as usize]).unwrap_or(none), power == Some(2), power.is_some()) {
-            let n = (power.unwrap_or(1) + 1) % 3;
-            acts.push(Box::new(move || {
-                sys::set_power_mode(n);
-                shared::get().power = sys::power_mode();
-                crate::pulse::repaint(crate::NOTCH_ID);
-            }));
-        }
-        // ---- levels
-        let y = r.top() + 185.6;
-        if self.level(ui, pa, Rect::from_min_size(pos2(x0, y), vec2(w - 46.4, 38.4)), if muted || vol == 0 { ic::MUTE } else { ic::VOLUME }, &mut vol, "vol") {
-            shared::get().volume = (vol, false);
-            acts.push(Box::new(move || sys::set_volume(vol)));
-            self.ctx.request_repaint();
-        }
-        let small = |ui: &mut egui::Ui, q: Rect, g: &str, tip: &str, lit: bool| {
-            let res = ui.interact(q, Id::new(("cb", tip)), Sense::click());
-            self.card(pa, q, 13, lit, res.hovered());
-            theme::icon(pa, q.center(), g, 14.5, alpha(if lit { Color32::WHITE } else { c.text }, a));
-            res.on_hover_text(tip).clicked()
-        };
-        if small(ui, Rect::from_min_size(pos2(x1 - 38.4, y), Vec2::splat(38.4)), ic::MIXER, tr("Pengatur suara", "Sound mixer"), false) {
-            shared::get().panel = false;
-            acts.push(Box::new(|| { p::launch_with("ms-settings:apps-volume", ""); }));
-        }
-        let q = Rect::from_min_size(pos2(x0, r.top() + 234.4), vec2(w, 38.4));
-        match bright.as_mut() {
-            Some(b) => {
-                if self.level(ui, pa, q, ic::SUN, b, "lcd") {
-                    let b = (*b).max(1);
-                    shared::get().brightness = Some(b);
-                    acts.push(Box::new(move || sys::set_brightness(b)));
-                    self.ctx.request_repaint();
-                }
-            }
-            None => {
-                self.card(pa, q, 13, false, false);
-                pa.text(q.center(), Align2::CENTER_CENTER, tr("Kecerahan layar ini tidak bisa diatur", "This screen's brightness cannot be set"), reg(11.0), alpha(c.sub, a));
-            }
-        }
-        // ---- ten buttons, or the power menu
-        let top = r.top() + 283.2;
-        if open > 0 {
-            let list = [(ic::LOCK, tr("Kunci", "Lock")), (ic::MOON, tr("Tidur", "Sleep")), (ic::RESET, tr("Mulai ulang", "Restart")), (ic::POWER, tr("Matikan", "Shut down"))];
-            for (i, (g, t)) in list.into_iter().enumerate() {
-                let q = Rect::from_min_size(pos2(x0 + (i % 2) as f32 * (tw + gap), top + (i / 2) as f32 * 46.4), vec2(tw, 38.4));
-                let res = ui.interact(q, Id::new(("pw", i)), Sense::click());
-                let sure = open == i as u8 + 1 && i > 1;
-                self.card(pa, q, 13, false, res.hovered());
-                if sure {
-                    pa.rect_filled(q, CornerRadius::same(14), alpha(theme::RED, a));
-                }
-                theme::icon(pa, q.left_center() + vec2(24.0, 0.0), g, 14.0, alpha(if sure { Color32::WHITE } else { c.text }, a));
-                pa.text(q.left_center() + vec2(42.0, 0.0), Align2::LEFT_CENTER, if sure { tr("Klik lagi untuk yakin", "Click again to confirm") } else { t }, semi(12.0), alpha(if sure { Color32::WHITE } else { c.text }, a));
-                if res.clicked() {
-                    if i < 2 || sure {
-                        open = 0;
-                        shared::get().panel = false;
-                        acts.push(Box::new(move || sys::power(i)));
-                    } else {
-                        open = i as u8 + 1; // restart and shut down ask once more
-                    }
-                }
-            }
-        } else {
-            let quiet = self.cfg.notif_quiet;
-            let dark = c.text.r() > 128;
-            let list: [(&str, &str, Action, bool); 10] = [
-                (ic::CROP, tr("Tangkap layar", "Capture"), Action::Capture, false),
-                (ic::CLIPBOARD, tr("Riwayat clipboard", "Clipboard history"), Action::Clipboard, false),
-                (ic::FOLDER, "Files", Action::Nothing, false),
-                (ic::MOON, tr("Jangan ganggu", "Do not disturb"), Action::Nothing, quiet),
-                (ic::SUN, tr("Ganti terang atau gelap", "Light or dark"), Action::Nothing, false),
-                (ic::PALETTE, "Wallpaper", Action::WallPicker, false),
-                (ic::APPS, "App Grid", Action::AppGrid, false),
-                (ic::DESKTOPS, "Mission Control", Action::MissionControl, false),
-                (ic::KEYBOARD, tr("Daftar pintasan", "Shortcut list"), Action::Cheat, false),
-                (ic::SEARCH, tr("Cari", "Search"), Action::Search, false),
-            ];
-            let step = (w + 8.4) / 5.0;
-            for (i, (g, t, act, lit)) in list.into_iter().enumerate() {
-                let q = Rect::from_min_size(pos2(x0 + (i % 5) as f32 * step, top + (i / 5) as f32 * 46.4), vec2(step - 8.4, 38.4));
-                if !small(ui, q, g, t, lit) {
-                    continue;
-                }
-                match i {
-                    3 => change(acts, move |n| n.notif_quiet = !quiet),
-                    4 => change(acts, move |n| n.color_mode = if dark { "light" } else { "dark" }.into()),
-                    _ => {
-                        shared::get().panel = false;
-                        acts.push(Box::new(move || {
-                            if act == Action::Nothing {
-                                p::launch("@files");
-                                return;
-                            }
-                            if act == Action::Capture {
-                                std::thread::sleep(Duration::from_millis(350)); // let the panel close first
-                            }
-                            wm::send(act);
-                        }));
-                    }
-                }
-            }
-        }
-        if open != was {
-            self.ctx.data_mut(|d| d.insert_temp(menu, open));
-            self.ctx.request_repaint();
-        }
-    }
-
-    /// The song card under the Control Center.
-    fn music(&self, ui: &mut egui::Ui, pa: &Painter, r: Rect, m: &Media, art: Option<egui::TextureId>, acts: &mut Acts) {
-        let c = pal();
-        let a = self.a;
-        let t = Rect::from_min_size(r.min + vec2(12.0, 12.0), Vec2::splat(56.0));
-        match art {
-            Some(i) => theme::image(pa, t, i, 10.0, alpha(Color32::WHITE, a), theme::UV),
-            None => theme::art(pa, t, "musik", a),
-        }
-        let x = r.left() + 80.0;
-        let w = r.right() - 48.0 - x;
-        theme::text(pa, pos2(x, r.top() + 24.0), Align2::LEFT_CENTER, &m.title, semi(14.0), alpha(c.text, a), w);
-        theme::text(pa, pos2(x, r.top() + 41.0), Align2::LEFT_CENTER, &m.artist, reg(11.0), alpha(c.sub, a), w);
-        theme::text(pa, pos2(x, r.top() + 58.0), Align2::LEFT_CENTER, &format!("● {}{}", if m.playing { tr("Memutar", "Playing") } else { tr("Dijeda", "Paused") }, if m.app.is_empty() { String::new() } else { format!(" · {}", m.app) }), reg(11.0), alpha(c.sub, a), w);
-        bars(pa, r.right_top() + vec2(-31.0, 43.0), 1.1, alpha(m.accent, a), m.playing.then(|| self.ctx.input(|i| i.time)));
-        // ---- time line
-        let y = r.top() + 84.0;
-        let at = (m.pos + if m.playing { m.at.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0) } else { 0.0 }).min(m.len);
-        let line = Rect::from_min_max(pos2(r.left() + 50.0, y - 2.0), pos2(r.right() - 56.0, y + 2.0));
-        pa.rect_filled(line, 2.0, alpha(c.off, a));
-        if m.len > 0.0 {
-            let say = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
-            pa.rect_filled(Rect::from_min_size(line.min, vec2(line.width() * at / m.len, 4.0)), 2.0, alpha(m.accent, a));
-            pa.text(pos2(r.left() + 12.0, y), Align2::LEFT_CENTER, say(at), reg(10.0), alpha(c.sub, a));
-            pa.text(pos2(r.right() - 12.0, y), Align2::RIGHT_CENTER, format!("-{}", say(m.len - at)), reg(10.0), alpha(c.sub, a));
-        }
-        // ---- buttons
-        let y = r.top() + 113.0;
-        for (i, (g, tip)) in [(ic::RUN, tr("Buka pemutar", "Open the player")), (ic::PREV, tr("Sebelumnya", "Previous")), (if m.playing { ic::PAUSE } else { ic::PLAY }, tr("Putar atau jeda", "Play or pause")), (ic::NEXT, tr("Berikutnya", "Next")), (ic::VOLUME, tr("Perangkat suara", "Sound device"))].into_iter().enumerate() {
-            let q = pos2(r.center().x + (i as f32 - 2.0) * 74.4, y);
-            let big = i == 2;
-            let res = ui.interact(Rect::from_center_size(q, Vec2::splat(34.0)), Id::new(("mk", i)), Sense::click());
-            pa.circle_filled(q, if big { 17.0 } else { 15.0 }, alpha(if big { theme::readable(m.accent) } else if res.hovered() { c.raised } else { c.shell_card }, a));
-            theme::icon(pa, q, g, if big { 15.0 } else { 13.0 }, alpha(if big { Color32::WHITE } else { c.text }, a));
-            if res.on_hover_text(tip).clicked() {
-                match i {
-                    0 => {
-                        shared::get().panel = false;
-                        let id = m.app_id.clone();
-                        acts.push(Box::new(move || {
-                            let exe = id.trim_end_matches(".exe").to_lowercase();
-                            let open = shared::get().wins.iter().find(|w| !exe.is_empty() && (w.exe.trim_end_matches(".exe").eq_ignore_ascii_case(&exe) || w.icon.to_lowercase().ends_with(&id.to_lowercase()))).map(|w| w.hwnd);
-                            match open {
-                                Some(w) => wm::send(Action::Focus(w)),
-                                None => { p::launch_with(&format!("shell:AppsFolder\\{id}"), ""); }
-                            }
-                        }));
-                    }
-                    4 => {
-                        shared::get().panel = false;
-                        acts.push(Box::new(|| { p::launch_with("ms-settings:sound", ""); }));
-                    }
-                    _ => acts.push(Box::new(move || {
-                        sys::media_key(i as i32 - 2);
-                        std::thread::sleep(Duration::from_millis(350));
-                        let m = sys::media();
-                        shared::get().media = m;
-                        crate::pulse::repaint(crate::NOTCH_ID);
-                    })),
-                }
-            }
-        }
-    }
-
-    /// Files dropped on the Notch.
-    fn files(&self, ui: &mut egui::Ui, pa: &Painter, q: Rect) {
-        let c = pal();
-        let a = self.a;
-        for (i, f) in self.shelf.iter().take(5).enumerate() {
-            let b = Rect::from_min_size(q.min + vec2(10.0 + i as f32 * 62.0, 7.0), vec2(56.0, 50.0));
-            let res = ui.interact(b, Id::new(("shelf", i)), Sense::click());
-            if res.hovered() {
-                pa.rect_filled(b, 10.0, alpha(c.raised, a));
-            }
-            crate::overlay::win_icon(self.ctx, pa, Rect::from_center_size(b.center() - vec2(0.0, 8.0), Vec2::splat(26.0)), &f.to_string_lossy(), "F", a);
-            theme::text(pa, b.center_bottom() - vec2(0.0, 8.0), Align2::CENTER_CENTER, &f.file_name().unwrap_or_default().to_string_lossy(), reg(10.0), alpha(c.sub, a), 54.0);
-            if res.clicked() {
-                p::launch_with(&f.to_string_lossy(), "");
-            }
-            if res.secondary_clicked() {
-                shared::get().shelf.remove(i);
-                break;
-            }
-        }
-        let b = Rect::from_center_size(q.right_center() - vec2(26.0, 0.0), Vec2::splat(28.0));
-        theme::icon(pa, b.center(), ic::DELETE, 13.0, alpha(c.sub, a));
-        if ui.interact(b, Id::new("shelf-clear"), Sense::click()).clicked() {
-            shared::get().shelf.clear();
-        }
-    }
-
-    /// What Windows' notification list holds, newest first.
-    fn notes(&self, ui: &mut egui::Ui, pa: &Painter, r: Rect, acts: &mut Acts) {
-        let c = pal();
-        let a = self.a;
-        let (list, ok) = {
-            let s = shared::get();
-            (s.notes.clone(), s.notes_ok)
-        };
-        let y = r.top() + 33.0;
-        theme::icon(pa, pos2(r.left() + 22.0, y), ic::BELL, 14.0, alpha(c.text, a));
-        pa.text(pos2(r.left() + 38.0, y), Align2::LEFT_CENTER, tr("Notifikasi", "Notifications"), semi(12.0), alpha(c.text, a));
-        let quiet = self.cfg.notif_quiet;
-        let x1 = r.right() - 15.0;
-        if self.round(ui, pa, pos2(x1 - 14.0, y), ic::CHECK, None, tr("Hapus semua", "Clear all")) && !list.is_empty() {
-            shared::get().notes.clear();
-            acts.push(Box::new(|| crate::notify::remove(None)));
-        }
-        if self.round(ui, pa, pos2(x1 - 48.4, y), ic::MOON, quiet.then_some(c.fill), tr("Jangan ganggu: Notch diam saat ada yang baru", "Do not disturb: the Notch stays quiet")) {
-            change(acts, move |n| n.notif_quiet = !quiet);
-        }
-        pa.hline((r.left() + 14.4)..=x1, r.top() + 54.5, Stroke::new(1.0_f32, alpha(c.border, a)));
-        let area = Rect::from_min_max(pos2(r.left() + 14.4, r.top() + 61.0), pos2(x1, r.bottom() - 14.0));
-        if list.is_empty() || !ok {
-            let (t, s) = if !ok {
-                (tr("Windows belum memberi izin", "Windows has not given access"), tr("Settings Windows, Privacy, Notifications", "Windows Settings, Privacy, Notifications"))
-            } else {
-                (tr("Tidak ada notifikasi", "No notifications"), tr("Yang baru muncul di sini", "New ones appear here"))
-            };
-            theme::icon(pa, area.center() - vec2(0.0, 34.0), ic::BELL, 26.0, alpha(c.sub, a * 0.8));
-            pa.text(area.center(), Align2::CENTER_CENTER, t, semi(12.0), alpha(c.text, a));
-            pa.text(area.center() + vec2(0.0, 20.0), Align2::CENTER_CENTER, s, reg(11.0), alpha(c.sub, a));
-            return;
-        }
-        let (step, w) = (78.4, area.width());
-        let id = Id::new("notes-scroll");
-        let long = list.len() as f32 * step - 7.6;
-        let most = (long - area.height()).max(0.0);
-        let mut at: f32 = self.ctx.data(|d| d.get_temp(id)).unwrap_or(0.0);
-        if ui.rect_contains_pointer(r) {
-            at -= self.ctx.input(|i| i.smooth_scroll_delta.y);
-        }
-        at = at.clamp(0.0, most);
-        self.ctx.data_mut(|d| d.insert_temp(id, at));
-        if most > 0.0 {
-            let h = area.height() * area.height() / long;
-            pa.rect_filled(Rect::from_min_size(pos2(area.right() + 9.5, area.top() + (area.height() - h) * at / most), vec2(3.0, h)), 1.5, alpha(c.text, a * 0.25));
-        }
-        let pa = pa.with_clip_rect(area.intersect(pa.clip_rect()));
-        for (i, n) in list.iter().enumerate() {
-            let q = Rect::from_min_size(area.min + vec2(0.0, i as f32 * step - at), vec2(w, step - 7.6));
-            if !q.intersects(area) {
-                continue;
-            }
-            let res = ui.interact(q.intersect(area), Id::new(("note", n.id)), Sense::click());
-            let over = res.contains_pointer();
-            self.card(&pa, q, 13, false, over);
-            crate::overlay::win_icon(self.ctx, &pa, Rect::from_center_size(q.left_center() + vec2(28.0, 0.0), Vec2::splat(34.0)), &n.target, &n.app, a);
-            theme::text(&pa, pos2(q.left() + 56.0, q.top() + 20.0), Align2::LEFT_CENTER, &n.title, semi(12.0), alpha(c.text, a), w - 104.0);
-            let mut job = egui::text::LayoutJob::simple(if n.body.is_empty() { n.app.clone() } else { n.body.clone() }, reg(11.0), alpha(c.sub, a), w - 74.0);
-            job.wrap.max_rows = 2;
-            let g = pa.layout_job(job);
-            pa.galley(pos2(q.left() + 56.0, q.top() + 29.0), g, c.sub);
-            let x = Rect::from_center_size(pos2(q.right() - 18.0, q.top() + 19.0), Vec2::splat(26.0));
-            let gone = ui.interact(x.intersect(area), Id::new(("note-x", n.id)), Sense::click());
-            if over || gone.contains_pointer() {
-                theme::icon(&pa, x.center(), ic::CLOSE, 9.0, alpha(if gone.hovered() { c.text } else { c.sub }, a));
-            } else {
-                pa.text(pos2(q.right() - 11.5, q.top() + 20.0), Align2::RIGHT_CENTER, &n.at, reg(10.0), alpha(c.sub, a));
-            }
-            let (nid, target) = (n.id, n.target.clone());
-            if gone.clicked() {
-                shared::get().notes.retain(|x| x.id != nid);
-                acts.push(Box::new(move || crate::notify::remove(Some(nid))));
-            } else if res.clicked() && !target.is_empty() {
-                let mut s = shared::get();
-                s.panel = false;
-                s.notes.retain(|x| x.id != nid);
-                drop(s);
-                acts.push(Box::new(move || {
-                    p::launch_with(&target, "");
-                    crate::notify::remove(Some(nid));
-                }));
-            }
-        }
-    }
-}
-
-/// Change one setting from the panel and save it.
-fn change(acts: &mut Acts, f: impl FnOnce(&mut Config) + Send + 'static) {
-    acts.push(Box::new(move || {
-        let mut n = shared::get().cfg.clone();
-        f(&mut n);
-        shared::apply(&n);
-    }));
-}
-/// Show or hide the notification side, and remember it.
-fn show_side(on: bool, acts: &mut Acts) {
-    let mut s = shared::get();
-    s.notes_page = on;
-    s.unseen &= !on;
-    drop(s);
-    change(acts, move |n| n.notif_panel_open = on);
 }

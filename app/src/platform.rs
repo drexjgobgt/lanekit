@@ -65,6 +65,14 @@ mod imp {
         unsafe { GetCurrentProcessId() }
     }
 
+    /// Seconds since the last key press or mouse move.
+    pub fn untouched() -> u32 {
+        use windows_sys::Win32::System::SystemInformation::GetTickCount;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        let mut i = LASTINPUTINFO { cbSize: 8, dwTime: 0 };
+        unsafe { if GetLastInputInfo(&mut i) == 0 { 0 } else { GetTickCount().wrapping_sub(i.dwTime) / 1000 } }
+    }
+
     pub fn cursor_pos() -> (i32, i32) {
         let mut p = POINT { x: 0, y: 0 };
         unsafe { GetCursorPos(&mut p) };
@@ -575,6 +583,21 @@ mod ext {
             }
         }
     }
+    /// Tell a window where the pointer is. While clicks fell through it never heard
+    /// of the pointer, and egui drops a click whose place it does not know: with a
+    /// mouse that had already come to rest the first click was lost. Windows itself
+    /// has to look again first (a move by nothing), or it says "gone" a moment later.
+    pub fn tell_pointer(hwnd: isize) {
+        unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::mouse_event(windows_sys::Win32::UI::Input::KeyboardAndMouse::MOUSEEVENTF_MOVE, 0, 0, 0, 0) };
+        let (x, y) = cursor_pos();
+        let r = window_rect(hwnd);
+        if x >= r.l && x < r.r && y >= r.t && y < r.b {
+            // winit swallows a move to the place it heard last, so come from the pixel beside it
+            for x in [(x - r.l) ^ 1, x - r.l] {
+                unsafe { PostMessageW(h(hwnd), WM_MOUSEMOVE, 0, (((y - r.t) as isize) << 16) | x as isize) };
+            }
+        }
+    }
 
     /// Dock and Notch must never take the focus away from the app in use.
     pub fn make_overlay(hwnd: isize, no_activate: bool) {
@@ -804,6 +827,48 @@ mod ext {
         }
     }
     /// Has the app captured the mouse, so that the release goes to it wherever it happens?
+    /// Let the overlay step aside for a press that is not meant for it, then press
+    /// again. Windows asks a window first whether a click may activate it; that is
+    /// early enough to keep both the focus and the click out of the overlay.
+    pub fn see_past(hwnd: isize) {
+        use std::sync::atomic::{AtomicIsize, Ordering};
+        static BEFORE: AtomicIsize = AtomicIsize::new(0);
+        unsafe extern "system" fn hear(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            let which = match if msg == WM_MOUSEACTIVATE { (lp >> 16) as u32 & 0xFFFF } else { msg } {
+                WM_LBUTTONDOWN => 0,
+                WM_RBUTTONDOWN => 1,
+                WM_MBUTTONDOWN => 2,
+                _ => 9,
+            };
+            if which < 9 && crate::fx::ONLY_SHOWS.load(Ordering::SeqCst) {
+                crate::fx::step_aside();
+                press_again(which);
+                return if msg == WM_MOUSEACTIVATE { MA_NOACTIVATEANDEAT as LRESULT } else { 0 };
+            }
+            CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(BEFORE.load(Ordering::SeqCst)), w, msg, wp, lp)
+        }
+        unsafe {
+            let old = GetWindowLongPtrW(h(hwnd), GWLP_WNDPROC);
+            if old != hear as *const () as isize {
+                BEFORE.store(old, Ordering::SeqCst);
+                SetWindowLongPtrW(h(hwnd), GWLP_WNDPROC, hear as *const () as isize);
+            }
+        }
+    }
+    fn press_again(button: usize) {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+        const DOWN: [MOUSE_EVENT_FLAGS; 3] = [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_MIDDLEDOWN];
+        const UP: [MOUSE_EVENT_FLAGS; 3] = [MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP];
+        // still held: the finger will send the "up"; already let go: say the whole click
+        let held = key_down([1, 2, 4][button]);
+        let tell = if held { [UP[button], DOWN[button]] } else { [DOWN[button], UP[button]] };
+        unsafe {
+            ReleaseCapture();
+            for f in tell {
+                mouse_event(f, 0, 0, 0, MAGIC);
+            }
+        }
+    }
     pub fn holds_mouse(w: isize) -> bool {
         unsafe {
             let mut g: GUITHREADINFO = std::mem::zeroed();
@@ -1007,3 +1072,171 @@ pub fn restart() {
         let _ = std::process::Command::new("cmd").raw_arg(c).creation_flags(0x0800_0000).spawn();
     }
 }
+
+// ---------------------------------------------------- what runs on this PC
+
+#[cfg(windows)]
+mod running {
+    use super::wide;
+    use windows_sys::Win32::Foundation::*;
+    use windows_sys::Win32::Storage::FileSystem::*;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::*;
+    use windows_sys::Win32::System::ProcessStatus::*;
+    use windows_sys::Win32::System::Registry::*;
+    use windows_sys::Win32::System::Threading::*;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+
+    fn text(b: &[u16]) -> String {
+        String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())])
+    }
+
+    /// Every program that ever had a tray icon, the way Windows writes it down for
+    /// its own settings page. Known folders are written as ids.
+    pub fn tray_programs() -> Vec<String> {
+        const ROOT: &str = "Control Panel\\NotifyIconSettings";
+        let mut v = vec![];
+        unsafe {
+            let mut k: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, wide(ROOT).as_ptr(), 0, KEY_READ, &mut k) != 0 {
+                return v;
+            }
+            for i in 0.. {
+                let mut name = [0u16; 256];
+                let mut n = name.len() as u32;
+                if RegEnumKeyExW(k, i, name.as_mut_ptr(), &mut n, std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) != 0 {
+                    break;
+                }
+                let mut buf = [0u16; 1024];
+                let mut len = std::mem::size_of_val(&buf) as u32;
+                if RegGetValueW(k, name.as_ptr(), wide("ExecutablePath").as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr() as *mut _, &mut len) == 0 {
+                    v.push(text(&buf));
+                }
+            }
+            RegCloseKey(k);
+        }
+        v
+    }
+
+    /// Running programs whose file name (lower case) is wanted: id, path, private memory.
+    pub fn processes(want: impl Fn(&str) -> bool) -> Vec<(u32, String, u64)> {
+        let mut v = vec![];
+        unsafe {
+            let s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if s == INVALID_HANDLE_VALUE {
+                return v;
+            }
+            let mut e: PROCESSENTRY32W = std::mem::zeroed();
+            e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut more = Process32FirstW(s, &mut e);
+            while more != 0 {
+                if want(&text(&e.szExeFile).to_lowercase()) {
+                    let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, e.th32ProcessID);
+                    if !h.is_null() {
+                        let mut buf = [0u16; 1024];
+                        let mut n = buf.len() as u32;
+                        let mut m: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+                        let size = std::mem::size_of_val(&m) as u32;
+                        K32GetProcessMemoryInfo(h, &mut m as *mut _ as *mut _, size);
+                        if QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut n) != 0 {
+                            v.push((e.th32ProcessID, text(&buf), m.PrivateUsage as u64));
+                        }
+                        CloseHandle(h);
+                    }
+                }
+                more = Process32NextW(s, &mut e);
+            }
+            CloseHandle(s);
+        }
+        v
+    }
+
+    /// The program file of a process, empty when Windows does not tell.
+    pub fn path_of(pid: u32) -> String {
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return String::new();
+            }
+            let mut buf = [0u16; 1024];
+            let mut n = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut n) != 0;
+            CloseHandle(h);
+            if ok { text(&buf) } else { String::new() }
+        }
+    }
+
+    /// Keep the screen on, or let it sleep again. Windows ties this to the calling thread.
+    pub fn stay_awake(on: bool) {
+        use windows_sys::Win32::System::Power::*;
+        unsafe {
+            SetThreadExecutionState(if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS });
+        }
+    }
+
+    /// Windows' own "look here" sound.
+    pub fn chime() {
+        unsafe {
+            windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONASTERISK);
+        }
+    }
+
+    /// End a program at once. False when Windows does not allow it.
+    pub fn end_process(pid: u32) -> bool {
+        unsafe {
+            let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if h.is_null() {
+                return GetLastError() == ERROR_INVALID_PARAMETER; // it is gone already
+            }
+            let ok = TerminateProcess(h, 0) != 0;
+            CloseHandle(h);
+            ok
+        }
+    }
+
+    /// The name a program gives itself ("Discord" for discord.exe).
+    pub fn file_description(path: &str) -> Option<String> {
+        unsafe {
+            let f = wide(path);
+            let n = GetFileVersionInfoSizeW(f.as_ptr(), std::ptr::null_mut());
+            if n == 0 {
+                return None;
+            }
+            let mut b = vec![0u8; n as usize];
+            if GetFileVersionInfoW(f.as_ptr(), 0, n, b.as_mut_ptr() as *mut _) == 0 {
+                return None;
+            }
+            let ask = |q: &str| -> Option<&[u16]> {
+                let (mut at, mut len) = (std::ptr::null_mut(), 0u32);
+                (VerQueryValueW(b.as_ptr() as *const _, wide(q).as_ptr(), &mut at, &mut len) != 0 && len > 0).then(|| std::slice::from_raw_parts(at as *const u16, len as usize))
+            };
+            let lang = ask("\\VarFileInfo\\Translation").filter(|l| l.len() >= 2).map(|l| format!("{:04x}{:04x}", l[0], l[1])).unwrap_or("040904b0".into());
+            ["FileDescription", "ProductName"].iter().find_map(|k| ask(&format!("\\StringFileInfo\\{lang}\\{k}")).map(text).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
+        }
+    }
+
+    /// Hand memory that is no longer used back to Windows.
+    pub fn give_back() {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetProcessHeap() -> HANDLE;
+            fn HeapCompact(h: HANDLE, flags: u32) -> usize;
+        }
+        unsafe { HeapCompact(GetProcessHeap(), 0) };
+    }
+
+    /// Windows asks the user itself before it agrees.
+    pub fn run_as_admin(target: &str) -> bool {
+        unsafe { ShellExecuteW(std::ptr::null_mut(), wide("runas").as_ptr(), wide(&super::expand_env(target)).as_ptr(), std::ptr::null(), std::ptr::null(), 1) as isize > 32 }
+    }
+
+    /// Windows itself speaks Indonesian.
+    pub fn speaks_indonesian() -> bool {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetUserDefaultUILanguage() -> u16;
+        }
+        unsafe { GetUserDefaultUILanguage() & 0x3FF == 0x21 }
+    }
+}
+#[cfg(windows)]
+pub use running::*;

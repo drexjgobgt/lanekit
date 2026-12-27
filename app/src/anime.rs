@@ -4,7 +4,7 @@
 use crate::theme::{hex, mix};
 use egui::{Color32, ColorImage};
 
-pub const NAMES: [&str; 6] = ["Langit Musim Panas", "Senja di Kota", "Malam Komet", "Torii di Laut", "Hujan Sakura", "Neon Hujan"];
+pub const NAMES: [(&str, &str); 6] = [("Langit Musim Panas", "Summer Sky"), ("Senja di Kota", "City at Dusk"), ("Malam Komet", "Comet Night"), ("Torii di Laut", "Torii by the Sea"), ("Hujan Sakura", "Sakura Rain"), ("Neon Hujan", "Neon Rain")];
 
 fn hash(x: i32, y: i32) -> f32 {
     let mut n = (x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263);
@@ -463,7 +463,7 @@ mod tests {
         for i in 0..NAMES.len() {
             let t = std::time::Instant::now();
             let p = paint(i, 1920, 1080);
-            println!("{} {} ms", NAMES[i], t.elapsed().as_millis());
+            println!("{} {} ms", NAMES[i].1, t.elapsed().as_millis());
             std::fs::write(format!("{dir}/anime{i}.png"), crate::capture::png(&p)).unwrap();
         }
     }

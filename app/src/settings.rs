@@ -43,7 +43,7 @@ const TOPICS: &[(usize, &str, &str)] = &[
     (0, "Mode warna", "Colour mode"), (0, "Pilihan tema", "Theme choice"), (0, "Warna aksen", "Accent colour"), (0, "Gaya latar Notch", "Notch backdrop"), (0, "Gaya sudut UI", "Corner style"), (0, "Kecepatan animasi", "Animation speed"),
     (1, "Folder wallpaper", "Wallpaper folder"), (1, "Transisi wallpaper", "Wallpaper transition"), (1, "Ganti wallpaper otomatis", "Automatic wallpaper"),
     (2, "Aktifkan Notch", "Turn on the Notch"), (2, "Posisi Notch", "Notch position"), (2, "Jam CPU RAM baterai di Notch", "Clock CPU RAM battery in the Notch"), (2, "Rak file di Notch", "File shelf in the Notch"),
-    (3, "Posisi Dock", "Dock position"), (3, "Cara munculkan Dock", "How the Dock appears"), (3, "Ukuran ikon Dock", "Dock icon size"), (3, "Pembesaran ikon", "Icon magnification"), (3, "Aplikasi di Dock", "Apps in the Dock"), (3, "Sembunyikan taskbar Windows", "Hide the Windows taskbar"),
+    (3, "Posisi Dock", "Dock position"), (3, "Cara munculkan Dock", "How the Dock appears"), (3, "Ukuran ikon Dock", "Dock icon size"), (3, "Pembesaran ikon", "Icon magnification"), (3, "Aplikasi di Dock", "Apps in the Dock"), (3, "Sembunyikan taskbar Windows", "Hide the Windows taskbar"), (3, "Panah aplikasi latar", "Arrow for background apps"),
     (4, "Jumlah desktop awal", "Desktops at start"), (4, "Gaya Mission Control", "Mission Control style"), (4, "Animasi pindah desktop", "Desktop animation"), (4, "Animasi minimize genie", "Genie minimise animation"),
     (5, "Smart Snap", "Smart Snap"), (5, "Border fokus", "Focus border"), (5, "Geser jendela pakai Alt klik", "Move windows with Alt click"), (5, "Padding dan jarak snap", "Snap padding and gap"), (5, "Aturan aplikasi", "App rules"),
     (6, "Gestur touchpad", "Touchpad gestures"),
@@ -103,7 +103,7 @@ impl Settings {
             ui.painter().rect_filled(Rect::from_min_max(r.min + vec2(1.0, 1.0), pos2(r.left() + SIDE, r.bottom() - 1.0)), CornerRadius { nw: 12, sw: 12, ne: 0, se: 0 }, c.side);
             ui.painter().vline(r.left() + SIDE, r.top() + 1.0..=r.bottom() - 1.0, Stroke::new(1.0_f32, c.border));
             header(ctx, ui, r, st, &mut cfg);
-            sidebar(ctx, ui, Rect::from_min_size(r.min, vec2(SIDE, r.height())), st);
+            sidebar(ctx, ui, Rect::from_min_size(r.min, vec2(SIDE, r.height())), st, &mut cfg);
             let body = Rect::from_min_max(pos2(r.left() + SIDE + 1.0, r.top() + 53.0), r.max - vec2(3.0, 9.0));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
             child.set_clip_rect(body);
@@ -167,8 +167,8 @@ fn reset_page(page: usize, cfg: &mut Config) {
     let keys: &[&str] = match page {
         0 => &["theme", "color_mode", "accent_source", "custom_accent_hex", "corner_style", "motion_speed", "animations", "notch_backdrop"],
         1 => &["wallpaper_transition", "wallpaper_picker", "wallpaper_auto_rotate"],
-        2 => &["notch_enabled", "notch_visibility", "notch_position", "notch_layout", "low_battery_always_show", "low_battery_threshold", "show_battery", "show_network", "show_clock", "show_cpu", "show_ram", "show_music", "hover_expand", "file_shelf", "notifications", "notif_panel_open", "notif_quiet"],
-        3 => &["dock_enabled", "hide_taskbar", "dock_position", "reveal_mode", "smart_dodge_dwell_ms", "hide_delay_ms", "win_summon_timeout_secs", "smart_dodge_idle_hide", "generic_icons", "icon_style", "icon_size", "magnification", "magnified_size", "show_indicators", "show_trash", "pinned"],
+        2 => &["notch_enabled", "notch_visibility", "notch_position", "notch_layout", "low_battery_always_show", "low_battery_threshold", "show_battery", "show_network", "show_clock", "show_cpu", "show_ram", "show_music", "notch_size", "notch_shape", "notch_left", "notch_right", "clock_style", "clock_date", "notch_scroll", "live_song", "live_charge", "cc_items", "hover_expand", "file_shelf", "notifications", "notif_panel_open", "notif_quiet"],
+        3 => &["dock_enabled", "hide_taskbar", "dock_position", "reveal_mode", "smart_dodge_dwell_ms", "hide_delay_ms", "win_summon_timeout_secs", "smart_dodge_idle_hide", "generic_icons", "icon_style", "icon_size", "magnification", "magnified_size", "show_indicators", "show_trash", "show_running", "pinned"],
         4 => &["initial_count", "remember_focus", "wrap_around", "show_badge", "transition", "overview_style", "dock_all_desktops", "dock_bring", "app_animation", "shortcut_instant_switch", "mission_all_desktops"],
         5 => &["smart_snap", "snap_layout_mode", "snap_down_action", "snap_center_size", "snap_gap_px", "fullscreen_padding", "padding_top_px", "padding_bottom_px", "padding_left_px", "padding_right_px", "focus_border", "alt_drag", "default_placement"],
         6 => &["touchpad_enabled", "three_finger_horizontal", "four_finger_horizontal", "natural_desktop_swipe", "vertical_mission_control", "auto_takeover_windows_gestures", "three_finger_down", "four_finger_down"],
@@ -184,7 +184,7 @@ fn reset_page(page: usize, cfg: &mut Config) {
     }
 }
 
-fn sidebar(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St) {
+fn sidebar(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Config) {
     let c = pal();
     ui.painter().text(r.min + vec2(15.0, 24.4), Align2::LEFT_CENTER, "LaneKit", semi(16.0), c.text);
     ui.painter().text(r.min + vec2(15.0, 39.8), Align2::LEFT_CENTER, tr("Pengaturan", "Settings"), reg(10.0), c.sub);
@@ -218,7 +218,7 @@ fn sidebar(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St) {
         }
     }
     let y = r.bottom() - 126.0;
-    for (k, (g, t)) in [(ic::VIDEO, "Tutorial"), (ic::KEYBOARD, tr("Pintasan", "Shortcuts"))].into_iter().enumerate() {
+    for (k, (g, t)) in [(ic::VIDEO, tr("Tutorial", "Tour")), (ic::KEYBOARD, tr("Pintasan", "Shortcuts"))].into_iter().enumerate() {
         let mut u = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(r.left() + 10.4 + k as f32 * 95.2, y), vec2(88.4, 28.0))));
         if button(&mut u, g, t, 88.4).clicked() {
             if k == 0 { st.tour = Some(0) } else { wm::send(Action::Cheat) }
@@ -234,7 +234,21 @@ fn sidebar(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St) {
         st.page = 11;
     }
     let y = r.bottom() - 21.5;
-    ui.painter().text(pos2(r.left() + 20.0, y), Align2::LEFT_CENTER, format!("v{}", env!("CARGO_PKG_VERSION")), reg(10.0), c.sub);
+    // the language is always one click away
+    let q = Rect::from_min_size(pos2(r.left() + 10.4, y - 12.0), vec2(112.0, 24.0));
+    ui.painter().rect(q, 10.0, c.seg, Stroke::new(1.0_f32, c.border), StrokeKind::Inside);
+    let to = if cfg.language == "en" { 1.0 } else { 0.0 };
+    let at = crate::motion::value(ctx, Id::new("lang"), to, crate::motion::Feel::Quick, false);
+    let half = Rect::from_min_size(q.min + vec2(2.0 + at * 54.0, 2.0), vec2(54.0, 20.0));
+    ui.painter().rect_filled(half, 6.0, c.seg_on);
+    for (i, (k, t, tip)) in [("id", "ID", "Bahasa Indonesia"), ("en", "EN", "English")].into_iter().enumerate() {
+        let b = Rect::from_min_size(q.min + vec2(2.0 + i as f32 * 54.0, 2.0), vec2(54.0, 20.0));
+        let res = ui.interact(b, Id::new(("lang", k)), Sense::click());
+        ui.painter().text(b.center(), Align2::CENTER_CENTER, t, semi(10.0), if cfg.language == k { c.text } else { c.sub });
+        if res.on_hover_text(tip).clicked() {
+            cfg.language = k.into();
+        }
+    }
     for (x, g, tip, k) in [(145.0, ic::RESET, tr("Mulai ulang LaneKit", "Restart LaneKit"), 0), (179.6, ic::POWER, tr("Tutup LaneKit. Windows kembali seperti semula", "Quit LaneKit. Windows goes back to normal"), 1)] {
         let q = Rect::from_center_size(pos2(r.left() + x, y), Vec2::splat(24.0));
         let res = ui.interact(q, Id::new(("bottom", k)), Sense::click());
@@ -336,19 +350,25 @@ fn fake_stats() -> shared::Stats {
 }
 fn mini_notch(pa: &Painter, r: Rect, k: f32, cfg: &Config, icons_only: bool) {
     let c = pal();
-    let w = if icons_only { 134.0 } else { notch::W * k };
     let h = if icons_only { 17.0 } else { notch::H * k };
+    let show = Config { show_cpu: cfg.show_cpu && !icons_only, show_ram: cfg.show_ram && !icons_only, clock_date: cfg.clock_date && !icons_only, ..cfg.clone() };
+    let time = notch::when(cfg);
+    let time = if show.clock_date { format!("{}  {}", time.0, time.1) } else { time.1 };
+    let facts = notch::Facts { st: &fake_stats(), media: None, art: None, clock: &time, bt: false, timer: None, time: None };
+    let s = h / notch::H;
+    let w = if cfg.notch_size == "wide" && !icons_only { crate::control::W * s } else { notch::status(pa, r, s, &show, &facts, c.text, false).max(60.0 * s) };
     let x = match cfg.notch_position.as_str() { "top_left" => r.left() + 10.0, "top_right" => r.right() - w - 10.0, _ => r.center().x - w / 2.0 };
-    let mut q = Rect::from_min_size(pos2(x, r.top()), vec2(w, h));
+    let island = cfg.notch_shape == "island";
+    let mut q = Rect::from_min_size(pos2(x, r.top() + if island { 5.0 * s } else { 0.0 }), vec2(w, h));
     if cfg.notch_layout == "full_width_bar" {
         q = Rect::from_min_size(r.min, vec2(r.width(), h));
         pa.rect_filled(q, CornerRadius { nw: 9, ne: 9, sw: 0, se: 0 }, c.shell);
+    } else if island {
+        pa.rect_filled(q, h * 0.45, c.shell);
     } else {
         notch::capsule(pa, q, h * 0.36, c.shell);
     }
-    let show = Config { show_music: false, show_cpu: cfg.show_cpu && !icons_only, show_ram: cfg.show_ram && !icons_only, ..cfg.clone() };
-    let k = h / notch::H;
-    notch::status(pa, q, k, &show, &fake_stats(), None, None, "09.41", false, c.text);
+    notch::status(pa, q, s, &show, &facts, c.text, true);
 }
 /// The Dock in small: launcher, divider, apps. `zoomed` is the app under an imaginary pointer.
 fn mini_dock(pa: &Painter, r: Rect, s: f32, pos: &str, zoomed: Option<usize>, max: f32) {
@@ -552,7 +572,7 @@ fn wall_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
                 Some(t) => theme::image(ui.painter(), q, t.id(), 10.0, Color32::WHITE, theme::cover_uv(t.size_vec2(), q)),
                 None => { ui.painter().rect_filled(q, 10.0, c.raised); }
             }
-            let on = cfg.current_wallpaper == it.name();
+            let on = cfg.current_wallpaper == it.key();
             if on || res.hovered() {
                 ui.painter().rect_stroke(q.expand(3.0), CornerRadius::same(13), Stroke::new(1.8_f32, if on { c.accent } else { c.off }), StrokeKind::Inside);
             }
@@ -611,10 +631,30 @@ fn notch_page(_ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
         slider(ui, (BLUE, ic::TIMER), tr("Jeda Sembunyi Notch & Dock", "Delay before Notch & Dock hide"), tr("Berapa lama menunggu setelah pointer pergi.", "How long to wait after the pointer leaves."), &mut cfg.hide_delay_ms, 0, 3000, 50, "ms");
         row(ui, (GREEN, ic::RESIZE), tr("Gaya Bar", "Bar style"), "", "", |ui| segmented(ui, &mut cfg.notch_layout, &[("compact_notch", tr("Notch Saja", "Notch only")), ("full_width_bar", tr("Bar Penuh", "Full width"))]));
         if cfg.notch_layout != "full_width_bar" {
+            row(ui, (PURPLE, ic::NOTCH), tr("Bentuk", "Shape"), if cfg.notch_shape == "island" { tr("Melayang sedikit di bawah tepi layar", "Floats a little below the edge") } else { tr("Menyatu dengan tepi layar", "Grows out of the edge") }, "", |ui| segmented(ui, &mut cfg.notch_shape, &[("notch", "Notch"), ("island", tr("Pulau", "Island"))]));
+            row(ui, (ORANGE, ic::RESIZE), tr("Lebar", "Width"), "", "", |ui| segmented(ui, &mut cfg.notch_size, &[("fit", tr("Sesuai Isi", "Fits its content")), ("wide", tr("Lebar", "Wide"))]));
             row(ui, (BLUE, ic::MOVE), tr("Posisi Notch di Layar", "Notch position"), "", "", |ui| segmented(ui, &mut cfg.notch_position, &[("top_left", tr("Kiri Atas", "Top left")), ("top_center", tr("Tengah Atas", "Top centre")), ("top_right", tr("Kanan Atas", "Top right"))]));
         }
     });
     heading(ui, tr("Isi Notch", "Inside the Notch"));
+    lanes(ui, cfg);
+    ui.add_space(10.0);
+    card(ui, |ui| {
+        row(ui, (INDIGO, ic::CLOCK), tr("Format Jam", "Clock"), "", "", |ui| {
+            segmented(ui, &mut cfg.clock_style, &[("auto", tr("Otomatis", "Automatic")), ("24", tr("24 jam", "24 h")), ("12", tr("12 jam", "12 h"))]);
+        });
+        row(ui, (INDIGO, ic::CLOCK), tr("Tanggal di Samping Jam", "Date next to the clock"), "", "", |ui| { toggle(ui, &mut cfg.clock_date); });
+        row(ui, (BLUE, ic::VOLUME), tr("Gulir di Atas Notch", "Scrolling over the Notch"), tr("Klik tengah memutar atau menjeda lagu", "A middle click plays or pauses the song"), "", |ui| segmented(ui, &mut cfg.notch_scroll, &[("volume", tr("Volume", "Volume")), ("desktop", tr("Pindah Desktop", "Desktops")), ("off", tr("Mati", "Off"))]));
+    });
+    heading(ui, "Control Center");
+    card(ui, |ui| {
+        row(ui, (GREEN, ic::EDIT), tr("Atur Isi Control Center", "Arrange the Control Center"), tr("Geser, ubah lebar, tambah, atau lepas tombol langsung di panelnya", "Move, resize, add or remove buttons in the panel itself"), "", |ui| {
+            if button(ui, ic::EDIT, tr("Atur", "Arrange"), 92.0).clicked() {
+                std::thread::spawn(crate::control::arrange);
+            }
+        });
+    });
+    heading(ui, tr("Yang muncul di Notch", "What the Notch tells you"));
     card(ui, |ui| {
         let t = |ui: &mut Ui, tile, a: &str, sub: &str, v: &mut bool| row(ui, tile, a, sub, "", |ui| { toggle(ui, v); });
         t(ui, (PURPLE, ic::RUN), tr("Buka Control Center Saat Disentuh", "Open the Control Center on hover"), tr("Cukup arahkan pointer, tanpa klik", "Just point at it, no click"), &mut cfg.hover_expand);
@@ -623,17 +663,82 @@ fn notch_page(_ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
         if cfg.notifications {
             t(ui, (INDIGO, ic::MOON), tr("Jangan Ganggu", "Do not disturb"), tr("Notch diam saat ada notifikasi baru. Pop-up Windows tidak berubah", "The Notch stays quiet. Windows' own pop-ups do not change"), &mut cfg.notif_quiet);
         }
-        t(ui, (INDIGO, ic::CLOCK), tr("Jam di Notch", "Clock"), "", &mut cfg.show_clock);
-        t(ui, (ORANGE, ic::CPU), tr("CPU di Notch", "CPU"), "", &mut cfg.show_cpu);
-        t(ui, (PINK, ic::RAM), tr("RAM di Notch", "RAM"), "", &mut cfg.show_ram);
-        t(ui, (GREEN, ic::BATTERY), tr("Baterai di Notch", "Battery"), "", &mut cfg.show_battery);
-        t(ui, (BLUE, ic::WIFI), tr("Jaringan di Notch", "Network"), "", &mut cfg.show_network);
         t(ui, (PURPLE, ic::MUSIC), tr("Musik di Notch", "Music"), tr("Judul lagu yang sedang diputar", "The song that is playing"), &mut cfg.show_music);
+        if cfg.show_music {
+            t(ui, (PINK, ic::MUSIC), tr("Kabari Lagu Baru", "Announce a new song"), tr("Sampul dan judulnya muncul sebentar", "Its cover and title appear for a moment"), &mut cfg.live_song);
+        }
+        t(ui, (GREEN, ic::BOLT), tr("Kabari Saat Pengisi Daya Dipasang", "Announce the charger"), "", &mut cfg.live_charge);
         t(ui, (theme::RED.r() as u32 * 65536 + 0x4440, ic::WARN), tr("Peringatan Baterai Lemah", "Low battery warning"), tr("Notch muncul dan memberi garis merah", "The Notch appears with a red line"), &mut cfg.low_battery_always_show);
         if cfg.low_battery_always_show {
             slider(ui, (ORANGE, ic::BATTERY), tr("Batas Baterai Lemah", "Low battery level"), "", &mut cfg.low_battery_threshold, 5, 60, 5, "%");
         }
     });
+}
+
+/// Three columns, left, right and hidden; the items are dragged from one to another.
+fn lanes(ui: &mut Ui, cfg: &mut Config) {
+    let c = pal();
+    let ctx = ui.ctx().clone();
+    let [l, r] = notch::sides(cfg).map(|l| l.into_iter().map(String::from).collect::<Vec<_>>());
+    let hidden: Vec<String> = l.iter().chain(&r).filter(|i| !notch::shown(cfg, i)).cloned().collect();
+    let mut cols = [l, r].map(|l| l.into_iter().filter(|i| notch::shown(cfg, i)).collect::<Vec<_>>()).into_iter().chain([hidden]).collect::<Vec<_>>();
+    let (all, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0 + 5.0 * 32.0), Sense::hover());
+    let pa = ui.painter().clone();
+    let w = (all.width() - 20.0) / 3.0;
+    let col = |i: usize| Rect::from_min_size(pos2(all.left() + i as f32 * (w + 10.0), all.top()), vec2(w, all.height()));
+    let hand = ctx.input(|i| i.pointer.latest_pos());
+    let held = egui::Id::new("lane-held");
+    let carried: Option<(String, Vec2)> = ctx.data(|d| d.get_temp(held)).flatten();
+    for (i, t) in [tr("Kiri", "Left"), tr("Kanan", "Right"), tr("Tidak tampil", "Hidden")].into_iter().enumerate() {
+        let q = col(i);
+        let over = carried.is_some() && hand.is_some_and(|h| q.contains(h));
+        pa.rect(q, 10.0, if over { mix(c.card, c.accent, 0.10) } else { c.card }, Stroke::new(1.0_f32, if over { c.accent } else { c.border }), StrokeKind::Inside);
+        pa.text(q.left_top() + vec2(13.0, 17.0), Align2::LEFT_CENTER, t, semi(11.0), c.sub);
+    }
+    let old = cols.clone();
+    let mut items: Vec<(usize, usize, String)> = cols.iter().enumerate().flat_map(|(i, l)| l.iter().enumerate().map(move |(k, n)| (i, k, n.clone()))).collect();
+    items.sort_by_key(|x| carried.as_ref().is_some_and(|d| d.0 == x.2)); // the carried one on top
+    for (i, k, n) in items {
+        let id = egui::Id::new(("lane", n.clone()));
+        let goal = col(i).left_top() + vec2(8.0, 32.0 + k as f32 * 32.0) - all.min.to_vec2();
+        let g = |a: &str, v: f32| crate::motion::value(&ctx, id.with(a), v, crate::motion::Feel::Quick, false);
+        let mut q = Rect::from_min_size(all.min + vec2(g("x", goal.x), g("y", goal.y)), vec2(w - 16.0, 28.0));
+        let mine = carried.as_ref().filter(|d| d.0 == n);
+        if let (Some(d), Some(h)) = (mine, hand) {
+            q = Rect::from_min_size(h - d.1, q.size());
+            theme::shadow(&pa, q, 8, 90);
+        }
+        let res = ui.interact(q, id, Sense::drag());
+        let (glyph, name) = match n.as_str() { "clock" => (ic::CLOCK, tr("Jam", "Clock")), "network" => (ic::WIFI, tr("Jaringan", "Network")), "cpu" => (ic::CPU, "CPU"), "ram" => (ic::RAM, "RAM"), _ => (ic::BATTERY, tr("Baterai", "Battery")) };
+        pa.rect(q, 8.0, if res.hovered() || mine.is_some() { mix(c.raised, c.text, 0.08) } else { c.raised }, Stroke::new(1.0_f32, c.border), StrokeKind::Inside);
+        let k = if i == 2 && mine.is_none() { 0.55 } else { 1.0 };
+        icon(&pa, q.left_center() + vec2(17.0, 0.0), glyph, 12.0, alpha(c.text, k));
+        pa.text(q.left_center() + vec2(33.0, 0.0), Align2::LEFT_CENTER, name, reg(12.0), alpha(c.text, k));
+        for d in 0..6 {
+            pa.circle_filled(q.right_center() + vec2(-15.0 + (d % 2) as f32 * 4.5, (d / 2) as f32 * 4.5 - 4.5), 1.0, c.sub); // the grip
+        }
+        if res.drag_started() {
+            ctx.data_mut(|d| d.insert_temp(held, Some((n.clone(), hand.map(|h| h - q.min).unwrap_or_default()))));
+        }
+        if let (true, Some(h)) = (res.dragged(), hand) {
+            if let Some(to) = (0..3).find(|i| h.x < col(*i).right() + 5.0).or(Some(2)) {
+                cols.iter_mut().for_each(|l| l.retain(|x| *x != n));
+                let at = (((h.y - all.top() - 32.0) / 32.0).max(0.0) as usize).min(cols[to].len());
+                cols[to].insert(at, n.clone());
+            }
+            ctx.request_repaint();
+        }
+        if res.drag_stopped() {
+            ctx.data_mut(|d| d.insert_temp(held, None::<(String, Vec2)>));
+        }
+    }
+    if cols != old {
+        for (i, l) in cols.iter().enumerate() {
+            l.iter().for_each(|n| notch::show(cfg, n, i < 2));
+        }
+        cfg.notch_left = cols[0].clone();
+        cfg.notch_right = cols[1].iter().chain(&cols[2]).cloned().collect();
+    }
 }
 
 fn dock_page(ctx: &egui::Context, ui: &mut Ui, st: &mut St, cfg: &mut Config) {
@@ -653,12 +758,13 @@ fn dock_page(ctx: &egui::Context, ui: &mut Ui, st: &mut St, cfg: &mut Config) {
         });
         slider(ui, (BLUE, ic::TIMER), tr("Jeda Sembunyi Dock", "Delay before the Dock hides"), "", &mut cfg.hide_delay_ms, 0, 3000, 50, "ms");
         let mut t = cfg.win_summon_timeout_secs.to_string();
-        row(ui, (BLUE, ic::CLOCK), tr("Batas Waktu Setelah Tombol Win", "Time shown after the Win key"), "", tr("Dock yang dipanggil dengan tombol Win hilang sendiri setelah waktu ini.", "A Dock called with the Win key leaves by itself after this time."), |ui| segmented(ui, &mut t, &[("5", "5d"), ("8", "8d"), ("15", "15d"), ("30", "30d"), ("0", "Manual")]));
+        row(ui, (BLUE, ic::CLOCK), tr("Batas Waktu Setelah Tombol Win", "Time shown after the Win key"), "", tr("Dock yang dipanggil dengan tombol Win hilang sendiri setelah waktu ini.", "A Dock called with the Win key leaves by itself after this time."), |ui| segmented(ui, &mut t, &[("5", tr("5d", "5s")), ("8", tr("8d", "8s")), ("15", tr("15d", "15s")), ("30", tr("30d", "30s")), ("0", "Manual")]));
         cfg.win_summon_timeout_secs = t.parse().unwrap_or(8);
         row(ui, (BLUE, ic::MOON), tr("Sembunyi Saat Tidak Dipakai", "Hide when idle"), "", tr("Dock turun setelah pointer diam 5 detik.", "The Dock leaves after the pointer rests for 5 seconds."), |ui| { toggle(ui, &mut cfg.smart_dodge_idle_hide); });
         row(ui, (BLUE, ic::APPS), tr("Ikon Seragam untuk Files, Browser & Terminal", "Matching icons for Files, Browser & Terminal"), "", "", |ui| { toggle(ui, &mut cfg.generic_icons); });
         row(ui, (PURPLE, ic::PALETTE), tr("Gaya Ikon LaneKit", "LaneKit icon style"), tr("Untuk ikon yang digambar LaneKit sendiri", "For the icons LaneKit draws itself"), "", |ui| segmented(ui, &mut cfg.icon_style, &[("solid", tr("Padat", "Solid")), ("glass", tr("Kaca", "Glass")), ("flat", tr("Datar", "Flat"))]));
         row(ui, (SLATE, ic::DELETE), tr("Tempat Sampah di Dock", "Recycle Bin in the Dock"), "", "", |ui| { toggle(ui, &mut cfg.show_trash); });
+        row(ui, (GREEN, ic::ARROW_UP), tr("Panah Aplikasi Latar", "Arrow for background apps"), tr("Membuka daftar semua yang sedang berjalan, termasuk yang tanpa jendela", "Opens a list of everything that runs, also without a window"), "", |ui| { toggle(ui, &mut cfg.show_running); });
     });
     heading(ui, tr("Ukuran ikon & pembesaran", "Icon size & magnification"));
     card(ui, |ui| {
@@ -865,7 +971,7 @@ fn shortcut_page(_ctx: &egui::Context, ui: &mut Ui, st: &mut St, cfg: &mut Confi
     heading(ui, tr("Kontrol cepat & tombol Win", "Quick controls & Win key"));
     card(ui, |ui| {
         row(ui, (BLUE, ic::KEYBOARD), tr("Aktifkan Pintasan LaneKit", "Turn on LaneKit shortcuts"), "", "", |ui| { toggle(ui, &mut cfg.shortcuts_enabled); });
-        row(ui, (BLUE, ic::START), tr("Tombol Win Ditekan Sendirian", "Win key on its own"), "", "", |ui| segmented(ui, &mut cfg.solo_win, &[("dock", "Dock"), ("app_grid", "App Grid"), ("windows", "Start Windows")]));
+        row(ui, (BLUE, ic::START), tr("Tombol Win Ditekan Sendirian", "Win key on its own"), "", "", |ui| segmented(ui, &mut cfg.solo_win, &[("dock", "Dock"), ("app_grid", tr("Daftar Aplikasi", "App list")), ("windows", "Start Windows")]));
         row(ui, (ORANGE, ic::VOLUME), tr("Tampilkan Volume di Notch", "Show the volume in the Notch"), "", "", |ui| { toggle(ui, &mut cfg.volume_hud); });
         row(ui, (PURPLE, ic::KEYBOARD), tr("Daftar Pintasan Aktif", "List of active shortcuts"), tr("Bisa dibuka kapan saja", "Open it any time"), "", |ui| {
             if button(ui, "", &hotkeys::key_of(cfg, "cheat_sheet"), 84.0).clicked() { wm::send(Action::Cheat) }

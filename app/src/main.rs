@@ -2,12 +2,15 @@
 //! LaneKit: a Dock, a Notch, Mission Control, search and window tools for Windows 11.
 
 mod anime;
+mod apps;
 mod border;
 mod capture;
 mod config;
+mod control;
 mod dock;
 mod finder;
 mod fx;
+mod glide;
 mod guard;
 mod hotkeys;
 mod macros;
@@ -20,10 +23,12 @@ mod platform;
 mod pulse;
 mod settings;
 mod shared;
+mod sound;
 mod switch;
 mod sys;
 mod theme;
 mod touchpad;
+mod tray;
 mod wallpaper;
 mod widgets;
 mod wm;
@@ -55,11 +60,13 @@ pub fn repaint_live(ctx: &egui::Context, v: ViewportId) {
 }
 fn alive(ctx: &egui::Context) {
     let v = ctx.viewport_id();
+    PAINTS[[DOCK_ID, NOTCH_ID, OVERLAY_ID].iter().position(|i| vid(i) == v).unwrap_or(3)].fetch_add(1, Ordering::Relaxed);
     let mut g = ALIVE.lock().unwrap();
     if !g.contains(&v) {
         g.push(v);
     }
 }
+pub static PAINTS: [std::sync::atomic::AtomicU32; 5] = [const { std::sync::atomic::AtomicU32::new(0) }; 5];
 fn gone(id: &str) {
     ALIVE.lock().unwrap().retain(|v| *v != vid(id));
 }
@@ -96,6 +103,8 @@ struct Host {
     view: String,
     settings: settings::Settings,
     asked: bool,
+    /// (pictures wanted, painted so far, the move)
+    film: Option<(usize, usize, motion::Spring)>,
 }
 
 impl eframe::App for Host {
@@ -119,6 +128,7 @@ impl eframe::App for Host {
         if self.frames == 0 {
             adopt("LaneKit", &HOST, true, &Config::default());
         }
+        PAINTS[4].fetch_add(1, Ordering::Relaxed);
         self.frames += 1;
         let cfg = shared::get().cfg.clone();
         let ppp = ctx.pixels_per_point();
@@ -144,7 +154,7 @@ impl eframe::App for Host {
         }
         if cfg.notch_enabled {
             let full = cfg.notch_layout == "full_width_bar";
-            let s = if full { vec2(screen.x, notch::WINDOW.y) } else { notch::WINDOW };
+            let s = vec2(if full { screen.x } else { notch::WINDOW.x }, notch::WINDOW.y.min(screen.y));
             let x = match cfg.notch_position.as_str() {
                 _ if full => 0.0,
                 "top_left" => 0.0,
@@ -166,6 +176,7 @@ impl eframe::App for Host {
             overlay::paint(ctx, true);
             if fx::OVERLAY.load(Ordering::Relaxed) == 0 {
                 adopt("LaneKit Overlay", &fx::OVERLAY, false, &shared::get().cfg.clone());
+                platform::see_past(fx::OVERLAY.load(Ordering::Relaxed));
             }
             pace(ctx);
         });
@@ -203,24 +214,38 @@ impl Host {
     fn screenshot(&mut self, ctx: &egui::Context) {
         self.frames += 1;
         ctx.request_repaint();
+        ctx.input_mut(|i| i.pointer = Default::default()); // the real mouse is not in the picture
         let demo_bg = |ctx: &egui::Context| {
-            if let Some(t) = wallpaper::thumb(ctx, &wallpaper::Item::Scene(0), 960) {
-                ctx.layer_painter(egui::LayerId::background()).image(t.id(), ctx.screen_rect(), theme::UV, egui::Color32::WHITE);
+            if let Some(t) = wallpaper::current(ctx) {
+                let r = ctx.screen_rect();
+                // a strip of the desktop: its lower end for the Dock, its upper end for the Notch
+                let share = (r.height() / (r.width() * 9.0 / 16.0)).min(1.0);
+                let uv = if self.view == "dock" { egui::Rect::from_min_max(pos2(0.0, 1.0 - share), pos2(1.0, 1.0)) } else { egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, share)) };
+                ctx.layer_painter(egui::LayerId::background()).image(t.id(), r, uv, egui::Color32::WHITE);
             }
         };
+        let film = self.film.is_some() && self.frames > 60 && wallpaper::current(ctx).is_some();
+        if let (true, false, Some((n, k, s))) = (film, self.asked, self.film.as_mut()) {
+            motion::film(s, *k, *n, shared::get().ov.map(|o| overlay::feel(o, *k >= *n * 6 / 10)).or((self.view != "dock").then_some(motion::Feel::Normal)));
+        }
         match self.view.as_str() {
             "" | "settings" => self.settings.paint(ctx, false),
             "dock" => {
                 demo_bg(ctx);
                 dock::paint(ctx, Some(std::env::var("LANEKIT_HOVER").ok().and_then(|v| v.parse().ok()).unwrap_or(3.0)));
             }
-            "notch" | "panel" | "notes" => {
+            "notch" | "panel" | "notes" | "sound" | "timer" | "mode" | "off" | "edit" | "song" | "note" | "charge" => {
                 demo_bg(ctx);
                 notch::paint(ctx, true);
             }
-            _ => overlay::paint(ctx, false),
+            v => {
+                if v != "mission" && v != "missiongrid" {
+                    demo_bg(ctx);
+                }
+                overlay::paint(ctx, false);
+            }
         }
-        let ready = self.frames > 60 || self.frames > 12 && matches!(self.view.as_str(), "" | "settings");
+        let ready = self.frames > 60 && wallpaper::current(ctx).is_some() || self.frames > 12 && matches!(self.view.as_str(), "" | "settings");
         if ready && !self.asked {
             self.asked = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
@@ -228,44 +253,69 @@ impl Host {
         let img = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }));
         if let (Some(i), Some(path)) = (img, &self.shot) {
             let raw: Vec<u8> = i.pixels.iter().flat_map(|p| p.to_array()).collect();
+            if let Some((n, k, _)) = self.film.as_mut() {
+                // raw pictures one after another, for ffmpeg
+                use std::io::Write;
+                if *k == 0 {
+                    let _ = std::fs::remove_file(path);
+                    println!("{}x{}", i.size[0], i.size[1]);
+                }
+                let _ = std::fs::OpenOptions::new().create(true).append(true).open(path).and_then(|mut f| f.write_all(&raw));
+                (*k, self.asked) = (*k + 1, false);
+                if *k < *n {
+                    return;
+                }
+                std::process::exit(0);
+            }
             let ok = image::save_buffer(path, &raw, i.size[0] as u32, i.size[1] as u32, image::ColorType::Rgba8).is_ok();
             std::process::exit(if ok { 0 } else { 1 });
         }
-        if self.frames > 1200 {
+        if self.frames > 1200 && self.film.is_none() {
             std::process::exit(2);
         }
     }
 }
 
 fn app_icon() -> egui::IconData {
-    let n = 64usize;
-    let mut rgba = vec![0u8; n * n * 4];
-    let mut fill = |x0: f32, y0: f32, w: f32, h: f32, r: f32, c: [f32; 4]| {
-        for y in 0..n {
-            for x in 0..n {
-                let (fx, fy) = ((x as f32 + 0.5) / n as f32 * 36.0, (y as f32 + 0.5) / n as f32 * 36.0);
-                let dx = (x0 + r - fx).max(fx - (x0 + w - r)).max(0.0);
-                let dy = (y0 + r - fy).max(fy - (y0 + h - r)).max(0.0);
-                let a = (r - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0) * c[3];
-                let p = &mut rgba[(y * n + x) * 4..][..4];
-                for k in 0..3 {
-                    p[k] = (p[k] as f32 * (1.0 - a) + c[k] * a) as u8;
-                }
-                p[3] = (p[3] as f32).max(a * 255.0) as u8;
-            }
-        }
+    let i = image::load_from_memory(include_bytes!("../assets/lanekit.png")).expect("the icon is part of the exe").to_rgba8();
+    egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
+}
+
+/// A drawing of an app window: title bar, side list, lines of text.
+fn demo_window(kind: isize, f: platform::Rect) -> egui::ColorImage {
+    let (w, h) = (f.w() as usize, f.h() as usize);
+    let hex = theme::hex;
+    let (bg, bar, ink, tint) = match kind {
+        1 => (hex(0xFFFFFF), hex(0xF1F3F7), hex(0xC5CBD6), hex(0x2F7BFF)),
+        2 => (hex(0xF8FAFD), hex(0xE7ECF4), hex(0xCBD3E0), hex(0xFFC24B)),
+        3 => (hex(0x14172A), hex(0x20243C), hex(0x4B5478), hex(0x6EF0C0)),
+        4 => (hex(0x22252E), hex(0x2C303B), hex(0x454B5A), hex(0xFF9F43)),
+        _ => (hex(0xFFFFFF), hex(0xEDEAF8), hex(0xD8D2F0), hex(0x8B5CF6)),
     };
-    fill(0.0, 0.0, 36.0, 36.0, 8.5, [52.0, 130.0, 255.0, 1.0]);
-    let w = [255.0, 255.0, 255.0];
-    fill(12.0, 8.0, 12.0, 4.0, 2.0, [w[0], w[1], w[2], 1.0]);
-    fill(8.0, 15.5, 5.0, 12.5, 2.0, [w[0], w[1], w[2], 0.65]);
-    fill(15.5, 15.5, 5.0, 12.5, 2.0, [w[0], w[1], w[2], 1.0]);
-    fill(23.0, 15.5, 5.0, 12.5, 2.0, [w[0], w[1], w[2], 0.65]);
-    egui::IconData { rgba, width: n as u32, height: n as u32 }
+    let mut i = egui::ColorImage::new([w, h], bg);
+    let mut fill = |x: usize, y: usize, l: usize, t: usize, c| for yy in y..(y + t).min(h) { for p in &mut i.pixels[yy * w + x.min(w)..yy * w + (x + l).min(w)] { *p = c } };
+    fill(0, 0, w, 40, bar);
+    fill(18, 16, 130, 8, ink);
+    (0..3).for_each(|k| fill(w - 40 - k * 42, 15, 12, 10, ink));
+    match kind {
+        2 | 5 => {
+            fill(0, 40, 190, h, bar);
+            (0..7).for_each(|k| fill(24, 74 + k * 38, 110 + k * 7 % 30, 10, ink));
+            for y in 0..(h - 80) / 150 { for x in 0..(w - 230) / 150 { fill(226 + x * 150, 76 + y * 150, 96, 74, if (x + y) % 3 == 0 { tint } else { tint.lerp_to_gamma(bg, 0.45) }); fill(226 + x * 150, 160 + y * 150, 80, 8, ink); } }
+        }
+        4 => for y in 0..5 { for x in 0..4 { fill(16 + x * (w - 16) / 4, 170 + y * (h - 186) / 5, (w - 16) / 4 - 14, (h - 186) / 5 - 14, if x == 3 { tint } else { ink }) } },
+        _ => {
+            fill(40, 76, 230, 18, tint);
+            (0..(h - 150) / 30).for_each(|k| fill(40, 124 + k * 30, (w - 120) * [92, 78, 86, 40, 90, 70, 55][k % 7] / 100, 9, ink));
+        }
+    }
+    i
 }
 
 /// Made-up windows and numbers, so checks never photograph anything private.
 fn demo(view: &str) {
+    shared::DEMO.store(true, Ordering::Relaxed);
+    let tr = theme::tr;
     let mut s = shared::get();
     s.stats = shared::Stats { cpu: 14, ram: 48, battery: Some((85, false)), online: true };
     s.volume = (62, false);
@@ -274,24 +324,29 @@ fn demo(view: &str) {
     let f = |l, t, r, b| platform::Rect { l, t, r, b };
     let win = |h: isize, t: &str, e: &str, d: usize, m: bool, r| wm::Win { hwnd: h, title: t.into(), exe: e.into(), icon: format!("C:\\Windows\\System32\\{e}"), desktop: d, minimized: m, frame: r };
     s.wins = vec![
-        win(1, "Catatan rapat", "notepad.exe", 0, false, f(120, 120, 1020, 760)),
-        win(2, "Unduhan", "explorer.exe", 0, false, f(700, 260, 1700, 900)),
+        win(1, tr("Catatan rapat", "Meeting notes"), "notepad.exe", 0, false, f(120, 120, 1020, 760)),
+        win(2, tr("Unduhan", "Downloads"), "explorer.exe", 0, false, f(700, 260, 1700, 900)),
         win(3, "Terminal", "cmd.exe", 0, false, f(300, 420, 1100, 940)),
-        win(4, "Kalkulator", "calc.exe", 0, true, f(400, 200, 800, 800)),
+        win(4, tr("Kalkulator", "Calculator"), "calc.exe", 0, true, f(400, 200, 800, 800)),
         win(5, "Paint", "mspaint.exe", 1, false, f(200, 160, 1500, 900)),
     ];
     s.foreground = 1;
     s.switch = s.wins[..4].to_vec();
     s.sel = 0;
-    s.panel = view == "panel" || view == "notes";
+    s.panel = matches!(view, "panel" | "notes" | "sound" | "timer" | "mode" | "off" | "edit");
+    s.mic = Some(false);
     s.notes_page = view == "notes";
-    s.ssid = "Rumah 5G".into();
+    s.ssid = tr("Rumah 5G", "Home 5G").into();
+    for w in &s.wins {
+        fx::demo_shot(w.hwnd, demo_window(w.hwnd, w.frame), w.frame);
+    }
     s.power = Some(1);
-    s.media = (view != "notch").then(|| sys::Media { title: "Lagu Contoh".into(), artist: "Musisi Contoh".into(), playing: true, app: "Pemutar".into(), len: 214.0, pos: 63.0, ..Default::default() });
-    s.notes = [("Kalender", "Rapat tim", "Mulai 15 menit lagi di ruang 2", "14:45", "calc.exe"), ("Paint", "Gambar tersimpan", "poster-akhir.png", "14:12", "mspaint.exe"), ("Notepad", "Pengingat", "Kirim laporan sebelum jam 5", "13:30", "notepad.exe")].iter().enumerate().map(|(i, (a, t, b, c, e))| notify::Note { id: i as u32 + 1, app: a.to_string(), target: format!("C:\\Windows\\System32\\{e}"), title: t.to_string(), body: b.to_string(), at: c.to_string() }).collect();
-    for (t, p) in [("npm run build -- --release", true), ("Rapat dipindah ke jam 3 sore, ruang yang sama.", false), ("https://example.com/panduan", false)] {
+    s.media = (view != "notch").then(|| sys::Media { title: tr("Lagu Contoh", "Example Song").into(), artist: tr("Musisi Contoh", "Example Artist").into(), playing: true, app: tr("Pemutar", "Player").into(), len: 214.0, pos: 63.0, ..Default::default() });
+    s.notes = [(tr("Kalender", "Calendar"), tr("Rapat tim", "Team meeting"), tr("Mulai 15 menit lagi di ruang 2", "Starts in 15 minutes, room 2"), "14:45", "calc.exe"), ("Paint", tr("Gambar tersimpan", "Picture saved"), "poster-final.png", "14:12", "mspaint.exe"), ("Notepad", tr("Pengingat", "Reminder"), tr("Kirim laporan sebelum jam 5", "Send the report before 5"), "13:30", "notepad.exe")].iter().enumerate().map(|(i, (a, t, b, c, e))| notify::Note { id: i as u32 + 1, app: a.to_string(), target: format!("C:\\Windows\\System32\\{e}"), title: t.to_string(), body: b.to_string(), at: c.to_string() }).collect();
+    for (t, p) in [("npm run build -- --release", true), (tr("Rapat dipindah ke jam 3 sore, ruang yang sama.", "The meeting moved to 3 pm, same room."), false), ("https://example.com/guide", false)] {
         s.clips.push(shared::ClipEntry { item: shared::ClipItem::Text(t.into()), at: "14.05".into(), pinned: p });
     }
+    s.hud = match view { "song" => Some(shared::Hud::Song), "note" => Some(shared::Hud::Note(s.notes[0].clone())), "charge" => Some(shared::Hud::Charge(85, true)), _ => None }.map(|h| (h, std::time::Instant::now()));
     s.ov = match view {
         "mission" => Some(Ov::Mission { grid: false }),
         "missiongrid" => Some(Ov::Mission { grid: true }),
@@ -300,6 +355,7 @@ fn demo(view: &str) {
         "grid" => Some(Ov::Apps),
         "switcher" => Some(Ov::Switcher),
         "cheat" => Some(Ov::Cheat),
+        "tray" => Some(Ov::Tray),
         "wallpaper" => Some(Ov::Wall),
         "clip" => Some(Ov::Clip),
         "draw" => {
@@ -315,8 +371,25 @@ fn demo(view: &str) {
         s.query = q;
     }
     drop(s);
+    control::demo(view);
     if view == "grid" || view == "search" {
-        shared::get().apps = std::sync::Arc::new(["Calculator", "Notepad", "Paint", "Task Manager", "Snipping Tool", "Character Map", "Registry Editor"].iter().zip(["calc.exe", "notepad.exe", "mspaint.exe", "taskmgr.exe", "SnippingTool.exe", "charmap.exe", "..\\regedit.exe"]).map(|(n, e)| icons::App { name: n.to_string(), target: format!("C:\\Windows\\System32\\{e}"), kind: "App" }).collect());
+        // real Windows tools, and made-up apps that show LaneKit's own letter tiles
+        let app = |n: &str, t: String| icons::App { name: n.to_string(), target: t, kind: "App" };
+        let mut l: Vec<icons::App> = ["Calculator", "Notepad", "Paint", "Task Manager", "Snipping Tool", "Character Map", "Registry Editor"].iter().zip(["calc.exe", "notepad.exe", "mspaint.exe", "taskmgr.exe", "SnippingTool.exe", "charmap.exe", "..\\regedit.exe"]).map(|(n, e)| app(n, format!("C:\\Windows\\System32\\{e}"))).collect();
+        l.extend([("Files", "@files"), ("Browser", "@browser"), ("Terminal", "@terminal")].map(|(n, t)| app(n, t.into())));
+        l.extend(["Atlas Maps", "Bento Mail", "Birch Notes", "Cobalt Video", "Comet Chat", "Dune Photos", "Ember Music", "Fable Reader", "Fern Calendar", "Glide Slides", "Harbor VPN", "Indigo Code", "Juniper Docs", "Kite Games", "Lumen Camera", "Maple Sheets", "Nova Game Launcher", "Onyx Git", "Orbit Teams", "Pebble Clock", "Quill Word", "Raven Browser", "Sable Audio", "Tide Weather", "Umber Paint", "Vista News", "Willow PDF", "Yarrow Podcast", "Zephyr Player"].map(|n| app(n, format!("demo:{n}"))));
+        l.sort_by_key(|a| a.name.to_lowercase());
+        let mut s = shared::get();
+        s.usage = l.iter().step_by(4).enumerate().map(|(i, a)| (a.target.clone(), 40 - i as u32)).collect();
+        s.apps = std::sync::Arc::new(l);
+    }
+    if view == "tray" {
+        let wins = shared::get().wins.clone();
+        let p = |n: &str, icon: &str, mem: u64, wins: Vec<wm::Win>| tray::Prog { name: n.into(), path: icon.into(), icon: icon.into(), mem: mem << 20, wins };
+        tray::demo(vec![
+            p("Bento Mail", "demo:b", 184, vec![]), p("Comet Chat", "demo:c", 412, vec![]), p("Ember Music", "demo:e", 236, vec![]), p("Harbor VPN", "demo:h", 58, vec![]),
+            p(tr("Kalkulator", "Calculator"), &wins[3].icon, 31, wins[3..4].to_vec()), p("Notepad", &wins[0].icon, 47, wins[..1].to_vec()), p("Paint", &wins[4].icon, 96, wins[4..5].to_vec()),
+        ]);
     }
 }
 
@@ -361,18 +434,19 @@ fn main() -> eframe::Result<()> {
     }
     shared::init(cfg.clone());
     let vb = if shot.is_some() {
+        theme::speak(&cfg);
         demo(&view);
         let size = match view.as_str() {
             "" | "settings" => settings::SIZE,
             "dock" => vec2(1536.0, 170.0),
-            "notch" | "panel" | "notes" => vec2(1100.0, 640.0),
+            "notch" | "panel" | "notes" | "sound" | "timer" | "mode" | "off" | "edit" | "song" | "note" | "charge" => vec2(1100.0, 780.0),
             _ => vec2(1536.0, 864.0),
         };
         ViewportBuilder::default().with_title("LaneKit check").with_inner_size(size).with_decorations(false).with_transparent(true).with_active(false).with_taskbar(false).with_window_level(WindowLevel::AlwaysOnBottom)
     } else {
         let n = guard::recover();
         if n > 0 {
-            shared::log('w', format!("last run ended badly: {n} thing(s) put back"));
+            shared::log('w', format!("{} {n}", theme::tr("sesi terakhir berhenti mendadak, yang dikembalikan:", "the last run ended badly, things put back:")));
         }
         guard::spawn();
         ViewportBuilder::default().with_title("LaneKit").with_inner_size([8.0, 8.0]).with_position([-20000.0, -20000.0]).with_decorations(false).with_transparent(true).with_taskbar(false).with_active(false)
@@ -395,7 +469,7 @@ fn main() -> eframe::Result<()> {
                 s.settings_focus = true;
             }
         }
-        Ok(Box::new(Host { shot, frames: 0, view, settings: settings::Settings::new(), asked: false }))
+        Ok(Box::new(Host { shot, frames: 0, view, settings: settings::Settings::new(), asked: false, film: std::env::var("LANEKIT_FILM").ok().and_then(|v| v.parse().ok()).map(|n| (n, 0, Default::default())) }))
     }))
 }
 
