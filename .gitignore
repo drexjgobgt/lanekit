@@ -1,0 +1,18 @@
+# Hanya yang disebut di sini yang masuk repo. Rekaman layar, log, dan backup tetap lokal.
+/*
+!/.gitignore
+!/README.md
+!/docs/
+!/app/
+!/tools/
+/app/*
+!/app/Cargo.toml
+!/app/Cargo.lock
+!/app/src/
+!/app/assets/
+/tools/*
+!/tools/win.ps1
+!/tools/tests/
+!/tools/ikon/
+node_modules/
+target/
