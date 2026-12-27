@@ -11,6 +11,8 @@ public class Cy {
  [DllImport("kernel32",CharSet=CharSet.Unicode)] public static extern int GetThreadDescription(IntPtr h,out IntPtr s);
  public static ulong T(int id){var h=OpenThread(0x0800,false,id);ulong c=0;QueryThreadCycleTime(h,out c);CloseHandle(h);return c;}
  public static string N(int id){var h=OpenThread(0x0800,false,id);IntPtr s=IntPtr.Zero;GetThreadDescription(h,out s);CloseHandle(h);return s==IntPtr.Zero?"":Marshal.PtrToStringUni(s);}
+ [DllImport("ntdll")] static extern int NtQueryInformationThread(IntPtr h,int c,out IntPtr v,int n,IntPtr r);
+ public static long At(int id){var h=OpenThread(0x0040,false,id);IntPtr v;NtQueryInformationThread(h,9,out v,IntPtr.Size,IntPtr.Zero);CloseHandle(h);return v.ToInt64();}
  public static ulong P(IntPtr h){ulong c=0;QueryProcessCycleTime(h,out c);return c;}
  public struct LI{public uint n,t;} [DllImport("user32")] public static extern bool GetLastInputInfo(ref LI l); [DllImport("kernel32")] public static extern uint GetTickCount();
  public static uint Quiet(){var l=new LI();l.n=8;GetLastInputInfo(ref l);return GetTickCount()-l.t;}
@@ -35,6 +37,6 @@ try {
   $lk.Refresh(); $each = @($each | sort)
   if ($nq -lt 10) { "NOT VALID: only $nq quiet seconds, the PC was in use" }
   if ($nq) { "idle [$($Set -join '; ')]: {0:N3} % of one core over {1} quiet s, median {2:N3}, worst second {3:N2}; WS {4:N0} MB, private {5:N0} MB" -f ($q / $nq), $nq, $each[[int]($nq / 2)], $each[-1], ($lk.WorkingSet64 / 1MB), ($lk.PrivateMemorySize64 / 1MB)
-    $sum.GetEnumerator() | sort Value -Descending | select -First 6 | % { $n = [Cy]::N($_.Key); "   {0,6:N3} {1}" -f ($_.Value / $nq), $(if ($n) { $n } else { "thread $($_.Key)" }) } }
+    $sum.GetEnumerator() | sort Value -Descending | select -First 6 | % { $n = [Cy]::N($_.Key); "   {0,6:N3} {1}" -f ($_.Value / $nq), $(if ($n) { $n } else { $at = [Cy]::At($_.Key); $mod = $lk.Modules | ? { $at -ge [int64]$_.BaseAddress -and $at -lt [int64]$_.BaseAddress + $_.ModuleMemorySize } | select -First 1; "thread of $($mod.ModuleName)" }) } }
   if ($nb) { "in use: {0:N3} % over {1} s" -f ($busy / $nb), $nb }
 } finally { Finish }
