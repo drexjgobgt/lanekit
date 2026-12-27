@@ -1,0 +1,70 @@
+The pictures in this folder are by David Revoy, https://www.davidrevoy.com and
+https://www.peppercarrot.com, under the Creative Commons Attribution 4.0 licence,
+https://creativecommons.org/licenses/by/4.0/ . The artist's pages add: "AI derivation prohibited".
+
+Changes made for LaneKit: cropped to 16:9, resized to 3840x2160, saved again as JPEG.
+"previews" holds the same pictures at 960x540.
+David Revoy is not connected to LaneKit and does not endorse it.
+
+They are not covered by LaneKit's own MIT licence.
+
+01-the-rendezvous.jpg
+  "The Rendezvous" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/wallpapers/hi-res/2018-03-30_The-rendezvous_by-David-Revoy.jpg
+02-the-market.jpg
+  "The Market" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/wallpapers/hi-res/2022-02-21_The-market_by-David-Revoy.jpg
+03-waterfall.jpg
+  "Cover Book Project" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/artworks/hi-res/2020-01-25_cover_book-project_by-David-Revoy.jpg
+04-the-blue-crystal.jpg
+  "The Blue Crystal" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/misc/hi-res/2022-11-30_The-Blue-Crystal_by-David-Revoy.jpg
+05-volcano-harbour.jpg
+  "Episode 37, Page 1" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/wallpapers/hi-res/2022-05-31_Episode-37-page-1_by-David-Revoy.jpg
+06-shichimi.jpg
+  "Shichimi" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/artworks/hi-res/2019-10-19_Shichimi_by-David-Revoy.jpg
+07-light-in-the-darkness.jpg
+  "Light in the Darkness" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/artworks/hi-res/2024-11-11_Light-in-the-Darkness_by-David-Revoy.jpg
+08-the-healer-castle.jpg
+  "The Healer, Landscape" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/wallpapers/hi-res/2023-04-26_Episode-38-The-Healer-landscape_by-David-Revoy.jpg
+09-autumn-run.jpg
+  "Autumn Run" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/wallpapers/hi-res/2020-09-06_Autumn-Run_by-David-Revoy.jpg
+10-the-temple-of-ah.jpg
+  "The Temple of Ah" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/wallpapers/hi-res/2021-12-15_Episode-36-The-temple-of-Ah_by-David-Revoy.jpg
+11-enjoying-the-trip.jpg
+  "Enjoying the Trip" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/misc/hi-res/2022-11-09_Enjoying-the-Trip_by-David-Revoy.jpg
+12-cepper-and-parrot.jpg
+  "Cepper and Parrot" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/wallpapers/hi-res/2026-11-04_Cepper-and-Parrot_by-David-Revoy.jpg
+13-cozy.jpg
+  "Cozy" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/artworks/hi-res/2023-11-22_Cozy_by-David-Revoy.jpg
+14-lake-castle.jpg
+  "Landscape Study" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/misc/hi-res/2022-06-27_Landscape-study_by-David-Revoy.jpg
+15-the-treasure.jpg
+  "The Treasure" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/wallpapers/hi-res/2021-08-28_The-Treasure_by-David-Revoy.jpg
+16-decorating-time.jpg
+  "It's Decorating Time" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/wallpapers/hi-res/2022-12-07_it-s-decorating-time_by-David-Revoy.jpg
+17-first-flight.jpg
+  "First Cover" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/artworks/hi-res/2015-01-20_first_cover-_by-David-Revoy.jpg
+18-the-old-aqueduct.jpg
+  "Landscape Study C" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/misc/hi-res/2022-02-18_Landscape-study-C-00h45_by-David-Revoy.jpg
+19-confront-the-dragon.jpg
+  "Confront the Dragon" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/misc/hi-res/2022-10-22_Confront-the-dragon_by-David-Revoy.jpg
+20-lanternfish.jpg
+  "Lanternfish" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/misc/hi-res/2018-04-25_lanternfish_random-speedpainting-streaming_by-David-Revoy.jpg

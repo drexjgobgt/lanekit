@@ -552,6 +552,12 @@ fn wall_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
             }
         });
         w::line(ui);
+        row(ui, (ORANGE, ic::PICTURE), tr("Lukisan 4K", "4K paintings"), tr("Karya David Revoy, lisensi CC BY 4.0", "By David Revoy, licence CC BY 4.0"), "", |ui| {
+            if button(ui, "", tr("Situs pelukis", "Artist's site"), 110.0).clicked() {
+                std::thread::spawn(|| p::launch_with("https://www.peppercarrot.com/en/wallpapers/index.html", ""));
+            }
+        });
+        w::line(ui);
         // new files show up while this page is open
         let now = ui.input(|i| i.time);
         if now - ui.data(|d| d.get_temp::<f64>(Id::new("scan")).unwrap_or(-9.0)) > 2.0 {
@@ -562,7 +568,7 @@ fn wall_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
         let gap = 10.0;
         let cw = (ui.available_width() - 3.0 * gap) / 4.0;
         let ch = cw * 9.0 / 16.0;
-        let n = lib.len().min(24);
+        let n = lib.len().min(80);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), n.div_ceil(4) as f32 * (ch + 26.0) + 12.0), Sense::hover());
         for (i, it) in lib.iter().take(n).enumerate() {
             let q = Rect::from_min_size(r.min + vec2((i % 4) as f32 * (cw + gap), 10.0 + (i / 4) as f32 * (ch + 26.0)), vec2(cw, ch));
@@ -577,7 +583,8 @@ fn wall_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
                 ui.painter().rect_stroke(q.expand(3.0), CornerRadius::same(13), Stroke::new(1.8_f32, if on { c.accent } else { c.off }), StrokeKind::Inside);
             }
             theme::text(ui.painter(), pos2(q.center().x, q.bottom() + 12.0), Align2::CENTER_CENTER, &it.name(), reg(10.0), if on { c.text } else { c.sub }, cw);
-            if res.on_hover_text(tr("Klik untuk memasang", "Click to apply")).clicked() {
+            let tip = tr("Klik untuk memasang", "Click to apply");
+            if res.on_hover_text(it.credit().map_or(tip.into(), |by| format!("{tip}\n{by}"))).clicked() {
                 wm::send(Action::WallSet(i));
             }
         }

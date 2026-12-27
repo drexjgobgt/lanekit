@@ -8,7 +8,8 @@
 
 One native program written in Rust. No Electron, no admin rights, no account.
 
-[![Windows 11](https://img.shields.io/badge/Windows-11-2340F0?style=flat-square)](#requirements)
+[![Windows 11](https://img.shields.io/badge/Windows-11-2340F0?style=flat-square)](#install)
+[![Latest release](https://img.shields.io/github/v/release/drexjgobgt/lanekit?style=flat-square&color=2340F0)](https://github.com/drexjgobgt/lanekit/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-2021-B7410E?style=flat-square&logo=rust&logoColor=white)](app/Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3FA66A?style=flat-square)](LICENSE)
 [![Last commit](https://img.shields.io/github/last-commit/drexjgobgt/lanekit?style=flat-square&color=5B6B8C)](https://github.com/drexjgobgt/lanekit/commits/main)
@@ -33,7 +34,7 @@ One native program written in Rust. No Electron, no admin rights, no account.
 | **What is running** | The arrow in the Dock lists apps in the background and apps with windows, with the memory each one takes. Open or end them from there. |
 | **Search** | Apps, open windows, settings, folders and sums from one box. |
 | **Tools** | Screen capture with text recognition, clipboard history, drawing on screen, zoom, key remaps and macros. |
-| **Wallpapers** | 14 scenes painted by code, six of them anime skies, plus your own folder. |
+| **Wallpapers** | 20 hand-painted 4K pictures in a manga style, 14 scenes painted by code, plus your own folder. |
 | **Themes** | 15 colour themes, light and dark, three icon styles. |
 | **Two languages** | English and Indonesian. Switch in Settings, no restart. |
 
@@ -54,6 +55,12 @@ One native program written in Rust. No Electron, no admin rights, no account.
 
 <img src="docs/images/dock.png" alt="The LaneKit Dock">
 
+### 4K wallpapers
+
+<img src="docs/images/wallpapers.jpg" alt="The 20 paintings that come with LaneKit">
+
+Paintings by [David Revoy](https://www.davidrevoy.com), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), cropped to 16:9. Press <kbd>Shift</kbd> + <kbd>Win</kbd> + <kbd>W</kbd> to pick one.
+
 ### Make the Control Center yours
 
 <table>
@@ -71,15 +78,20 @@ One native program written in Rust. No Electron, no admin rights, no account.
 
 ## Install
 
-There is no download yet, so build it from source. It takes a few minutes the first time.
+1. Download the zip from the [latest release](https://github.com/drexjgobgt/lanekit/releases/latest).
+2. Unpack it to a folder you will keep, such as `C:\Apps\LaneKit`. Leave the `wallpapers` folder beside the program.
+3. Run `lanekit.exe`.
 
-### Requirements
+LaneKit needs 64-bit Windows 11 and nothing else. The program is not signed, so Windows may show "Windows protected your PC". Choose **More info → Run anyway** if you trust it, compare the zip with `SHA256SUMS.txt`, or build it yourself.
 
-- Windows 11
+To start it with Windows, turn on **Settings → System & Log → Start at sign-in**. To quit, use the power button at the bottom of Settings, or run `lanekit.exe --cmd quit`. To remove it, turn that setting off, quit, then delete the folder and `%APPDATA%\LaneKit`.
+
+### Build from source
+
+It takes a few minutes the first time. You need:
+
 - [Rust](https://rustup.rs) (stable)
 - [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the C++ workload
-
-### Build and run
 
 ```powershell
 git clone https://github.com/drexjgobgt/lanekit
@@ -87,8 +99,6 @@ cd lanekit\app
 cargo build --release
 .\target\release\lanekit.exe
 ```
-
-To start it with Windows, turn on **Settings → System & Log → Start at sign-in**. To quit, use the power button at the bottom of Settings, or run `lanekit.exe --cmd quit`.
 
 ## Shortcuts
 
@@ -121,7 +131,7 @@ Measured from outside the app on an Intel i5-1235U laptop with a 60 Hz screen, o
 | Desktop slide, time between frames | 16.7 ms median, 20.3 ms worst |
 | Processor use at rest | 0.5 to 0.7 % of one core |
 | Private memory at rest | 57 MB |
-| Size of the program | 11 MB, one file |
+| Size of the program | 11 MB, plus 22 MB of wallpapers |
 
 Every animation uses one of three springs, follows your input, and can be turned round halfway without a jump. Set **Animations** to *Off* and nothing moves.
 
@@ -178,8 +188,10 @@ The live tests in `tools/tests` use the real keyboard and mouse. Close LaneKit f
 
 ## Credits
 
+The 4K wallpapers are by David Revoy, mostly from his webcomic [Pepper&Carrot](https://www.peppercarrot.com), under CC BY 4.0. Titles, sources and changes are in [CREDITS.txt](app/assets/wallpapers/CREDITS.txt). The artist does not endorse LaneKit.
+
 The look and workflow are inspired by SnapyLane. LaneKit is a separate project. It is not affiliated with SnapyLane and contains none of its code or assets.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) for the code. The pictures in `app/assets/wallpapers` stay under CC BY 4.0.

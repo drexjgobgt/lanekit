@@ -1,5 +1,5 @@
-//! Wallpapers. The built-in ones are landscapes painted by code (no bundled
-//! pictures); a folder of your own can be added. Also the picker.
+//! Wallpapers: 4K paintings by David Revoy from the `wallpapers` folder beside
+//! the program, landscapes painted by code, and a folder of your own. Also the picker.
 
 use crate::shared;
 use crate::motion::{self, enter, Feel};
@@ -79,8 +79,43 @@ pub fn scene(i: usize, w: usize, h: usize) -> ColorImage {
 
 // ------------------------------------------------------------- the library
 
+/// The paintings: file in `wallpapers`, title. Sources and licence are in CREDITS.txt there.
+const ART: [(&str, &str); 20] = [
+    ("01-the-rendezvous", "The Rendezvous"),
+    ("02-the-market", "The Market"),
+    ("03-waterfall", "Cover Book Project"),
+    ("04-the-blue-crystal", "The Blue Crystal"),
+    ("05-volcano-harbour", "Episode 37, Page 1"),
+    ("06-shichimi", "Shichimi"),
+    ("07-light-in-the-darkness", "Light in the Darkness"),
+    ("08-the-healer-castle", "The Healer, Landscape"),
+    ("09-autumn-run", "Autumn Run"),
+    ("10-the-temple-of-ah", "The Temple of Ah"),
+    ("11-enjoying-the-trip", "Enjoying the Trip"),
+    ("12-cepper-and-parrot", "Cepper and Parrot"),
+    ("13-cozy", "Cozy"),
+    ("14-lake-castle", "Landscape Study"),
+    ("15-the-treasure", "The Treasure"),
+    ("16-decorating-time", "It's Decorating Time"),
+    ("17-first-flight", "First Cover"),
+    ("18-the-old-aqueduct", "Landscape Study C"),
+    ("19-confront-the-dragon", "Confront the Dragon"),
+    ("20-lanternfish", "Lanternfish"),
+];
+pub const ART_CREDIT: &str = "David Revoy · CC BY 4.0";
+/// Where the paintings are: beside the program, or in the source folder it was built in.
+fn art_dir() -> Option<&'static PathBuf> {
+    static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let exe = std::env::current_exe().ok()?;
+        exe.ancestors().skip(1).take(4).flat_map(|d| [d.join("wallpapers"), d.join("assets\\wallpapers")]).find(|d| d.join("CREDITS.txt").exists())
+    })
+    .as_ref()
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Item {
+    Art(usize),
     Anime(usize),
     Scene(usize),
     File(PathBuf),
@@ -89,14 +124,20 @@ impl Item {
     /// What is shown, in the language of the app.
     pub fn name(&self) -> String {
         match self {
+            Item::Art(i) => ART[*i].1.into(),
             Item::Anime(i) => tr(crate::anime::NAMES[*i].0, crate::anime::NAMES[*i].1).into(),
             Item::Scene(i) => tr(SCENES[*i].name, SCENES[*i].en).into(),
             Item::File(_) => self.key(),
         }
     }
+    /// Who made it, when that has to be said.
+    pub fn credit(&self) -> Option<&'static str> {
+        matches!(self, Item::Art(_)).then_some(ART_CREDIT)
+    }
     /// What is saved: it stays the same in every language.
     pub fn key(&self) -> String {
         match self {
+            Item::Art(i) => ART[*i].1.into(),
             Item::Anime(i) => crate::anime::NAMES[*i].0.into(),
             Item::Scene(i) => SCENES[*i].name.into(),
             Item::File(p) => p.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
@@ -122,7 +163,8 @@ pub fn rescan() {
     *FILES.lock().unwrap() = v;
 }
 pub fn library() -> Vec<Item> {
-    (0..crate::anime::NAMES.len()).map(Item::Anime).chain((0..SCENES.len()).map(Item::Scene)).chain(FILES.lock().unwrap().iter().cloned().map(Item::File)).collect()
+    let art = if art_dir().is_some() { ART.len() } else { 0 };
+    (0..art).map(Item::Art).chain((0..crate::anime::NAMES.len()).map(Item::Anime)).chain((0..SCENES.len()).map(Item::Scene)).chain(FILES.lock().unwrap().iter().cloned().map(Item::File)).collect()
 }
 
 fn load(path: &std::path::Path, max: u32) -> Option<ColorImage> {
@@ -148,7 +190,13 @@ pub fn thumb(ctx: &egui::Context, it: &Item, w: usize) -> Option<TextureHandle> 
         let img = match &it {
             Item::Anime(i) => Some(crate::anime::paint(*i, w, w * 9 / 16)),
             Item::Scene(i) => Some(scene(*i, w, w * 9 / 16)),
-            Item::File(f) => load(f, w as u32),
+            Item::Art(i) => art_dir().and_then(|d| load(&d.join("previews").join(format!("{}.jpg", ART[*i].0)), w as u32)),
+            Item::File(f) => {
+                // a full-size picture takes 30 MB or more while it is read: one at a time
+                static ONE: Mutex<()> = Mutex::new(());
+                let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+                load(f, w as u32)
+            }
         };
         if let Some(i) = img {
             let t = ctx.load_texture(&key, i, egui::TextureOptions::LINEAR);
@@ -216,6 +264,7 @@ pub fn current(ctx: &egui::Context) -> Option<TextureHandle> {
 fn apply(it: &Item) -> Result<(), String> {
     let path = match it {
         Item::File(f) => f.clone(),
+        Item::Art(i) => art_dir().ok_or(tr("Folder wallpapers tidak ada", "The wallpapers folder is missing"))?.join(format!("{}.jpg", ART[*i].0)),
         Item::Anime(i) | Item::Scene(i) => {
             let dir = crate::config::Config::dir().join("wallpapers");
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -320,12 +369,24 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     if cols == 1 {
         order.sort_by(|x, y| (*y as f32 - smooth).abs().total_cmp(&(*x as f32 - smooth).abs()));
     }
+    // grid and hex show a few rows and slide to the chosen one
+    let (per, shown) = if style == "hex" { (6, 3.0) } else { (5, 4.0) };
+    let rows = lib.len().div_ceil(per) as f32;
+    let top = ((sel / per) as f32 - 1.0).clamp(0.0, (rows - shown).max(0.0));
+    let top = motion::value(ctx, egui::Id::new(("wall-top", per)), top, Feel::Normal, age < 0.05);
     let accent = pal().accent;
-    let c = scr.center();
+    let c = scr.center() - vec2(0.0, if cols == 1 { 0.0 } else { 28.0 }); // room for the name
     let mut hit = false;
     for i in order {
         let d = i as f32 - smooth;
         let on = i == sel;
+        // pictures far from the middle, or outside the rows shown, fade out
+        let row = (i / per) as f32 - top;
+        let near = if cols == 1 { 8.0 - d.abs() } else { 1.0 - (-row).max(row - shown + 1.0).max(0.0) * 1.6 }.clamp(0.0, 1.0);
+        if near <= 0.0 {
+            continue;
+        }
+        let a = a * near;
         let (r, poly): (Rect, Vec<egui::Pos2>) = match style.as_str() {
             "slices" => {
                 let w = if d.abs() < 1.0 { 90.0 + 560.0 * (1.0 - d.abs()) } else { 90.0 };
@@ -336,17 +397,13 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
             }
             "grid" => {
                 let (w, h) = (236.0, 133.0);
-                let rows = lib.len().div_ceil(5) as f32;
-                let row = (smooth / 5.0).floor();
-                let off = if rows > 4.0 { (row - 1.5).max(0.0) * (h + 18.0) } else { 0.0 };
                 let x = (i % 5) as f32 - 2.0;
-                let y = (i / 5) as f32 - (rows.min(4.0) - 1.0) / 2.0;
-                (Rect::from_center_size(c + vec2(x * (w + 18.0), y * (h + 18.0) - off), vec2(w, h)), vec![])
+                let y = row - (rows.min(shown) - 1.0) / 2.0;
+                (Rect::from_center_size(c + vec2(x * (w + 18.0), y * (h + 18.0)), vec2(w, h)), vec![])
             }
             "hex" => {
                 let s = 108.0;
-                let rows = lib.len().div_ceil(6) as f32;
-                let (cx, ry) = ((i % 6) as f32 - 2.5, (i / 6) as f32 - (rows - 1.0) / 2.0);
+                let (cx, ry) = ((i % 6) as f32 - 2.5, row - (rows.min(shown) - 1.0) / 2.0);
                 let q = c + vec2(cx * s * 1.8 + if (i / 6) % 2 == 1 { s * 0.9 } else { 0.0 }, ry * s * 1.56);
                 let s2 = if on { s * 1.05 } else { s * 0.98 };
                 (Rect::from_center_size(q, vec2(s2 * 1.74, s2 * 2.0)), (0..6).map(|k| q + egui::Vec2::angled(std::f32::consts::FRAC_PI_3 * k as f32 + std::f32::consts::FRAC_PI_6) * s2).collect())
@@ -360,7 +417,8 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         if !scr.intersects(r) {
             continue;
         }
-        let r = Rect::from_center_size(c + (r.center() - c) * (0.92 + 0.08 * a), r.size() * (0.92 + 0.08 * a));
+        let grow = 0.92 + 0.08 * enter();
+        let r = Rect::from_center_size(c + (r.center() - c) * grow, r.size() * grow);
         let big = cols == 1;
         let tint = Color32::WHITE.gamma_multiply(a * if on || !big { 1.0 } else { (1.0 - d.abs() * 0.16).max(0.25) });
         let t = thumb(ctx, &lib[i], if big { 960 } else { 320 });
@@ -405,6 +463,9 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     }
     let y = scr.bottom() - 118.0;
     theme::text(&pa, pos2(c.x, y), Align2::CENTER_CENTER, &lib[sel].name(), semi(20.0), Color32::WHITE.gamma_multiply(a), 600.0);
+    if let Some(by) = lib[sel].credit() {
+        pa.text(pos2(c.x, y - 21.0), Align2::CENTER_CENTER, by, theme::reg(11.0), Color32::from_white_alpha(150).gamma_multiply(a));
+    }
     let mut x = c.x - 190.0;
     for (k, l) in STYLES {
         let r = Rect::from_min_size(pos2(x, y + 24.0), vec2(90.0, 28.0));
@@ -434,5 +495,20 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     }
     if go {
         crate::wm::send(crate::wm::Action::WallSet(sel));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_painting_is_there_in_4k_and_credited() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/wallpapers");
+        let credits = std::fs::read_to_string(dir.join("CREDITS.txt")).unwrap();
+        for (file, title) in super::ART {
+            let size = |d: std::path::PathBuf| image::image_dimensions(d.join(format!("{file}.jpg"))).unwrap();
+            assert_eq!(size(dir.clone()), (3840, 2160), "{file}");
+            assert_eq!(size(dir.join("previews")), (960, 540), "{file}");
+            assert!(credits.contains(&format!("{file}.jpg\r\n  \"{title}\" by David Revoy, CC BY 4.0")), "{file}");
+        }
     }
 }
