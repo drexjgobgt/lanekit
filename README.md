@@ -1,92 +1,121 @@
 <div align="center">
 
-<img src="docs/logo.png" width="112" alt="LaneKit logo">
+<img src="docs/images/banner.png" alt="LaneKit: a Dock, a Notch and Mission Control for Windows 11">
 
-# LaneKit
+<br><br>
 
-**A Dock, a Notch, Mission Control and a better Alt+Tab for Windows 11.**
+[![Latest release](https://img.shields.io/github/v/release/drexjgobgt/lanekit?style=for-the-badge&color=2340F0&labelColor=0D1117)](https://github.com/drexjgobgt/lanekit/releases/latest)
+[![Windows 11](https://img.shields.io/badge/Windows-11-0A84D8?style=for-the-badge&labelColor=0D1117)](#install)
+[![Rust](https://img.shields.io/badge/Rust-2021-EF6A1F?style=for-the-badge&labelColor=0D1117&logo=rust&logoColor=white)](app/Cargo.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-5B2BD1?style=for-the-badge&labelColor=0D1117)](LICENSE)
 
-One native program written in Rust. No Electron, no admin rights, no account.
+**One native program written in Rust. No Electron, no admin rights, no account, no tracking.**
 
-[![Windows 11](https://img.shields.io/badge/Windows-11-2340F0?style=flat-square)](#install)
-[![Latest release](https://img.shields.io/github/v/release/drexjgobgt/lanekit?style=flat-square&color=2340F0)](https://github.com/drexjgobgt/lanekit/releases/latest)
-[![Rust](https://img.shields.io/badge/Rust-2021-B7410E?style=flat-square&logo=rust&logoColor=white)](app/Cargo.toml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-3FA66A?style=flat-square)](LICENSE)
-[![Last commit](https://img.shields.io/github/last-commit/drexjgobgt/lanekit?style=flat-square&color=5B6B8C)](https://github.com/drexjgobgt/lanekit/commits/main)
+[**Download**](https://github.com/drexjgobgt/lanekit/releases/latest) · [Features](#features) · [Install](#install) · [Shortcuts](#shortcuts) · [Performance](#performance) · [FAQ](#faq) · [Contributing](#contributing)
 
-[Features](#features) · [Install](#install) · [Shortcuts](#shortcuts) · [Performance](#performance) · [Privacy](#privacy-and-safety) · [Contributing](#contributing)
+<br>
 
-<img src="docs/images/hero.gif" width="860" alt="Alt+Tab, Control Center and Mission Control in LaneKit">
+<img src="docs/images/hero.gif" width="880" alt="Alt+Tab, Control Center and Mission Control in LaneKit">
 
 </div>
 
 ## Features
 
-| | |
-|---|---|
-| **Dock** | Magnification, running dots, drag to reorder, pinned apps. Hides when a window covers it. |
-| **Notch** | Clock, battery, desktops and live messages for music, charging, timers and notifications. It grows only as wide as it needs to. |
-| **Control Center** | Tiles you arrange yourself, with sound per app, speaker choice, power modes, timers and a file shelf. |
-| **Alt+Tab and Win+Tab** | LaneKit's own switcher and Mission Control. The Windows versions return when you quit. |
-| **Virtual desktops** | Up to nine, with a slide you can reverse halfway. Send windows between them from the keyboard. |
-| **Window snapping** | Halves, quarters and centre with <kbd>Win</kbd> + arrows. Windows glide to their place. |
-| **App list** | Every app over a soft picture of your wallpaper. Kinds, most used first, letters at the side, search as you type. <kbd>Win</kbd> closes it. |
-| **What is running** | The arrow in the Dock lists apps in the background and apps with windows, with the memory each one takes. Open or end them from there. |
-| **Search** | Apps, open windows, settings, folders and sums from one box. |
-| **Tools** | Screen capture with text recognition, clipboard history, drawing on screen, zoom, key remaps and macros. |
-| **Wallpapers** | 20 hand-painted 4K pictures in a manga style, 14 scenes painted by code, plus your own folder. |
-| **Themes** | 15 colour themes, light and dark, three icon styles. |
-| **Two languages** | English and Indonesian. Switch in Settings, no restart. |
-
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/mission.png" alt="Mission Control"><br><sub><b>Mission Control</b>: every window and desktop at a glance</sub></td>
-    <td width="50%"><img src="docs/images/panel.png" alt="Control Center"><br><sub><b>Control Center</b>: opens from the Notch</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/dock.svg" width="44" alt=""><br><b>Dock</b><br><sub>Magnification, running dots, pinned apps, drag to reorder. It hides when a window covers it.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/notch.svg" width="44" alt=""><br><b>Notch</b><br><sub>Clock, battery, desktops and live messages. A notch or a floating island, only as wide as its content.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/control.svg" width="44" alt=""><br><b>Control Center</b><br><sub>23 tiles and sliders you arrange yourself, with sound per app, power modes and timers.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/apps.png" alt="App list"><br><sub><b>App list</b>: all apps by kind, letter or use</sub></td>
-    <td><img src="docs/images/running.png" alt="What is running"><br><sub><b>What is running</b>: opens from the arrow in the Dock</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/switcher.svg" width="44" alt=""><br><b>Alt+Tab</b><br><sub>A switcher of its own that shows up in 135 ms. The Windows one returns when you quit.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/mission.svg" width="44" alt=""><br><b>Mission Control</b><br><sub>Every window and desktop at a glance, on <kbd>Win</kbd> + <kbd>Tab</kbd>. Up to nine desktops.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/snap.svg" width="44" alt=""><br><b>Window snapping</b><br><sub>Halves, quarters and centre with <kbd>Win</kbd> + arrows. Windows glide to their place.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/images/search.png" alt="Search"><br><sub><b>Search</b>: apps, windows, settings and sums</sub></td>
-    <td><img src="docs/images/settings.png" alt="Settings"><br><sub><b>Settings</b>: nearly everything can be changed</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/apps.svg" width="44" alt=""><br><b>App list</b><br><sub>Sorted by kind, letter or use. Search as you type, close it with <kbd>Win</kbd>.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/running.svg" width="44" alt=""><br><b>What is running</b><br><sub>An arrow in the Dock lists background apps and open windows, with the memory each one takes.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/search.svg" width="44" alt=""><br><b>Search</b><br><sub>Apps, open windows, settings, folders and sums from one box.</sub></td>
+  </tr>
+  <tr>
+    <td width="33%" valign="top"><img src="docs/icons/tools.svg" width="44" alt=""><br><b>Tools</b><br><sub>Screen capture with text recognition, clipboard history, drawing, zoom, key remaps and macros.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/wallpaper.svg" width="44" alt=""><br><b>4K wallpapers</b><br><sub>20 hand-painted pictures, 14 scenes painted by code, and your own folder.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/motion.svg" width="44" alt=""><br><b>Motion</b><br><sub>Three springs behind every animation. Turn any of them round halfway, or switch them all off.</sub></td>
   </tr>
 </table>
 
-<img src="docs/images/dock.png" alt="The LaneKit Dock">
+> [!TIP]
+> LaneKit speaks **English** and **Indonesian**. Switch in Settings, no restart needed.
+
+### New in 0.8
+
+- **Arrange the Control Center**: drag, resize, add and remove tiles. Sound, power mode, timer and power open as pages out of their tile.
+- **A Notch that fits**: songs, chargers, timers and notifications show up in it.
+- **What is running**: background apps behind an arrow in the Dock.
+- **20 paintings in 4K** by David Revoy, and a picker that scrolls through them.
+- **A new app list**, new logo and icons, calmer motion, and a second language.
+
+The full list is in the [release notes](https://github.com/drexjgobgt/lanekit/releases/latest).
+
+## A closer look
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/mission.png" alt="Mission Control"><br><b>Mission Control</b><br><sub>Every window and desktop at a glance</sub></td>
+    <td width="50%"><img src="docs/images/apps.png" alt="App list"><br><b>App list</b><br><sub>All apps by kind, letter or use</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/search.png" alt="Search"><br><b>Search</b><br><sub>Apps, windows, settings and sums</sub></td>
+    <td><img src="docs/images/running.png" alt="What is running"><br><b>What is running</b><br><sub>Opens from the arrow in the Dock</sub></td>
+  </tr>
+</table>
+
+### Control Center
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/images/panel.png" alt="Control Center"><br><b>Open</b><br><sub>Click the Notch or press <kbd>Alt</kbd> + <kbd>B</kbd></sub></td>
+    <td width="33%"><img src="docs/images/arrange.png" alt="Arranging the Control Center"><br><b>Arrange</b><br><sub>Click the pencil, then drag</sub></td>
+    <td width="33%"><img src="docs/images/sound.png" alt="Sound page"><br><b>Sound</b><br><sub>Pick a speaker, set each app</sub></td>
+  </tr>
+</table>
+
+Scroll on the Notch for the volume or the next desktop. Middle click plays or pauses. One click brings the first arrangement back.
+
+### Make it yours
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/settings.png" alt="Settings"><br><b>15 themes</b><br><sub>Light and dark, with a live preview</sub></td>
+    <td width="50%"><img src="docs/images/picker.jpg" alt="Wallpaper picker"><br><b>Wallpaper picker</b><br><sub><kbd>Shift</kbd> + <kbd>Win</kbd> + <kbd>W</kbd>, in four layouts</sub></td>
+  </tr>
+</table>
+
+<img src="docs/images/icons.png" alt="The Solid, Glass and Flat icon styles">
+
+<sub>Three icon styles, drawn for LaneKit: Solid, Glass and Flat.</sub>
 
 ### 4K wallpapers
 
 <img src="docs/images/wallpapers.jpg" alt="The 20 paintings that come with LaneKit">
 
-Paintings by [David Revoy](https://www.davidrevoy.com), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), cropped to 16:9. Press <kbd>Shift</kbd> + <kbd>Win</kbd> + <kbd>W</kbd> to pick one.
-
-### Make the Control Center yours
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/arrange.png" alt="Arranging the Control Center"><br><sub><b>Arrange</b>: drag, resize, add and remove</sub></td>
-    <td width="50%"><img src="docs/images/sound.png" alt="Sound page"><br><sub><b>Sound</b>: pick a speaker, set each app</sub></td>
-  </tr>
-</table>
-
-- **23 tiles and sliders.** Click the pencil, then drag to reorder. One click brings the first arrangement back.
-- **Pages open out of their tile.** Sound, power mode, timer and power each have one, and go back into the tile they came from.
-- **Notch or island.** Choose the shape, the width, and what stands on the left and right.
-- **Scroll on the Notch** for the volume or the next desktop. Middle click plays or pauses.
-- **Messages where you look.** A new song, a charger or a notification shows in the Notch. Each kind can be turned off.
+<sub>Paintings by <a href="https://www.davidrevoy.com">David Revoy</a>, licensed <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, cropped to 16:9.</sub>
 
 ## Install
 
-1. Download the zip from the [latest release](https://github.com/drexjgobgt/lanekit/releases/latest).
+1. **[Download the latest zip](https://github.com/drexjgobgt/lanekit/releases/latest).**
 2. Unpack it to a folder you will keep, such as `C:\Apps\LaneKit`. Leave the `wallpapers` folder beside the program.
 3. Run `lanekit.exe`.
 
-LaneKit needs 64-bit Windows 11 and nothing else. The program is not signed, so Windows may show "Windows protected your PC". Choose **More info → Run anyway** if you trust it, compare the zip with `SHA256SUMS.txt`, or build it yourself.
+LaneKit needs 64-bit Windows 11 and nothing else. To start it with Windows, turn on **Settings → System & Log → Start at sign-in**.
 
-To start it with Windows, turn on **Settings → System & Log → Start at sign-in**. To quit, use the power button at the bottom of Settings, or run `lanekit.exe --cmd quit`. To remove it, turn that setting off, quit, then delete the folder and `%APPDATA%\LaneKit`.
+> [!NOTE]
+> The program is not signed yet, so Windows may show "Windows protected your PC". Choose **More info → Run anyway** if you trust it, compare the zip with `SHA256SUMS.txt`, or build it yourself.
 
-### Build from source
+<details>
+<summary><b>Build from source</b></summary>
+
+<br>
 
 It takes a few minutes the first time. You need:
 
@@ -99,6 +128,19 @@ cd lanekit\app
 cargo build --release
 .\target\release\lanekit.exe
 ```
+
+`tools\release.ps1 -Out <folder>` builds the same zip as the release page.
+
+</details>
+
+<details>
+<summary><b>Uninstall</b></summary>
+
+<br>
+
+Turn off **Start at sign-in**, quit with the power button at the bottom of Settings (or `lanekit.exe --cmd quit`), then delete the folder and `%APPDATA%\LaneKit`.
+
+</details>
 
 ## Shortcuts
 
@@ -142,6 +184,53 @@ Every animation uses one of three springs, follows your input, and can be turned
 - **Windows goes back to how it was.** LaneKit can hide the taskbar and take over touchpad gestures. It notes the original settings first, and a small guardian process restores them even if LaneKit is killed.
 - **Settings** are one file, `%APPDATA%\LaneKit\config.json`.
 
+## FAQ
+
+<details>
+<summary><b>Does it replace the Windows taskbar and Alt+Tab?</b></summary>
+
+<br>
+
+While it runs, yes. LaneKit hides the taskbar if you want it to and answers <kbd>Alt</kbd> + <kbd>Tab</kbd> and <kbd>Win</kbd> + <kbd>Tab</kbd> itself. Quit it and Windows is back to how it was. Nothing is injected into Explorer.
+
+</details>
+
+<details>
+<summary><b>What if it crashes?</b></summary>
+
+<br>
+
+A small guardian process watches it. If LaneKit is killed, the guardian restores the taskbar and the touchpad settings.
+
+</details>
+
+<details>
+<summary><b>Does it work with games?</b></summary>
+
+<br>
+
+Shortcuts pause while an exclusive full-screen game runs. You can turn that off in Settings.
+
+</details>
+
+<details>
+<summary><b>Why does Alt+Tab look like the Windows one in some windows?</b></summary>
+
+<br>
+
+Those windows run as administrator. Windows keeps keys pressed there away from normal programs, and LaneKit does not ask for admin rights.
+
+</details>
+
+<details>
+<summary><b>Can I turn the animations off?</b></summary>
+
+<br>
+
+Yes. Set **Animations** to *Off* and nothing moves.
+
+</details>
+
 ## Limitations
 
 - Tested on one PC only: Windows 11, a single 1920×1080 monitor at 125 % scale.
@@ -165,7 +254,7 @@ Every animation uses one of three springs, follows your input, and can be turned
 | `motion.rs`, `fx.rs` | The three springs behind every animation, and the full-screen effects |
 | `guard.rs` | The guardian that restores Windows |
 
-The interface is drawn with [egui](https://github.com/emilk/egui). The logo and icons are generated by `tools/ikon` (`npm install`, then `node buat.js`).
+The interface is drawn with [egui](https://github.com/emilk/egui). The logo and icons are generated by `tools/ikon` (`npm install`, then `node buat.js` and `node fitur.js`).
 
 ## Contributing
 
@@ -186,6 +275,8 @@ The live tests in `tools/tests` use the real keyboard and mouse. Close LaneKit f
 .\tools\tests\gerak.ps1  -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
 ```
 
+If LaneKit is useful to you, a star helps others find it.
+
 ## Credits
 
 The 4K wallpapers are by David Revoy, mostly from his webcomic [Pepper&Carrot](https://www.peppercarrot.com), under CC BY 4.0. Titles, sources and changes are in [CREDITS.txt](app/assets/wallpapers/CREDITS.txt). The artist does not endorse LaneKit.
@@ -195,3 +286,5 @@ The look and workflow are inspired by SnapyLane. LaneKit is a separate project. 
 ## License
 
 [MIT](LICENSE) for the code. The pictures in `app/assets/wallpapers` stay under CC BY 4.0.
+
+<div align="right"><a href="#features">Back to top</a></div>
