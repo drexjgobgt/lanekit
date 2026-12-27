@@ -16,7 +16,10 @@ pub enum Action {
     WsMovePrev, WsMoveNext, WsMoveTo(usize), MoveWin(isize, usize), PinAll,
     CloseActive, Close(isize), Minimize, CycleSize, Fullscreen, PinOnTop, SwapMonitors, MoveMonitor,
     /// Dock click: focus, minimise or restore
-    DockClick(isize), Focus(isize), DockItem(usize), Launch(usize),
+    DockClick(isize), Focus(isize),
+    /// a window went away by its own minimise button, its picture is on screen
+    Sink(isize),
+    DockItem(usize), Launch(usize),
     MissionControl, MissionOpen, MissionClose, Search, Run, AppGrid, Cheat, ControlCenter, Notifications, Settings, Clipboard, Capture, Draw, Zoom,
     /// the Win key on its own
     WinKey,
@@ -264,6 +267,7 @@ fn run(a: Action) {
         }
         MoveMonitor | SwapMonitors => monitors(a == SwapMonitors),
         DockClick(w) => dock_click(w, &c),
+        Sink(w) => fx::sink(w, |open| turned(w, open)),
         Focus(w) => focus(w, &c),
         Launch(i) => {
             if let Some(l) = c.launchers.get(i) {

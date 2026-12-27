@@ -103,14 +103,13 @@ Scroll on the Notch for the volume or the next desktop. Middle click plays or pa
 
 ## Install
 
-1. **[Download the latest zip](https://github.com/drexjgobgt/lanekit/releases/latest).**
-2. Unpack it to a folder you will keep, such as `C:\Apps\LaneKit`. Leave the `wallpapers` folder beside the program.
-3. Run `lanekit.exe`.
+1. **[Download LaneKit-Setup.exe](https://github.com/drexjgobgt/lanekit/releases/latest/download/LaneKit-Setup.exe).**
+2. Run it. It installs for your account only and never asks for administrator rights.
 
-LaneKit needs 64-bit Windows 11 and nothing else. To start it with Windows, turn on **Settings → System & Log → Start at sign-in**.
+LaneKit needs 64-bit Windows 11 and nothing else. Setup offers to start it when you sign in, and you can change that later in **Settings → System & Log → Start at sign-in**. To update, run the newer setup over the old one. Your settings stay.
 
 > [!NOTE]
-> The program is not signed yet, so Windows may show "Windows protected your PC". Choose **More info → Run anyway** if you trust it, compare the zip with `SHA256SUMS.txt`, or build it yourself.
+> The setup is not signed yet, so Windows may show "Windows protected your PC". Choose **More info → Run anyway** if you trust it, compare the file with `SHA256SUMS.txt` on the [release page](https://github.com/drexjgobgt/lanekit/releases/latest), or build it yourself.
 
 <details>
 <summary><b>Build from source</b></summary>
@@ -129,7 +128,7 @@ cargo build --release
 .\target\release\lanekit.exe
 ```
 
-`tools\release.ps1 -Out <folder>` builds the same zip as the release page.
+`tools\release.ps1 -Out <folder> -Iscc <path to ISCC.exe>` builds the setup with [Inno Setup](https://jrsoftware.org/isinfo.php). Without `-Iscc` it makes a zip.
 
 </details>
 
@@ -138,7 +137,9 @@ cargo build --release
 
 <br>
 
-Turn off **Start at sign-in**, quit with the power button at the bottom of Settings (or `lanekit.exe --cmd quit`), then delete the folder and `%APPDATA%\LaneKit`.
+Open Windows **Settings → Apps → Installed apps**, find LaneKit and choose **Uninstall**. It quits LaneKit, brings the taskbar back and asks whether to delete your settings too.
+
+If you used the 0.8.0 zip, turn off **Start at sign-in**, quit with the power button at the bottom of Settings, then delete the folder.
 
 </details>
 

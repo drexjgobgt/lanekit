@@ -15,6 +15,8 @@
 /tools/*
 !/tools/win.ps1
 !/tools/release.ps1
+!/tools/setup.iss
+!/tools/setup-side.png
 !/tools/tests/
 !/tools/ikon/
 node_modules/

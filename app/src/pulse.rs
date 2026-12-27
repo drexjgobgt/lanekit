@@ -271,6 +271,7 @@ fn status() {
         if n % 15 == 14 {
             let wins = shared::get().wins.clone(); // on its own line: the lock must be free again before the next one is taken
             wm::remember(&wins);
+            fx::tidy();
         }
         if shared::get().cfg.notifications {
             // Asking Windows for the list is dear, looking at the date of its file is not.
@@ -473,6 +474,10 @@ fn beat() {
             let f = p::frame_rect(w);
             if c.0 > f.r - 80 && c.0 <= f.r && c.1 >= f.t && c.1 < f.t + 60 && p::is_app_window(w, false) && p::on_close_button(w, c.0, c.1) {
                 fx::watch_x(w, &cfg);
+            } else if c.0 > f.r - 420 && c.0 <= f.r && c.1 >= f.t && c.1 < f.t + 90 && p::is_app_window(w, false) {
+                if let Some(sure) = p::on_minimize_button(w, c.0, c.1) {
+                    fx::watch_min(w, sure, &cfg);
+                }
             }
         }
         if SYSTEM_CHANGED.swap(false, Ordering::Relaxed) {

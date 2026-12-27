@@ -66,8 +66,12 @@ impl Spring {
     /// and stops on it, because the last thousandth of a spring takes as long as
     /// the rest and the real screen should come back. `from` is where the move began.
     pub fn land(&mut self, goal: f32, from: f32, feel: Feel, dt: f32) {
+        self.land_past(goal, from, 0.008, feel, dt);
+    }
+    /// `past`: how far beyond the goal it aims, as a share of the way.
+    pub fn land_past(&mut self, goal: f32, from: f32, past: f32, feel: Feel, dt: f32) {
         let way = goal - from;
-        self.go(goal + way * 0.008, feel, dt);
+        self.go(goal + way * past, feel, dt);
         if !small() || way == 0.0 && self.x == goal || way != 0.0 && (self.x - goal) * way.signum() >= 0.0 && self.v * way >= 0.0 {
             *self = Self::at(goal);
         }

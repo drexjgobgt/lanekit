@@ -817,14 +817,74 @@ mod ext {
     }
     /// Is this point on the window's own close button? The window itself answers.
     pub fn on_close_button(w: isize, x: i32, y: i32) -> bool {
+        hit(w, x, y) == Some(HTCLOSE)
+    }
+    /// The same for the minimise button. Some(true): the window says so. Some(false):
+    /// it draws its title bar itself and says nothing, but the button is usually there.
+    pub fn on_minimize_button(w: isize, x: i32, y: i32) -> Option<bool> {
+        let style = unsafe { GetWindowLongPtrW(h(w), GWL_STYLE) } as u32;
+        if style & WS_MINIMIZEBOX == 0 {
+            return None;
+        }
+        match hit(w, x, y)? {
+            HTMINBUTTON => Some(true),
+            HTCLIENT => {
+                let (f, m) = (frame_rect(w), monitor_of(w).0);
+                let full = !is_maximized(w) && f.l <= m.l && f.t <= m.t && f.r >= m.r && f.b >= m.b; // a game or a film has no title bar
+                let k = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForWindow(h(w)) }.max(96) as f32 / 96.0;
+                let (a, b) = ((f.r - x) as f32 / k, (y - f.t) as f32 / k);
+                (!full && (52.0..150.0).contains(&a) && b < 42.0).then_some(false)
+            }
+            _ => None,
+        }
+    }
+    /// What the window says is under this point.
+    fn hit(w: isize, x: i32, y: i32) -> Option<u32> {
         unsafe {
             let mut r = 0usize;
             // an old app counts in its own scaled pixels
             let mut q = POINT { x, y };
             windows_sys::Win32::UI::HiDpi::PhysicalToLogicalPointForPerMonitorDPI(h(w), &mut q);
             let at = ((q.y & 0xFFFF) << 16 | (q.x & 0xFFFF)) as isize;
-            SendMessageTimeoutW(h(w), WM_NCHITTEST, 0, at, SMTO_ABORTIFHUNG | SMTO_BLOCK, 40, &mut r) != 0 && r as u32 == HTCLOSE
+            (SendMessageTimeoutW(h(w), WM_NCHITTEST, 0, at, SMTO_ABORTIFHUNG | SMTO_BLOCK, 40, &mut r) != 0).then(|| drawn_button(w, x, y, r as u32).unwrap_or(r as u32))
         }
+    }
+    /// A title bar drawn by Windows: asked from outside, the window still answers with the
+    /// narrow buttons of old, up to 70 px beside the ones on screen. Those are 47 px wide each.
+    fn drawn_button(w: isize, x: i32, y: i32, says: u32) -> Option<u32> {
+        if !matches!(says, HTCAPTION | HTMINBUTTON | HTMAXBUTTON | HTCLOSE) {
+            return None;
+        }
+        let (style, ex) = unsafe { (GetWindowLongPtrW(h(w), GWL_STYLE) as u32, GetWindowLongPtrW(h(w), GWL_EXSTYLE) as u32) };
+        if style & WS_CAPTION != WS_CAPTION || ex & (WS_EX_TOOLWINDOW | WS_EX_LAYOUTRTL) != 0 {
+            return None;
+        }
+        let k = unsafe { windows_sys::Win32::UI::HiDpi::GetDpiForSystem() }.max(96) as f32 / 96.0;
+        let (f, m) = (frame_rect(w), monitor_of(w).0);
+        let mut c = POINT { x: 0, y: 0 };
+        unsafe { windows_sys::Win32::Graphics::Gdi::ClientToScreen(h(w), &mut c) };
+        if ((c.y - f.t.max(m.t)) as f32) < 20.0 * k || y >= c.y {
+            return None; // the app draws up there itself and knows best
+        }
+        let boxes = style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX) != 0;
+        Some(button_at((f.r.min(m.r) - x) as f32 / k, boxes))
+    }
+    /// The button this far from the right edge, in unscaled pixels.
+    fn button_at(from_right: f32, boxes: bool) -> u32 {
+        match (from_right / 47.0).floor() as i32 {
+            0 => HTCLOSE,
+            1 if boxes => HTMAXBUTTON,
+            2 if boxes => HTMINBUTTON,
+            _ => HTCAPTION,
+        }
+    }
+    #[test]
+    fn title_bar_buttons_are_where_windows_draws_them() {
+        // measured at 125 %: centres 31, 90 and 148 px from the right edge
+        for (px, b) in [(31.0, HTCLOSE), (90.0, HTMAXBUTTON), (148.0, HTMINBUTTON), (190.0, HTCAPTION)] {
+            assert_eq!(button_at(px / 1.25, true), b);
+        }
+        assert_eq!(button_at(90.0 / 1.25, false), HTCAPTION);
     }
     /// Has the app captured the mouse, so that the release goes to it wherever it happens?
     /// Let the overlay step aside for a press that is not meant for it, then press

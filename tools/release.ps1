@@ -1,8 +1,9 @@
-# Builds the download for a GitHub release: one zip and its checksum.
-#   .\tools\release.ps1 -Out C:\somewhere
+# Builds the download for a GitHub release and its checksum: LaneKit-Setup.exe when the
+# compiler of Inno Setup is given (jrsoftware.org, or the NuGet package Tools.InnoSetup), else a zip.
+#   .\tools\release.ps1 -Out C:\somewhere -Iscc C:\inno\ISCC.exe
 # The C runtime is linked in, so the program needs nothing else installed.
 # Folder names of the PC that builds it are replaced, so they do not end up inside.
-param([Parameter(Mandatory)][string]$Out)
+param([Parameter(Mandatory)][string]$Out, [string]$Iscc)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $app = Join-Path $root 'app'
@@ -56,9 +57,16 @@ foreach ($bad in $env:USERPROFILE, 'VCRUNTIME140') { if ($inside.IndexOf($bad, [
 Copy-Item $exe $stage
 Copy-Item "$app\assets\wallpapers" $stage -Recurse
 Copy-Item "$root\LICENSE" "$stage\LICENSE.txt"
-# Windows' own tar writes paths every unzip program reads; Compress-Archive uses backslashes.
-& "$env:SystemRoot\System32\tar.exe" -a -c -f "$Out\$name.zip" -C $Out $name
-if ($LASTEXITCODE) { throw 'zip failed' }
-$hash = (Get-FileHash "$Out\$name.zip" -Algorithm SHA256).Hash.ToLower()
-[IO.File]::WriteAllText("$Out\SHA256SUMS.txt", "$hash  $name.zip`n")
-"$hash  $Out\$name.zip"
+if ($Iscc) {
+    $file = 'LaneKit-Setup.exe'
+    & $Iscc /Q "/DVersion=$version" "/DStage=$stage" "/DOut=$Out" "$PSScriptRoot\setup.iss"
+    if ($LASTEXITCODE) { throw 'setup failed' }
+} else {
+    $file = "$name.zip"
+    # Windows' own tar writes paths every unzip program reads; Compress-Archive uses backslashes.
+    & "$env:SystemRoot\System32\tar.exe" -a -c -f "$Out\$file" -C $Out $name
+    if ($LASTEXITCODE) { throw 'zip failed' }
+}
+$hash = (Get-FileHash "$Out\$file" -Algorithm SHA256).Hash.ToLower()
+[IO.File]::WriteAllText("$Out\SHA256SUMS.txt", "$hash  $file`n")
+"$hash  $Out\$file"

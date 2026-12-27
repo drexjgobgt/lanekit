@@ -45,6 +45,10 @@ struct Fx {
     start: Option<Instant>,
     last: f64,
     frames: u32,
+    /// ready off screen, only needed if a click on a title bar button follows
+    waiting: bool,
+    /// the real window is there: the picture dissolves
+    fade: Option<Instant>,
 }
 impl Fx {
     fn there(&self) -> bool {
@@ -76,6 +80,55 @@ fn keep(w: isize, img: ColorImage, frame: Rect) -> Arc<ColorImage> {
     m.insert(w, Shot { img: shrink(&a, 1000), frame });
     a
 }
+/// Full-size pictures of minimised windows, so that they come back sharp. A raw one
+/// takes 8 MB; it becomes a JPEG of well under 1 MB as soon as the motion is over.
+enum Pic {
+    Raw(Arc<ColorImage>),
+    Jpg(Vec<u8>),
+}
+struct Sharp {
+    pic: Pic,
+    frame: Rect,
+    at: Instant,
+}
+static SHARP: Mutex<Option<HashMap<isize, Sharp>>> = Mutex::new(None);
+fn keep_sharp(w: isize, img: &Arc<ColorImage>, frame: Rect) {
+    SHARP.lock().unwrap().get_or_insert_with(HashMap::new).insert(w, Sharp { pic: Pic::Raw(img.clone()), frame, at: Instant::now() });
+    let img = img.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(900));
+        let j = jpg(&img);
+        if let Some(s) = SHARP.lock().unwrap().as_mut().and_then(|m| m.get_mut(&w)) {
+            if matches!(&s.pic, Pic::Raw(a) if Arc::ptr_eq(a, &img)) {
+                s.pic = Pic::Jpg(j);
+            }
+        }
+    });
+}
+fn jpg(i: &ColorImage) -> Vec<u8> {
+    let raw: Vec<u8> = i.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b()]).collect();
+    let mut out = vec![];
+    let _ = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 93).encode(&raw, i.size[0] as u32, i.size[1] as u32, image::ExtendedColorType::Rgb8);
+    out
+}
+fn sharp(w: isize) -> Option<(Arc<ColorImage>, Rect)> {
+    let g = SHARP.lock().unwrap();
+    let s = g.as_ref()?.get(&w)?;
+    let j = match &s.pic {
+        Pic::Raw(a) => return Some((a.clone(), s.frame)),
+        Pic::Jpg(j) => j.clone(),
+    };
+    let frame = s.frame;
+    drop(g);
+    Some((Arc::new(crate::capture::unpng(&j)?), frame))
+}
+/// Drop the pictures of windows that are open again or gone.
+pub fn tidy() {
+    if let Some(m) = SHARP.lock().unwrap().as_mut() {
+        m.retain(|w, s| s.at.elapsed() < Duration::from_millis(1500) || p::is_window(*w) && p::is_minimized(*w));
+    }
+}
+
 /// A made-up window picture.
 pub fn demo_shot(w: isize, img: ColorImage, frame: Rect) {
     SHOTS.lock().unwrap().get_or_insert_with(HashMap::new).insert(w, Shot { img: Arc::new(img), frame });
@@ -150,7 +203,11 @@ pub fn active() -> bool {
 /// An effect is on screen or about to be. A picture that only waits for a click
 /// on a window's X does not count: it steps aside for an overlay.
 pub fn playing() -> bool {
-    FX.lock().unwrap().as_ref().is_some_and(|f| !matches!(f.kind, Kind::Pop(_)) || f.start.is_some() || placed())
+    FX.lock().unwrap().as_ref().is_some_and(|f| !f.waiting && !matches!(f.kind, Kind::Pop(_)) || f.start.is_some() || placed())
+}
+/// No effect, or only a picture that waits for a click: it may be replaced.
+fn unused() -> bool {
+    FX.lock().unwrap().as_ref().is_none_or(|f| f.waiting && f.start.is_none())
 }
 
 fn exclude(on: bool, c: &Config) {
@@ -167,7 +224,7 @@ fn page(at: f32, desk: usize, img: Arc<ColorImage>) -> Page {
 }
 fn begin(kind: Kind, img: Arc<ColorImage>, desk: usize, at: f32, feel: Feel) {
     let pages = vec![page(if kind == Kind::Slide { at } else { 0.0 }, desk, img)];
-    *FX.lock().unwrap() = Some(Fx { kind, pages, way: Spring::at(at), from: at, goal: at, feel, start: None, last: 0.0, frames: 0 });
+    *FX.lock().unwrap() = Some(Fx { kind, pages, way: Spring::at(at), from: at, goal: at, feel, start: None, last: 0.0, frames: 0, waiting: false, fade: None });
     crate::pulse::repaint(crate::OVERLAY_ID);
 }
 fn wait(ms: u64, f: impl Fn(&Fx) -> bool) {
@@ -286,14 +343,17 @@ fn slot_of(w: isize) -> Rect {
 /// The genie, both ways. `turn` says that the same window was asked to go the
 /// other way; it then flows back from where it is. Returns true when the window
 /// ended up open.
-fn genie(w: isize, open: bool, img: Arc<ColorImage>, frame: Rect, c: &Config, mut turn: impl FnMut(bool) -> bool) -> bool {
-    begin(Kind::Genie { from: frame, to: slot_of(w), fluid: c.app_animation == "fluid" }, img, 0, open as u8 as f32, Feel::Big);
+fn genie(w: isize, open: bool, img: Arc<ColorImage>, frame: Rect, c: &Config, turn: impl FnMut(bool) -> bool) -> bool {
+    begin(Kind::Genie { from: frame, to: slot_of(w), fluid: c.app_animation == "fluid" }, img.clone(), 0, open as u8 as f32, Feel::Big);
     show(false);
     p::no_transitions(w, true);
     if !open {
         p::minimize(w);
     }
-    let mut open = open;
+    flow(w, open, Some(img), turn)
+}
+/// The genie's picture is on screen: let it run.
+fn flow(w: isize, mut open: bool, img: Option<Arc<ColorImage>>, mut turn: impl FnMut(bool) -> bool) -> bool {
     loop {
         head_for(!open as u8 as f32, None);
         if arrive(|| turn(open).then_some(())).is_none() {
@@ -303,13 +363,55 @@ fn genie(w: isize, open: bool, img: Arc<ColorImage>, frame: Rect, c: &Config, mu
     }
     if open {
         p::activate(w);
-        p::dwm_flush();
-        p::dwm_flush();
+        uncover(w, img.as_deref());
     }
     end();
     p::no_transitions(w, false);
     open
 }
+/// How much of two pictures is the same, looked at in 32 x 18 places.
+fn alike(a: &ColorImage, b: &ColorImage) -> f32 {
+    if a.size != b.size {
+        return 0.0;
+    }
+    let [w, h] = a.size;
+    let same = (0..32 * 18).filter(|i| {
+        let k = (i / 32 * 2 + 1) * h / 36 * w + (i % 32 * 2 + 1) * w / 64;
+        let (x, y) = (a.pixels[k], b.pixels[k]);
+        x.r().abs_diff(y.r()).max(x.g().abs_diff(y.g())).max(x.b().abs_diff(y.b())) < 24
+    });
+    same.count() as f32 / (32.0 * 18.0)
+}
+/// A window that comes back needs a moment to draw itself at its full size. The
+/// picture stays until it has, then dissolves, so none of that is seen.
+fn uncover(w: isize, img: Option<&ColorImage>) {
+    let t = Instant::now();
+    let mut last = None::<ColorImage>;
+    p::dwm_flush();
+    p::dwm_flush();
+    while let Some(img) = img {
+        if t.elapsed() > Duration::from_millis(400) || !p::answers(w) {
+            break;
+        }
+        let now = p::snapshot(w);
+        if let Some(n) = &now {
+            // something new in it (a video, a clock) must not hold it up for long
+            let calm = t.elapsed() > Duration::from_millis(160) && n.size == img.size && last.as_ref().is_some_and(|l| alike(n, l) > 0.97);
+            if calm || alike(n, img) > 0.9 {
+                break;
+            }
+        }
+        last = now;
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    p::dwm_flush();
+    if let Some(f) = FX.lock().unwrap().as_mut() {
+        f.fade = Some(Instant::now());
+    }
+    crate::pulse::repaint(crate::OVERLAY_ID);
+    std::thread::sleep(Duration::from_millis(FADE_MS + 18));
+}
+const FADE_MS: u64 = 90;
 fn can_flow(w: isize, c: &Config) -> bool {
     c.app_animation != "instant" && motion::big() && OVERLAY.load(Ordering::Relaxed) != 0 && p::monitor_of(w).0 == p::primary_monitor().0
 }
@@ -318,7 +420,10 @@ pub fn minimize(w: isize, c: &Config, turn: impl FnMut(bool) -> bool) {
     let frame = p::frame_rect(w);
     let img = p::snapshot(w).map(|i| keep(w, i, frame));
     match img.filter(|_| can_flow(w, c)) {
-        Some(i) => { genie(w, false, i, frame, c, turn); }
+        Some(i) => {
+            keep_sharp(w, &i, frame);
+            genie(w, false, i, frame, c, turn);
+        }
         None => p::minimize(w),
     }
 }
@@ -406,9 +511,104 @@ pub fn watch_x(w: isize, c: &Config) {
     });
 }
 
+/// The same for a window's own minimise button, so that it looks like a click in
+/// the Dock. `sure`: the window says that the pointer is on that button. Many apps
+/// draw their own and say nothing; then the picture only comes once the window has
+/// really gone, because the click may be meant for something else.
+pub fn watch_min(w: isize, sure: bool, c: &Config) {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if !can_flow(w, c) || active() || placed() || crate::shared::overlay_open() || BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let fluid = c.app_animation == "fluid";
+    std::thread::spawn(move || {
+        let down = p::key_down(1); // the click was faster than we were
+        let on = || {
+            let (x, y) = p::cursor_pos();
+            p::root_at(x, y) == w && p::on_minimize_button(w, x, y) == Some(sure)
+        };
+        let gone = || !p::is_window(w) || p::is_minimized(w);
+        let take = || {
+            if gone() || !p::answers(w) {
+                return None;
+            }
+            let frame = p::frame_rect(w);
+            let img = Arc::new(p::snapshot(w)?);
+            if gone() || !unused() {
+                return None;
+            }
+            begin(Kind::Genie { from: frame, to: slot_of(w), fluid }, img.clone(), 0, 0.0, Feel::Big);
+            if let Some(f) = FX.lock().unwrap().as_mut() {
+                f.waiting = true;
+            }
+            Some((Instant::now(), img, frame))
+        };
+        let mut shot = None;
+        while (down || on()) && !crate::shared::overlay_open() && unused() {
+            let old = |s: &(Instant, Arc<ColorImage>, Rect), ms| s.0.elapsed() > Duration::from_millis(ms);
+            if shot.as_ref().is_none_or(|s| sure && old(s, 400)) {
+                shot = take();
+                if shot.is_none() {
+                    break;
+                }
+            }
+            if down || p::key_down(1) {
+                p::no_transitions(w, true);
+                if sure && !down {
+                    // the app must hold the mouse before the picture covers its button
+                    let t = Instant::now();
+                    while !p::holds_mouse(w) && t.elapsed() < Duration::from_millis(30) {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    wait(60, |f| f.frames >= 2);
+                    if !gone() && p::holds_mouse(w) {
+                        place(true);
+                    }
+                } else if shot.as_ref().is_some_and(|s| old(s, 150)) {
+                    shot = take().or(shot);
+                }
+                while p::key_down(1) && !gone() {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                let t = Instant::now();
+                while !gone() && t.elapsed() < Duration::from_millis(250) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                if let Some((_, img, frame)) = shot.take().filter(|_| p::is_window(w) && p::is_minimized(w) && unused()) {
+                    if !placed() {
+                        wait(60, |f| f.frames >= 2);
+                        place(true);
+                    }
+                    keep_sharp(w, &img, frame);
+                    crate::wm::send(crate::wm::Action::Sink(w)); // the worker plays it, so a click can turn it round
+                    SHOTS.lock().unwrap().get_or_insert_with(HashMap::new).insert(w, Shot { img: shrink(&img, 1000), frame });
+                    BUSY.store(false, Ordering::SeqCst);
+                    return;
+                }
+                p::no_transitions(w, false);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        if unused() && active() {
+            end();
+        }
+        BUSY.store(false, Ordering::SeqCst);
+    });
+}
+/// The window has gone by its own button; its picture is in place.
+pub fn sink(w: isize, turn: impl FnMut(bool) -> bool) {
+    let ours = FX.lock().unwrap().as_mut().is_some_and(|f| std::mem::take(&mut f.waiting) && matches!(f.kind, Kind::Genie { .. }));
+    if ours {
+        flow(w, false, sharp(w).map(|s| s.0), turn);
+    } else {
+        p::no_transitions(w, false);
+    }
+}
+
 /// Bring a window out of the Dock again. False when it was sent back on the way.
 pub fn restore(w: isize, c: &Config, turn: impl FnMut(bool) -> bool) -> bool {
-    match shot(w).filter(|_| c.app_animation != "instant" && motion::big() && OVERLAY.load(Ordering::Relaxed) != 0) {
+    match sharp(w).filter(|_| c.app_animation != "instant" && motion::big() && OVERLAY.load(Ordering::Relaxed) != 0) {
         Some((img, frame)) => genie(w, true, img, frame, c, turn),
         None => true,
     }
@@ -462,7 +662,11 @@ pub fn paint(ctx: &egui::Context, painter: &egui::Painter) -> bool {
     }
     if let Some(s) = f.start {
         let dt = motion::step(&mut f.last, ctx.input(|i| i.time));
-        f.way.land(f.goal, f.from, f.feel, dt);
+        // a window at 99 % of its size is a little blurred: no long wait there
+        match f.kind {
+            Kind::Genie { .. } => f.way.land_past(f.goal, f.from, 0.02, f.feel, dt),
+            _ => f.way.land(f.goal, f.from, f.feel, dt),
+        }
         TIMES.lock().unwrap().push(s.elapsed().as_secs_f32() * 1000.0);
     }
     let t = f.way.x;
@@ -486,7 +690,8 @@ pub fn paint(ctx: &egui::Context, painter: &egui::Painter) -> bool {
                 let o = p::primary_monitor().0;
                 let mut m = Mesh::with_texture(ta.id());
                 let rows = if *fluid { 1 } else { 40 };
-                let fade = w.gamma_multiply(if t > 0.85 { (1.0 - t) / 0.15 } else { 1.0 });
+                let left = f.fade.map_or(1.0, |s| 1.0 - (s.elapsed().as_secs_f32() * 1000.0 / FADE_MS as f32).min(1.0));
+                let fade = w.gamma_multiply(left * if t > 0.85 { (1.0 - t) / 0.15 } else { 1.0 });
                 for i in 0..=rows {
                     let v = i as f32 / rows as f32;
                     for u in [0.0, 1.0] {
@@ -543,10 +748,27 @@ pub fn paint(ctx: &egui::Context, painter: &egui::Painter) -> bool {
             }
         }
     }
-    let moving = f.start.is_some() && !f.there() || f.frames < 4;
+    let moving = f.start.is_some() && !f.there() || f.frames < 4 || f.fade.is_some_and(|s| s.elapsed().as_millis() < 200);
     drop(g);
     if moving {
         ctx.request_repaint();
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_window_picture_comes_back_at_full_size_and_alike() {
+        let px = |x: usize, y: usize| if (x / 3 + y / 5) % 2 == 0 { Color32::from_rgb((x % 256) as u8, 90, 40) } else { Color32::from_rgb(230, 235, (y % 256) as u8) };
+        let (w, h) = (1920, 1032);
+        let a = ColorImage { size: [w, h], pixels: (0..w * h).map(|i| px(i % w, i / w)).collect() };
+        let b = crate::capture::unpng(&jpg(&a)).unwrap();
+        assert_eq!(a.size, b.size);
+        assert!(alike(&a, &b) > 0.95, "{}", alike(&a, &b));
+        assert_eq!(alike(&a, &ColorImage::new([w, h], Color32::WHITE)) > 0.9, false);
+        assert_eq!(alike(&a, &ColorImage::new([800, 600], Color32::WHITE)), 0.0);
+    }
 }
