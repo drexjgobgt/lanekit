@@ -61,6 +61,7 @@ windows = { version = "0.61", features = [
     "UI_Notifications",
     "UI_Notifications_Management",
     "ApplicationModel",
+    "Management_Deployment",
     "Media_Control",
     "Networking_Connectivity",
     "Devices_Radios",

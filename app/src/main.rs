@@ -21,6 +21,7 @@ mod notch;
 mod overlay;
 mod platform;
 mod pulse;
+mod remove;
 mod settings;
 mod shared;
 mod sound;

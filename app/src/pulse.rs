@@ -165,6 +165,7 @@ fn write_state(path: &str) {
     let s = shared::get();
     let r = |r: Rect| serde_json::json!([r.l, r.t, r.r, r.b]);
     let icons: Vec<_> = icons.iter().map(|i| r(i.1)).collect();
+    let ask = crate::apps::asking();
     let j = serde_json::json!({
         "desktop": desk.0 + 1, "count": desk.1,
         "overlay": s.ov.map(|o| format!("{o:?}")), "placed": placed,
@@ -173,7 +174,7 @@ fn write_state(path: &str) {
         "settings": s.settings_open, "clips": s.clips.len(), "apps": s.apps.len(), "stats": format!("{:?}", s.stats),
         "windows": s.wins.iter().map(|w| serde_json::json!({"hwnd": w.hwnd, "title": w.title, "desktop": w.desktop + 1, "minimized": w.minimized, "frame": r(w.frame)})).collect::<Vec<_>>(),
         "paints": crate::PAINTS.iter().map(|p| p.load(Ordering::Relaxed)).collect::<Vec<_>>(), "refreshes": REFRESHES.load(Ordering::Relaxed),
-        "arrow": r(*crate::tray::ARROW.lock().unwrap()), "running": running.iter().map(|x| serde_json::json!({"path": x.0, "windows": x.1})).collect::<Vec<_>>(), "sel": s.sel, "query": s.query,
+        "arrow": r(*crate::tray::ARROW.lock().unwrap()), "running": running.iter().map(|x| serde_json::json!({"path": x.0, "windows": x.1})).collect::<Vec<_>>(), "ask": ask, "sel": s.sel, "query": s.query,
         "fx_ms": times, "keys": switch::diary(),
         "logs": s.logs.iter().rev().take(20).map(|l| format!("{} {}", l.1, l.2)).collect::<Vec<_>>(),
     });

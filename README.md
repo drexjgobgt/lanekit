@@ -33,7 +33,7 @@
     <td width="33%" valign="top"><img src="docs/icons/snap.svg" width="44" alt=""><br><b>Window snapping</b><br><sub>Halves, quarters and centre with <kbd>Win</kbd> + arrows. Windows glide to their place.</sub></td>
   </tr>
   <tr>
-    <td width="33%" valign="top"><img src="docs/icons/apps.svg" width="44" alt=""><br><b>App list</b><br><sub>Sorted by kind, letter or use. Search as you type, close it with <kbd>Win</kbd>.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/apps.svg" width="44" alt=""><br><b>App list</b><br><sub>Sorted by kind, letter or use. Search as you type, uninstall with the bin on a tile.</sub></td>
     <td width="33%" valign="top"><img src="docs/icons/running.svg" width="44" alt=""><br><b>What is running</b><br><sub>An arrow in the Dock lists background apps and open windows, with the memory each one takes.</sub></td>
     <td width="33%" valign="top"><img src="docs/icons/search.svg" width="44" alt=""><br><b>Search</b><br><sub>Apps, open windows, settings, folders and sums from one box.</sub></td>
   </tr>
@@ -151,6 +151,7 @@ If you used the 0.8.0 zip, turn off **Start at sign-in**, quit with the power bu
 | <kbd>Win</kbd> + <kbd>Tab</kbd> | Mission Control |
 | <kbd>Alt</kbd> + <kbd>Space</kbd> | Search |
 | <kbd>Alt</kbd> + <kbd>G</kbd> | App list |
+| <kbd>Delete</kbd> in the app list | Uninstall the selected app, after a question |
 | <kbd>Win</kbd> | Show the Dock, or close whatever is open |
 | <kbd>Win</kbd> + <kbd>B</kbd> | What is running |
 | <kbd>Alt</kbd> + <kbd>B</kbd> / <kbd>Alt</kbd> + <kbd>N</kbd> | Control Center / notifications |

@@ -6,6 +6,7 @@ use crate::finder::{self, score};
 use crate::icons::App;
 use crate::motion::{self, enter, nth, Feel, Spring};
 use crate::theme::{self, alpha, ic, pal, reg, semi, tr};
+use crate::remove::{self, Look, Way};
 use crate::{dock, overlay, platform as p, shared};
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, Id, Key, Rect, Sense, Stroke, Vec2};
 use std::collections::{HashMap, HashSet};
@@ -78,6 +79,8 @@ struct State {
     /// the arrow keys are in use: show where they are
     keys: bool,
     menu: Option<(App, egui::Pos2, f64)>,
+    /// uninstall this one? And since when it asks
+    ask: Option<(App, f64)>,
     query: String,
     kinds: HashMap<String, Sort>,
     was: Option<bool>,
@@ -85,6 +88,30 @@ struct State {
 static ST: Mutex<Option<State>> = Mutex::new(None);
 /// Programs that run right now: Start Menu ids and exe names, in lower case.
 static RUNS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// How the app that is asked about can be removed, once that is known.
+static WAY: Mutex<Option<(String, Look)>> = Mutex::new(None);
+
+/// For the tests: the app it asks about, and what would be removed.
+pub fn asking() -> Option<(String, String)> {
+    let a = ST.lock().unwrap().as_ref()?.ask.as_ref()?.0.clone();
+    let w = WAY.lock().unwrap().clone().filter(|w| w.0 == a.target);
+    Some((a.name, match w.map(|w| w.1) { Some(Look::Found(w)) => w.name().into(), x => format!("{x:?}") }))
+}
+fn ask(st: &mut State, a: &App, now: f64) {
+    (st.ask, st.menu) = (Some((a.clone(), now)), None);
+    if shared::is_demo() {
+        *WAY.lock().unwrap() = Some((a.target.clone(), Look::Found(Way::Store { name: a.name.clone(), family: String::new(), full: String::new() })));
+        return;
+    }
+    *WAY.lock().unwrap() = None;
+    let a = a.clone();
+    std::thread::spawn(move || {
+        let l = remove::look(&a);
+        *WAY.lock().unwrap() = Some((a.target, l));
+        crate::pulse::repaint(crate::OVERLAY_ID);
+    });
+}
 
 /// Called when the list is about to open.
 pub fn reset() {
@@ -190,6 +217,11 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     let now = ctx.input(|i| i.time);
     let dt = motion::step(&mut st.last, now);
     let jump = age < 0.05 || st.frame < 3;
+    if st.frame == 20 && shared::is_demo() && std::env::var_os("LANEKIT_ASK").is_some() {
+        if let Some(x) = all.iter().find(|x| x.kind != "Tool") {
+            ask(st, x, now);
+        }
+    }
 
     // ---- the wallpaper, out of focus
     if let Some(t) = crate::wallpaper::soft(ctx) {
@@ -203,9 +235,16 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     let field = Rect::from_center_size(pos2(scr.center().x, 58.0 - (1.0 - a) * 14.0), vec2(440.0, 44.0));
     pa.rect(field, CornerRadius::same(22), w(0.13), Stroke::new(1.0_f32, w(0.2)), egui::StrokeKind::Inside); // pill
     theme::icon(&pa, field.left_center() + vec2(24.0, 0.0), ic::SEARCH, 15.0, w(0.75));
+    let q_before = q.clone();
     let e = egui::TextEdit::singleline(&mut q).id(Id::new("gq")).frame(false).font(reg(16.0)).text_color(Color32::WHITE.gamma_multiply(a)).hint_text(egui::RichText::new(tr("Cari aplikasi", "Search apps")).color(w(0.66)).font(reg(16.0))).vertical_align(egui::Align::Center);
+    let typed = q_before;
     let res = ui.put(Rect::from_min_max(field.min + vec2(46.0, 5.0), field.max - vec2(44.0, 5.0)), e);
     res.request_focus();
+    let asks = st.ask.is_some();
+    if asks {
+        q = typed.clone(); // the question has the keyboard
+    }
+    let same = q == typed;
     let mut hit = false;
     if !q.is_empty() {
         let x = Rect::from_center_size(field.right_center() - vec2(24.0, 0.0), Vec2::splat(24.0));
@@ -299,8 +338,14 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     let view = Rect::from_min_max(pos2(scr.left(), 150.0), pos2(scr.right(), scr.bottom() - 18.0));
     let far = (tall - view.height() + 26.0).max(0.0);
     let (mut go, mut quit) = (None, false);
-    let menu_open = st.menu.is_some();
+    let menu_open = st.menu.is_some() || asks;
+    let (mut yes, mut del) = (false, None);
     ctx.input(|i| {
+        quit = i.key_pressed(Key::Escape);
+        if asks {
+            yes = i.key_pressed(Key::Enter);
+            return;
+        }
         let (mut dx, mut dy) = (0, 0);
         if i.key_pressed(Key::ArrowRight) { dx = 1 }
         if i.key_pressed(Key::ArrowLeft) { dx = -1 }
@@ -326,7 +371,8 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
             st.menu = None;
         }
         if i.key_pressed(Key::Enter) && n > 0 { go = Some(sel.min(n - 1)) }
-        quit = i.key_pressed(Key::Escape);
+        // Delete that took a letter away was meant for the words
+        if i.key_pressed(Key::Delete) && same && n > 0 && (st.keys || !low.is_empty()) { del = Some(sel.min(n - 1)) }
     });
     if let Some(s) = pick {
         hit = true;
@@ -373,6 +419,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     let ptr = ctx.pointer_latest_pos().unwrap_or(pos2(-1.0, -1.0));
     let moved = ctx.input(|i| i.pointer.delta() != Vec2::ZERO);
     let mut right = None;
+    let mut bin = del.map(|i| tiles[i].clone());
     for (i, app) in tiles.iter().enumerate() {
         let (to, from) = place(i);
         let y = origin.y + to.y;
@@ -417,12 +464,26 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         if hov && moved {
             st.keys = false;
         }
+        // a small bin in the corner of the tile under the pointer
+        let can = app.kind != "Tool" && !menu_open;
+        let corner = Rect::from_center_size(r.right_top() + vec2(-17.0, 17.0), Vec2::splat(26.0));
+        let bres = (can && view.contains(c) && r.contains(ptr)).then(|| ui.interact(corner, Id::new(("bin", i)), Sense::click()));
+        let over = bres.as_ref().is_some_and(|b| b.hovered());
+        hov |= over;
+        if bres.as_ref().is_some_and(|b| b.clicked()) {
+            (hit, bin) = (true, Some((*app).clone()));
+        }
         let up = motion::value(ctx, Id::new(("gh", &app.target, from)), hov as u8 as f32, Feel::Quick, jump);
         if up > 0.0 {
             clip.rect_filled(r, CornerRadius::same(18), Color32::WHITE.gamma_multiply(0.1 * up * a));
         }
         let size = 62.0 * (0.8 + 0.2 * a) * (1.0 + 0.07 * up);
         overlay::win_icon(ctx, &clip, Rect::from_center_size(c - vec2(0.0, 18.0), Vec2::splat(size)), &app.target, &app.name, a);
+        if can && up > 0.01 {
+            let k = up * a;
+            clip.circle_filled(corner.center(), 12.0, if over { theme::hex(0xD23B33).gamma_multiply(k) } else { Color32::from_black_alpha(110).gamma_multiply(k) });
+            theme::icon(&clip, corner.center(), ic::DELETE, 11.0, Color32::WHITE.gamma_multiply(k * if over { 1.0 } else { 0.85 }));
+        }
         // the letters that were typed stand out
         name(&clip, c + vec2(0.0, 27.0), &app.name, &low, a, TILE.x - 26.0);
         if runs(app) {
@@ -433,7 +494,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     st.spots.retain(|_, s| s.seen == f);
 
     // ---- nothing found
-    if n == 0 {
+    if n == 0 && !asks {
         let c = view.center() - vec2(0.0, 60.0);
         if all.is_empty() {
             pa.text(c, Align2::CENTER_CENTER, tr("Memuat daftar aplikasi…", "Loading the app list…"), reg(16.0), w(0.75));
@@ -498,7 +559,10 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     if let Some((app, at, since)) = st.menu.clone() {
         let c = pal();
         let pinned = cfg.pinned.iter().any(|x| x.command == app.target);
-        let rows = [(ic::RUN, tr("Buka", "Open")), (ic::PIN, if pinned { tr("Lepas dari Dock", "Remove from Dock") } else { tr("Pasang di Dock", "Keep in Dock") }), (ic::SHIELD, tr("Buka sebagai administrator", "Run as administrator"))];
+        let mut rows = vec![(ic::RUN, tr("Buka", "Open")), (ic::PIN, if pinned { tr("Lepas dari Dock", "Remove from Dock") } else { tr("Pasang di Dock", "Keep in Dock") }), (ic::SHIELD, tr("Buka sebagai administrator", "Run as administrator"))];
+        if app.kind != "Tool" {
+            rows.push((ic::DELETE, tr("Copot aplikasi…", "Uninstall…")));
+        }
         let k = if motion::small() { ((now - since) as f32 / 0.11).min(1.0) } else { 1.0 };
         if k < 1.0 {
             ctx.request_repaint();
@@ -527,6 +591,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
                         if pinned { n.pinned.retain(|x| x.command != app.target) } else { n.pinned.push(PinnedApp { name: app.name.clone(), command: app.target.clone() }) }
                         std::thread::spawn(move || shared::apply(&n));
                     }
+                    3 => bin = Some(app.clone()),
                     _ => {
                         shared::dismiss(false);
                         let t = app.target.clone();
@@ -539,9 +604,36 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
             st.menu = None;
             (quit, hit) = (false, true);
         }
+    } else if let Some((app, since)) = st.ask.clone() {
+        let was = quit;
+        quit = false;
+        hit = true;
+        match question(ctx, ui, &app, (now - since) as f32, a, yes) {
+            _ if was => st.ask = None,
+            Answer::Wait => {}
+            Answer::No => st.ask = None,
+            Answer::Yes(w) => {
+                st.ask = None;
+                shared::dismiss(false);
+                remove::start(app, w);
+            }
+            Answer::Settings => {
+                st.ask = None;
+                shared::dismiss(false);
+                std::thread::spawn(|| p::launch_with("ms-settings:appsfeatures", ""));
+            }
+        }
+        if st.ask.is_none() {
+            ctx.request_repaint();
+        }
     } else if quit && !q.is_empty() {
         q.clear(); // first the words, then the list
         quit = false;
+    }
+    if let Some(x) = bin.filter(|x| x.kind != "Tool") {
+        hit = true;
+        ask(st, &x, now);
+        ctx.request_repaint();
     }
     if !hit && !menu_open && ctx.input(|i| i.pointer.primary_clicked()) && !field.contains(ptr) {
         quit = true;
@@ -556,6 +648,78 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         finder::open_app(app);
     } else if quit {
         shared::dismiss(true);
+    }
+}
+
+enum Answer { Wait, No, Yes(Way), Settings }
+/// The card that asks before anything is removed. It names what would go.
+fn question(ctx: &egui::Context, ui: &mut egui::Ui, app: &App, age: f32, a: f32, enter: bool) -> Answer {
+    let c = pal();
+    let scr = ctx.screen_rect();
+    let pa = ui.painter().clone();
+    let k = if motion::small() { (age / 0.14).min(1.0) } else { 1.0 };
+    if k < 1.0 {
+        ctx.request_repaint();
+    }
+    let k = (1.0 - (1.0 - k).powi(3)) * a;
+    pa.rect_filled(scr, 0.0, Color32::from_black_alpha((120.0 * k) as u8));
+    // the list behind it takes no clicks
+    let back = ui.interact(scr, Id::new("askback"), Sense::click());
+    let way = WAY.lock().unwrap().clone().filter(|w| w.0 == app.target).map(|w| w.1);
+    let other = match &way { Some(Look::Found(w)) if remove::other_name(app, w) => Some(w.name().to_string()), _ => None };
+    let r = Rect::from_center_size(scr.center() - vec2(0.0, 20.0 - 10.0 * k), vec2(400.0, if other.is_some() { 262.0 } else { 236.0 }));
+    ui.interact(r, Id::new("askcard"), Sense::click());
+    theme::shadow(&pa, r, 22, (170.0 * k) as u8);
+    pa.rect(r, CornerRadius::same(22), alpha(c.shell, k), Stroke::new(1.0_f32, alpha(c.border, k)), egui::StrokeKind::Inside);
+    let mid = |y: f32| pos2(r.center().x, r.top() + y);
+    overlay::win_icon(ctx, &pa, Rect::from_center_size(mid(52.0), Vec2::splat(56.0)), &app.target, &app.name, k);
+    let line = |y: f32, s: &str, f: egui::FontId, col: Color32| {
+        let mut job = egui::text::LayoutJob::simple(s.into(), f, alpha(col, k), r.width() - 56.0);
+        job.halign = egui::Align::Center;
+        job.wrap.max_rows = 2;
+        let g = pa.layout_job(job);
+        pa.galley(mid(y), g, c.text);
+    };
+    let title = match &way {
+        Some(Look::Fixed) => app.name.clone(),
+        _ => format!("{} {}?", tr("Copot", "Uninstall"), app.name),
+    };
+    theme::text(&pa, mid(103.0), Align2::CENTER_CENTER, &title, semi(17.0), alpha(c.text, k), r.width() - 48.0);
+    let body = match &way {
+        None => tr("Mencari penghapusnya…", "Looking for its uninstaller…"),
+        Some(Look::Found(Way::Program { .. })) => tr("Penghapus bawaan aplikasi ini akan dibuka.", "This opens the app's own uninstaller."),
+        Some(Look::Found(Way::Store { .. })) => tr("Aplikasi dan datanya akan dihapus dari akun Windows ini.", "The app and its data will be removed from this Windows account."),
+        Some(Look::Fixed) => tr("Ini bagian dari Windows atau dikunci, jadi tidak bisa dicopot.", "This is part of Windows or locked, so it cannot be uninstalled."),
+        Some(Look::Unknown) => tr("LaneKit tidak menemukan penghapusnya. Cari aplikasinya di Setelan Windows.", "LaneKit found no uninstaller for it. Look for the app in Windows Settings."),
+    };
+    line(122.0, body, reg(12.5), c.sub);
+    if let Some(o) = &other {
+        theme::text(&pa, mid(174.0), Align2::CENTER_CENTER, &format!("{} {o}", tr("Yang dicopot:", "This removes:")), semi(12.5), alpha(theme::ORANGE, k), r.width() - 48.0);
+    }
+    let y = r.bottom() - 40.0;
+    let (act, col) = match &way {
+        Some(Look::Found(_)) => (Some(tr("Copot", "Uninstall")), theme::hex(0xD23B33)),
+        Some(Look::Unknown) => (Some(tr("Buka Setelan", "Open Settings")), c.fill),
+        _ => (None, c.accent),
+    };
+    let wide = r.width() - 48.0;
+    let bw = if act.is_some() { (wide - 10.0) / 2.0 } else { wide };
+    let button = |x: f32, id: &str, t: &str, fill: Color32, fg: Color32| {
+        let b = Rect::from_min_size(pos2(x, y - 18.0), vec2(bw, 36.0));
+        let res = ui.interact(b, Id::new(("ask", id)), Sense::click());
+        pa.rect_filled(b, CornerRadius::same(12), alpha(if res.hovered() { theme::mix(fill, Color32::WHITE, 0.1) } else { fill }, k));
+        pa.text(b.center(), Align2::CENTER_CENTER, t, semi(13.0), alpha(fg, k));
+        res.clicked()
+    };
+    let no = button(r.left() + 24.0, "no", if matches!(way, Some(Look::Fixed)) { tr("Tutup", "Close") } else { tr("Batal", "Cancel") }, c.raised, c.text);
+    let ok = act.is_some_and(|t| button(r.left() + 34.0 + bw, "yes", t, col, Color32::WHITE));
+    // an Enter that was still on its way from the list does not count
+    let ok = ok || enter && age > 0.3 && act.is_some();
+    match way {
+        Some(Look::Found(w)) if ok => Answer::Yes(w),
+        Some(Look::Unknown) if ok => Answer::Settings,
+        _ if no || back.clicked() && age > 0.2 => Answer::No,
+        _ => Answer::Wait,
     }
 }
 
