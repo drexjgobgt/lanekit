@@ -344,7 +344,17 @@ pub fn slide(cur: usize, to: usize, c: &Config, mut swap: impl FnMut(usize), mut
     exclude(false, c);
 }
 
+/// Where the genie goes: the window's icon in the Dock. While the Dock is away there is
+/// no icon to land in, and the picture runs whole over the edge of the screen below it.
 fn slot_of(w: isize) -> Rect {
+    let r = icon_of(w);
+    let there = {
+        let s = crate::shared::get();
+        s.dock.show || matches!(s.cfg.dock_position.as_str(), "left" | "right")
+    };
+    if there { r } else { let m = p::primary_monitor().0; Rect { t: m.b + 2, b: m.b + 2 + r.h(), ..r } }
+}
+fn icon_of(w: isize) -> Rect {
     SLOTS.lock().unwrap().as_ref().and_then(|m| m.get(&w).copied()).unwrap_or_else(|| {
         let m = p::primary_monitor().0;
         let x = (m.l + m.r) / 2;
@@ -365,6 +375,9 @@ fn genie(w: isize, open: bool, img: Arc<ColorImage>, frame: Rect, c: &Config, tu
         let t = Instant::now();
         while !p::is_minimized(w) && t.elapsed() < Duration::from_millis(100) {
             std::thread::sleep(Duration::from_millis(1));
+        }
+        for _ in 0..2 {
+            p::next_frame(); // that it went is seen from the second refresh on
         }
     }
     flow(w, open, Some(img), turn)
@@ -696,7 +709,7 @@ pub fn genie_point(from: Rect, to: Rect, t: f32, u: f32, v: f32, fluid: bool) ->
     let pinch = 1.0 - (1.0 - (t / 0.5).min(1.0)).powi(2);
     let late = LAG * (1.0 - v);
     let row = ((t - late) / (1.0 - LAG)).clamp(0.0, 1.0);
-    let drop = row.powf(1.5 - 0.3 * v);
+    let drop = row.powf(1.5 - 0.5 * v);
     let y = lerp(lerp(ft, fb, v), lerp(tt, tb, v), drop);
     let s = ((y - ft) / (tt - ft).abs().max(1.0)).clamp(0.0, 1.0);
     let k = (s * s * (3.0 - 2.0 * s) * pinch).max(drop.powi(4));
@@ -753,16 +766,21 @@ pub fn paint(ctx: &egui::Context, painter: &egui::Painter) -> bool {
                 let left = f.fade.map_or(1.0, |s| 1.0 - (s.elapsed().as_secs_f32() * 1000.0 / FADE_MS as f32).min(1.0));
                 for i in 0..=rows {
                     let v = i as f32 / rows as f32;
-                    for u in [0.0, 1.0] {
+                    // two columns, and beside each one a clear one: bent sides without steps.
+                    // Bent, the picture leaves out the dark line Windows draws round a window.
+                    for (u, out, seen) in [(0.0, -1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 1.0), (1.0, 1.0, 0.0)] {
                         let (x, y, way) = genie_point(*from, *to, t, u, v, *fluid);
                         // each row goes out as it enters the icon
-                        let fade = w.gamma_multiply(left * ((1.0 - way) / 0.12).clamp(0.0, 1.0));
-                        m.vertices.push(egui::epaint::Vertex { pos: pos2((x - o.l as f32) / ppp, (y - o.t as f32) / ppp), uv: pos2(u, v), color: fade });
+                        let into = if to.t >= o.b { 1.0 } else { ((1.0 - way) / 0.12).clamp(0.0, 1.0) };
+                        let fade = w.gamma_multiply(seen * left * into);
+                        let (x, inner) = if t > 0.0 { (x + out, 1.5 / from.w().max(8) as f32) } else { (x, 0.0) };
+                        m.vertices.push(egui::epaint::Vertex { pos: pos2((x - o.l as f32) / ppp, (y - o.t as f32) / ppp), uv: pos2(u + inner * (1.0 - 2.0 * u), v), color: fade });
                     }
                     if i > 0 {
-                        let n = i * 2;
-                        m.add_triangle(n - 2, n - 1, n);
-                        m.add_triangle(n - 1, n, n + 1);
+                        for n in i * 4..i * 4 + 3 {
+                            m.add_triangle(n - 4, n - 3, n);
+                            m.add_triangle(n - 3, n, n + 1);
+                        }
                     }
                 }
                 painter.add(m);

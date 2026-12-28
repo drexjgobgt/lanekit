@@ -18,6 +18,7 @@ $list = @(
   @('search', $A, 6, @(300, 1300, 1700, 3200), @('flip;search', 'flip;+4E;-4E', 'flip;+4F;-4F', 'flip;escape')),
   @('apps', $A, 5.5, @(300, 2500), @('flip;app_grid', 'flip;escape')),
   @('genie', $A, 5.5, @(300, 2300), @('flip;minimize', "flip;focus $([int64]$A)")),
+  @('geniemax', $A, 5.5, @(300, 2300), @('flip;minimize', "flip;focus $([int64]$A)")),
   @('snap', $A, 6.5, @(300, 1500, 2700, 3900), @('flip;snap_left', 'flip;snap_up', 'flip;snap_right', 'flip;snap_down')),
   @('settings', $A, 5, @(, 300), @(, 'flip;settings')),
   @('close', $C, 4, @(, 300), @(, "flip;close $([int64]$C)"))
@@ -27,10 +28,12 @@ try {
     if ($Only -and $s[0] -notin $Only.Split(',')) { continue }
     if ([G]::Person()) { throw 'STOP a person is back' }
     [G]::Cmd("focus $([int64]$s[1])"); Start-Sleep -Milliseconds 700
+    if ($s[0] -eq 'geniemax') { $was = (Frame $A).Split(','); [void][W]::SetWindowPos($A, [IntPtr]::Zero, 0, 0, 1920, 1080, 0x14); Start-Sleep -Milliseconds 700 }
     $i = New-Object Diagnostics.ProcessStartInfo 'ffmpeg', "-v error -y -f lavfi -i ddagrab=framerate=60:draw_mouse=0,hwdownload,format=bgra -t $($s[2]) -c:v libx264 -preset ultrafast -qp 12 -pix_fmt yuv444p `"$Out\$($s[0]).mkv`""; $i.UseShellExecute = $false; $i.CreateNoWindow = $true
     $f = [Diagnostics.Process]::Start($i); Start-Sleep -Milliseconds 1500
     [G]::Line(960, 900, 2, 2); [void][G]::Run([int](($s[2] - 1.2) * 1000), $s[3], $s[4])
     if (!$f.WaitForExit(9000)) { $f.Kill(); "BAD $($s[0])" } else { "filmed $($s[0]) $((Get-Item "$Out\$($s[0]).mkv").Length)" }
     Start-Sleep -Milliseconds 500
+    if ($s[0] -eq 'geniemax') { [void][W]::SetWindowPos($A, [IntPtr]::Zero, $was[0], $was[1], ($was[2] - $was[0]), ($was[3] - $was[1]), 0x14); Start-Sleep -Milliseconds 500 }
   }
 } catch { "$_" } finally { foreach ($k in 0xA4, 9) { [G]::K($k, $true) }; [G]::Drop([G]::Mark); [G]::Drop($back); Finish }
