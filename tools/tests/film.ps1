@@ -8,7 +8,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms -TypeDefinition (Get-Content "$PSScriptRoot\gerak.cs" -Raw)
 if (-not (Until { [G]::Quiet() -gt 5000 } 12000)) { 'STOP the PC is in use'; return }
 [G]::Listen()
-$app = "$Out\..\apps\lkapp.exe"; $stub = "$Out\..\apps\lkstub.exe"
+$apps = [IO.Path]::GetFullPath("$Out\..\apps"); $app = "$apps\lkapp.exe"; $stub = "$apps\lkstub.exe"
 $c = @{ onboarded = $true; language = 'en'; color_mode = 'dark'; hide_taskbar = $true; touchpad_enabled = $false; auto_takeover_windows_gestures = $false; animations = 'on'; notch_visibility = 'hidden'; reveal_mode = 'edge_hover'; notifications = $false; show_music = $false
   pinned = @(@{ name = 'Files'; command = '@files' }, @{ name = 'Browser'; command = '@browser' }, @{ name = 'Terminal'; command = '@terminal' }, @{ name = 'Player'; command = $stub }) }
 # -Sweep: a file with a path of the pointer in icon steps from the second pin, one value every 10 ms

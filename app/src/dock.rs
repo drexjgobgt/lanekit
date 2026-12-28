@@ -9,7 +9,8 @@ use crate::theme::{self, alpha, ic, pal, semi, tr};
 use crate::wm::{self, Action, Win};
 use crate::{fx, overlay};
 use egui::{pos2, vec2, Color32, Id, Rect, Sense, Stroke, Vec2};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
@@ -61,6 +62,16 @@ struct Seat {
     grows: bool,
     /// one of `items()`; false for an app that has gone
     real: bool,
+    /// the running dots: 0 none, 1 there
+    dots: Spring,
+    /// how many, their radius and colour; kept while they go out
+    mark: (usize, f32, Color32),
+}
+impl Seat {
+    /// where `dots` is going
+    fn lit(&self) -> f32 {
+        (self.real && self.grows && !self.item.wins.is_empty()) as u8 as f32
+    }
 }
 
 /// Give every item its seat, in the order of `list`. Those that have gone stay
@@ -84,7 +95,7 @@ fn seat(mut old: Vec<Seat>, list: &[Item], now: f64, next: &mut u64) -> Vec<Seat
             }
             None => {
                 *next += 1;
-                Seat { id: *next, item: it.clone(), p: Spring::at(0.0), at: now, grows: false, real: true }
+                Seat { id: *next, item: it.clone(), p: Spring::at(0.0), at: now, grows: false, real: true, dots: Spring::at(0.0), mark: (0, 0.0, Color32::TRANSPARENT) }
             }
         });
     }
@@ -188,12 +199,47 @@ pub fn owns(cmd: &str, w: &Win) -> bool {
     }
 }
 
-pub fn items(cfg: &Config, wins: &[Win], cur: usize) -> Vec<Item> {
+/// Programs that a pin started under another name (Discord's Update.exe): the
+/// program's path and the pin's command, for this session.
+type Homes = BTreeMap<String, String>;
+static HOMES: Mutex<Homes> = Mutex::new(BTreeMap::new());
+/// How long after the click a new window can still be the app's, in seconds.
+const LOOK: f64 = 15.0;
+
+/// Did starting `cmd` bring window `w`? Only if its program lies with the pin's
+/// and had no window `before`. `windows` is the Windows folder.
+fn started(cmd: &str, w: &Win, before: &[Win], windows: &str) -> bool {
+    let path = |s: &str| PathBuf::from(s.to_lowercase());
+    let exe = |f: &Path| f.is_absolute() && f.extension().is_some_and(|e| e == "exe");
+    let (pin, app) = (path(cmd), path(&w.icon));
+    // everything lies below the root of a drive, so that says nothing
+    let Some(dir) = pin.parent().filter(|d| d.parent().is_some()) else { return false };
+    exe(&pin) && exe(&app) && app.starts_with(dir) && !dir.starts_with(path(windows)) && !before.iter().any(|b| b.hwnd == w.hwnd || b.icon.eq_ignore_ascii_case(&w.icon))
+}
+
+/// Give the new windows of apps being opened to the pins that started them.
+fn take_in(homes: &mut Homes, pins: &[PinnedApp], opened: &HashMap<String, Launch>, wins: &[Win]) {
+    if opened.is_empty() {
+        return;
+    }
+    let windows = std::env::var("SystemRoot").unwrap_or_default();
+    for w in wins {
+        let mine = |a: &&PinnedApp| opened.get(&a.command).is_some_and(|l| started(&p::expand_env(&a.command), w, &l.wins, &windows));
+        // of two, the one whose folder is nearer
+        let Some(a) = pins.iter().filter(mine).max_by_key(|a| p::expand_env(&a.command).rfind(['\\', '/'])) else { continue };
+        if !pins.iter().any(|b| owns(&b.command, w) || homes.get(&w.icon) == Some(&b.command)) {
+            homes.insert(w.icon.clone(), a.command.clone());
+        }
+    }
+}
+
+pub fn items(cfg: &Config, wins: &[Win], cur: usize, homes: &Homes) -> Vec<Item> {
     let mut left: Vec<Win> = wins.iter().filter(|w| cfg.dock_all_desktops || w.desktop == cur).cloned().collect();
     left.sort_by_key(|w| w.hwnd); // stable places: focus changes never shuffle icons
     let mut out = vec![Item { kind: Kind::Launcher, name: tr("Semua aplikasi", "All apps").into(), icon: String::new(), wins: vec![], split: false }];
     for (i, a) in cfg.pinned.iter().enumerate() {
-        let mine: Vec<Win> = left.iter().filter(|w| owns(&a.command, w)).cloned().collect();
+        let home = |w: &Win| homes.get(&w.icon) == Some(&a.command) && !cfg.pinned.iter().any(|b| owns(&b.command, w));
+        let mine: Vec<Win> = left.iter().filter(|w| owns(&a.command, w) || home(w)).cloned().collect();
         left.retain(|w| !mine.iter().any(|m| m.hwnd == w.hwnd));
         out.push(Item { kind: Kind::Pin(a.clone()), name: a.name.clone(), icon: a.command.clone(), wins: mine, split: i == 0 });
     }
@@ -253,8 +299,9 @@ fn click(i: &Item) {
 /// Win+1…9
 pub fn activate_nth(n: usize) {
     let l = {
+        let homes = HOMES.lock().unwrap().clone();
         let s = shared::get();
-        items(&s.cfg, &s.wins, s.desktops.0)
+        items(&s.cfg, &s.wins, s.desktops.0, &homes)
     };
     if let Some(i) = l.iter().filter(|i| !matches!(i.kind, Kind::Launcher | Kind::Tray)).nth(n) {
         click(i);
@@ -267,12 +314,12 @@ pub fn window_size(cfg: &Config, screen: Vec2) -> Vec2 {
     if cfg.dock_position == "bottom" { vec2(screen.x, depth) } else { vec2(depth + 180.0, screen.y) }
 }
 
-/// An app that was clicked and has not shown itself yet.
+/// An app that was clicked. It hops until it shows itself, and is kept for `LOOK`.
 #[derive(Clone)]
 struct Launch {
     at: f64,
     /// the windows there were, and the one in front
-    wins: Vec<isize>,
+    wins: Vec<Win>,
     front: isize,
     /// when something new came, in seconds after `at`
     seen: Option<f64>,
@@ -289,7 +336,7 @@ struct Anim {
     at: (i32, i32),
     pass: Option<bool>,
     menu: Option<usize>,
-    /// apps being opened, by icon
+    /// apps opened a moment ago, by icon
     bounce: HashMap<String, Launch>,
     drag: Option<usize>,
     seats: Vec<Seat>,
@@ -315,7 +362,14 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     };
     let mut guard = AN.lock().unwrap();
     let an = guard.get_or_insert_with(Anim::default);
-    let list = items(&cfg, &wins, cur);
+    let now = ctx.input(|i| i.time);
+    // before the layout, so a pin's window never shows as an icon of its own
+    an.bounce.retain(|_, l| (0.0..LOOK).contains(&(now - l.at)));
+    let list = {
+        let mut homes = HOMES.lock().unwrap();
+        take_in(&mut homes, &cfg.pinned, &an.bounce, &wins);
+        items(&cfg, &wins, cur, &homes)
+    };
     let c = pal();
     let scr = ctx.screen_rect();
     let side = cfg.dock_position != "bottom";
@@ -326,7 +380,6 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     let pad = size * PAD;
     let height = size + 21.0;
     // ---- motion
-    let now = ctx.input(|i| i.time);
     let dt = motion::step(&mut an.last, now);
     let show = show || demo.is_some();
     let up = show as u8 as f32;
@@ -367,6 +420,8 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
         }
         let goal = (s.real && s.grows) as u8 as f32;
         if jump { s.p = Spring::at(goal) } else { s.p.go(goal, Feel::Normal, dt) }
+        let lit = s.lit();
+        if jump || !cfg.show_indicators { s.dots = Spring::at(lit) } else { s.dots.go(lit, Feel::Quick, dt) }
     }
     // the seat of every item in `list`
     let real: Vec<usize> = (0..an.seats.len()).filter(|k| an.seats[*k].real).collect();
@@ -429,7 +484,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
         }
         theme::panel(&pa, bar, radius as u8, alpha(c.shell, 0.97), if c.dark { Color32::from_white_alpha(34) } else { c.border });
         let mut hovered = None;
-        for (k, seat) in an.seats.iter().enumerate() {
+        for (k, seat) in an.seats.iter_mut().enumerate() {
             let (it, i) = (&seat.item, real.iter().position(|r| *r == k));
             let (s, (part, gap)) = (sizes[k], parts[k]);
             let cell = s + (pitch - size) * part;
@@ -440,16 +495,13 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
                 // any new window counts: many apps show one that belongs to another exe
                 if l.seen.is_none() {
                     let f = p::foreground(); // 0 while Windows changes from one to the next
-                    if f != 0 && f != l.front || wins.iter().any(|w| !l.wins.contains(&w.hwnd)) {
+                    if f != 0 && f != l.front || wins.iter().any(|w| !l.wins.iter().any(|o| o.hwnd == w.hwnd)) {
                         l.seen = Some(t);
                     }
                 }
-                match hop(t, l.seen).filter(|_| motion::small()) {
-                    Some(h) => {
-                        lift = h * size * 0.34;
-                        ctx.request_repaint();
-                    }
-                    None => { an.bounce.remove(&it.icon); }
+                if let Some(h) = hop(t, l.seen).filter(|_| motion::small()) {
+                    lift = h * size * 0.34;
+                    ctx.request_repaint();
                 }
             }
             if gap > 0.0 {
@@ -473,16 +525,19 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
                     None => overlay::win_icon(ctx, &pa, r, &it.icon, &it.name, dim),
                 },
             }
-            if cfg.show_indicators && !it.wins.is_empty() {
+            if seat.real && !it.wins.is_empty() {
                 let here = it.wins.iter().any(|w| w.desktop == cur);
                 let mini = it.wins.iter().filter(|w| !here || w.desktop == cur).all(|w| w.minimized);
                 let col = match (here, mini) { (true, false) => theme::GREEN, (true, true) => theme::hex(0xFFD60A), (false, false) => theme::hex(0x4DA3FF), (false, true) => theme::hex(0xA78BFA) };
-                let n = it.wins.len().min(3);
+                let active = it.wins.iter().any(|w| w.hwnd == fg);
+                seat.mark = (it.wins.len().min(3), if active { 2.4 } else { 1.9 }, col);
+            }
+            if cfg.show_indicators && seat.dots.x > 0.0 {
+                let (n, radius, col) = seat.mark;
                 for d in 0..n {
                     let o = (d as f32 - (n - 1) as f32 / 2.0) * 6.0 * part;
                     let q = rect(pos[k] + o - 2.0, 4.0, EDGE + 3.5, 4.0);
-                    let active = it.wins.iter().any(|w| w.hwnd == fg);
-                    pa.circle_filled(q.center(), if active { 2.4 } else { 1.9 } * part, col);
+                    pa.circle_filled(q.center(), radius * part * seat.dots.x, alpha(col, seat.dots.x));
                 }
             }
             let Some(i) = i else { continue };
@@ -510,8 +565,10 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
             if res.clicked() {
                 an.menu = None;
                 if it.wins.is_empty() && matches!(it.kind, Kind::Pin(_)) {
-                    // a second click does not start it anew: the icon would jump
-                    an.bounce.entry(it.icon.clone()).or_insert_with(|| Launch { at: now, wins: wins.iter().map(|w| w.hwnd).collect(), front: p::foreground(), seen: None });
+                    // a second click does not start it anew while it hops: the icon would jump
+                    if an.bounce.get(&it.icon).is_none_or(|l| hop(now - l.at, l.seen).is_none()) {
+                        an.bounce.insert(it.icon.clone(), Launch { at: now, wins: wins.clone(), front: p::foreground(), seen: None });
+                    }
                 }
                 click(it);
             }
@@ -592,7 +649,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
         p::tell_pointer(hwnd);
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
-    let seats = an.seats.iter().any(|s| !s.p.still((s.real && s.grows) as u8 as f32)) || an.hold.is_none() && !an.off.still(0.0);
+    let seats = an.seats.iter().any(|s| !s.p.still((s.real && s.grows) as u8 as f32) || !s.dots.still(s.lit())) || an.hold.is_none() && !an.off.still(0.0);
     let moving = seats || !an.turn.still(turned) || !an.shown.still(up) || !an.mag.still(goal);
     if moving || an.drag.is_some() {
         ctx.request_repaint();
@@ -763,7 +820,7 @@ mod tests {
     #[test]
     fn seats_outlive_their_apps() {
         let cfg = Config::default();
-        let of = |w: &[Win]| items(&cfg, w, 0);
+        let of = |w: &[Win]| items(&cfg, w, 0, &Homes::new());
         let run = |v: &[Seat]| v.iter().filter(|s| s.item.kind == Kind::Run).map(|s| (s.item.name.clone(), s.real, s.p.x)).collect::<Vec<_>>();
         let full = |mut v: Vec<Seat>| { v.iter_mut().for_each(|s| s.p = Spring::at(1.0)); v };
         let (a, b, c) = (win(3, "a.exe", 0), win(5, "b.exe", 0), win(7, "c.exe", 0));
@@ -795,14 +852,14 @@ mod tests {
     fn running_apps_share_one_divider() {
         let cfg = Config::default();
         let mut n = 0;
-        let mut v = seat(vec![], &items(&cfg, &[win(5, "b.exe", 0)], 0), 0.0, &mut n);
+        let mut v = seat(vec![], &items(&cfg, &[win(5, "b.exe", 0)], 0, &Homes::new()), 0.0, &mut n);
         v.iter_mut().for_each(|s| s.p = Spring::at(1.0));
         let before = lay(&parts(&v), 40.0, 1536.0).1;
         // a new first one takes the divider over, without a jump
-        let v = seat(v, &items(&cfg, &[win(3, "a.exe", 0), win(5, "b.exe", 0)], 0), 1.0, &mut n);
+        let v = seat(v, &items(&cfg, &[win(3, "a.exe", 0), win(5, "b.exe", 0)], 0, &Homes::new()), 1.0, &mut n);
         assert_eq!(lay(&parts(&v), 40.0, 1536.0).1, before);
         // and the last ones keep it while they go
-        let v = seat(v, &items(&cfg, &[], 0), 1.0, &mut n);
+        let v = seat(v, &items(&cfg, &[], 0, &Homes::new()), 1.0, &mut n);
         assert_eq!(lay(&parts(&v), 40.0, 1536.0).1, before);
     }
 
@@ -810,11 +867,64 @@ mod tests {
         Win { hwnd: h, title: format!("w{h}"), exe: exe.into(), icon: format!("C:\\{exe}"), desktop: d, minimized: false, frame: Default::default() }
     }
 
+    fn app(h: isize, path: &str) -> Win {
+        Win { icon: path.into(), ..win(h, &path.rsplit('\\').next().unwrap().to_lowercase(), 0) }
+    }
+
+    #[test]
+    fn only_the_app_that_was_started_counts() {
+        const PIN: &str = "C:\\Apps\\Discord\\Update.exe";
+        let ok = |cmd: &str, path: &str, before: &[Win]| started(cmd, &app(5, path), before, "C:\\Windows");
+        let main = "C:\\Apps\\Discord\\app-1.0\\Discord.exe";
+        assert!(ok(PIN, main, &[]) && ok("c:/apps/DISCORD/update.EXE", main, &[]));
+        assert!(ok(PIN, "C:\\Apps\\Discord\\Discord.exe", &[app(1, "C:\\Apps\\zed.exe")]));
+        // there before: the window, or another one of its program
+        assert!(!ok(PIN, main, &[app(5, "C:\\x.exe")]) && !ok(PIN, main, &[app(1, main)]));
+        // elsewhere, also where the name only begins the same
+        for path in ["C:\\Apps\\zed.exe", "C:\\Apps\\Discord2\\a.exe", "D:\\Apps\\Discord\\a.exe", "shell:AppsFolder\\a.exe", "Discord.exe", ""] {
+            assert!(!ok(PIN, path, &[]), "{path}");
+        }
+        // pins that are no full path to an exe
+        for cmd in ["@files", "Update.exe", "shell:AppsFolder\\Discord", "C:\\Apps\\Discord\\Discord.lnk", ""] {
+            assert!(!ok(cmd, main, &[]), "{cmd}");
+        }
+        // folders that everybody shares
+        assert!(!ok("C:\\setup.exe", main, &[]));
+        assert!(!ok("C:\\Windows\\a.exe", "C:\\Windows\\b.exe", &[]) && !ok("C:\\WINDOWS\\System32\\a.exe", "C:\\Windows\\System32\\b.exe", &[]));
+    }
+
+    #[test]
+    fn a_pin_takes_in_what_it_started() {
+        let pin = |c: &str| PinnedApp { name: c.into(), command: c.into() };
+        let (up, other) = ("C:\\Apps\\D\\Update.exe", "C:\\Apps\\D\\Other.exe");
+        let mut cfg = Config { pinned: vec![pin(up), pin(other)], ..Config::default() };
+        let click = |c: &str| HashMap::from([(c.to_string(), Launch { at: 0.0, wins: vec![], front: 0, seen: None })]);
+        let counts = |cfg: &Config, w: &[Win], h: &Homes| items(cfg, w, 0, h).iter().filter(|i| matches!(i.kind, Kind::Pin(_) | Kind::Run)).map(|i| i.wins.len()).collect::<Vec<_>>();
+        let (splash, main, zed) = (app(1, "C:\\Apps\\D\\Splash.exe"), app(2, "C:\\Apps\\D\\app\\D.exe"), app(3, "C:\\zed.exe"));
+        let mut h = Homes::new();
+        // nothing was clicked
+        take_in(&mut h, &cfg.pinned, &HashMap::new(), &[main.clone()]);
+        assert_eq!(counts(&cfg, &[main.clone()], &h), [0, 0, 1]);
+        // the splash, then the app; a stranger stays by itself
+        take_in(&mut h, &cfg.pinned, &click(up), &[splash.clone(), zed.clone()]);
+        take_in(&mut h, &cfg.pinned, &click(up), &[splash.clone(), zed.clone(), main.clone()]);
+        assert_eq!(counts(&cfg, &[splash, zed, main.clone()], &h), [2, 0, 1]);
+        // another pin of the same folder does not take it away
+        take_in(&mut h, &cfg.pinned, &click(other), &[main.clone()]);
+        assert_eq!(counts(&cfg, &[main.clone()], &h), [1, 0]);
+        // a window that has its pin is left there
+        take_in(&mut h, &cfg.pinned, &click(up), &[app(4, other)]);
+        assert_eq!(counts(&cfg, &[app(4, other)], &h), [0, 1]);
+        // and the program's own pin comes first
+        cfg.pinned.push(pin(&main.icon));
+        assert_eq!(counts(&cfg, &[main], &h), [0, 0, 1]);
+    }
+
     #[test]
     fn windows_join_their_pin_and_stay_in_place() {
         let cfg = Config::default();
-        let a = items(&cfg, &[win(9, "zed.exe", 0), win(3, "chrome.exe", 0), win(5, "zed.exe", 0), win(7, "other.exe", 1)], 0);
-        let b = items(&cfg, &[win(5, "zed.exe", 0), win(9, "zed.exe", 0), win(3, "chrome.exe", 0)], 0);
+        let a = items(&cfg, &[win(9, "zed.exe", 0), win(3, "chrome.exe", 0), win(5, "zed.exe", 0), win(7, "other.exe", 1)], 0, &Homes::new());
+        let b = items(&cfg, &[win(5, "zed.exe", 0), win(9, "zed.exe", 0), win(3, "chrome.exe", 0)], 0, &Homes::new());
         let names = |v: &[Item]| v.iter().map(|i| (i.icon.clone(), i.wins.len())).collect::<Vec<_>>();
         assert_eq!(names(&a), names(&b));
         assert_eq!(a.iter().find(|i| i.icon == "@browser").unwrap().wins.len(), 1);
