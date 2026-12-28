@@ -30,7 +30,8 @@ static WAY: Mutex<(Spring, f64)> = Mutex::new((Spring { x: 0.0, v: 0.0 }, 0.0));
 pub fn feel(o: Ov, leaving: bool) -> Feel {
     match o {
         _ if leaving && !matches!(o, Ov::Mission { .. }) => Feel::Quick,
-        Ov::Switcher | Ov::Search | Ov::Run | Ov::Clip => Feel::Quick,
+        Ov::Switcher => Feel::Key, // half clear it lets the windows behind show through its pictures
+        Ov::Search | Ov::Run | Ov::Clip => Feel::Quick,
         _ => Feel::Normal,
     }
 }
@@ -622,7 +623,7 @@ fn photograph(ctx: &egui::Context, list: &[Win]) -> Snaps {
         let (ctx, vp, snaps): (_, _, Weak<_>) = (ctx.clone(), ctx.viewport_id(), Arc::downgrade(&snaps));
         let mine: Vec<isize> = open.iter().copied().skip(part).step_by(4).collect();
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(30)); // the quickest taps cost nothing
+            std::thread::sleep(std::time::Duration::from_millis(10)); // a key that is already up again costs nothing
             for h in mine {
                 if snaps.strong_count() == 0 || shared::get().ov != Some(Ov::Switcher) {
                     return;
@@ -715,7 +716,7 @@ fn switcher(ctx: &egui::Context, ui: &mut egui::Ui) {
         let space = Rect::from_min_max(q.min + Vec2::splat(PAD), q.max - vec2(PAD, PAD + LINE));
         let high = space.height();
         let (t, none) = (snaps.get(&w.hwnd).and_then(Option::as_ref), w.minimized || matches!(snaps.get(&w.hwnd), Some(None)));
-        let seen = motion::value(ctx, Id::new(("snap", w.hwnd)), t.is_some() as u8 as f32, Feel::Quick, fresh);
+        let seen = motion::value(ctx, Id::new(("snap", w.hwnd)), t.is_some() as u8 as f32, Feel::Key, fresh);
         let icon = motion::value(ctx, Id::new(("snap-none", w.hwnd)), none as u8 as f32, Feel::Quick, fresh);
         if icon > 0.0 {
             let a = a * icon * if w.minimized { 0.5 } else { 1.0 };
