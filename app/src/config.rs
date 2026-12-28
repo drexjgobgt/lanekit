@@ -191,6 +191,8 @@ config! {
     // system
     show_in_capture: bool = true;
     anticheat_guard: bool = true;
+    update_check: bool = true;                      // say so when a new version is out
+    update_auto: bool = false;                      // install it when nobody is at the PC
 }
 
 impl Config {

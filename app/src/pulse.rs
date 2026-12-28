@@ -104,7 +104,13 @@ pub fn command(s: &str) {
     let a = match name {
         "goto" => Action::WsGoto(n.max(1) - 1),
         "move" => Action::WsMoveTo(n.max(1) - 1),
-        "settings" => Action::Settings,
+        "settings" => {
+            if crate::update::just_said() {
+                crate::settings::GOTO.store(9, Ordering::SeqCst);
+            }
+            Action::Settings
+        }
+        "update" => return crate::update::press(),
         "focus" => Action::Focus(arg.trim().parse().unwrap_or(0)),
         "run" => Action::Run,
         "close" => Action::Close(arg.trim().parse().unwrap_or(0)),
@@ -159,6 +165,7 @@ fn write_state(path: &str) {
     // take the other locks first, never while holding the shared one
     let (desk, placed, times) = (wm::desktops(), fx::placed(), fx::TIMES.lock().unwrap().clone());
     let running = crate::tray::known();
+    let up = crate::update::view();
     let (cc, page, edit) = (crate::control::spots(), crate::control::page_name(), crate::control::editing());
     let mut icons: Vec<(isize, Rect)> = fx::SLOTS.lock().unwrap().iter().flatten().filter(|s| *s.0 < 0).map(|s| (-s.0, *s.1)).collect();
     icons.sort_by_key(|i| i.0);
@@ -175,6 +182,7 @@ fn write_state(path: &str) {
         "windows": s.wins.iter().map(|w| serde_json::json!({"hwnd": w.hwnd, "title": w.title, "desktop": w.desktop + 1, "minimized": w.minimized, "frame": r(w.frame)})).collect::<Vec<_>>(),
         "paints": crate::PAINTS.iter().map(|p| p.load(Ordering::Relaxed)).collect::<Vec<_>>(), "refreshes": REFRESHES.load(Ordering::Relaxed),
         "arrow": r(*crate::tray::ARROW.lock().unwrap()), "running": running.iter().map(|x| serde_json::json!({"path": x.0, "windows": x.1})).collect::<Vec<_>>(), "ask": ask, "sel": s.sel, "query": s.query,
+        "update": {"state": up.state, "version": up.version, "percent": up.percent, "error": up.error},
         "fx_ms": times, "keys": switch::diary(),
         "logs": s.logs.iter().rev().take(20).map(|l| format!("{} {}", l.1, l.2)).collect::<Vec<_>>(),
     });
@@ -537,6 +545,11 @@ fn beat() {
     }
 }
 
+/// The window in front covers the whole monitor `m`.
+pub fn fullscreen(s: &shared::Shared, m: Rect) -> bool {
+    s.wins.iter().any(|w| w.hwnd == s.foreground && !w.minimized && w.frame.l <= m.l && w.frame.t <= m.t && w.frame.r >= m.r && w.frame.b >= m.b) && !p::is_maximized(s.foreground)
+}
+
 fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, tn: &mut Timing) {
     let m = p::primary_monitor().0;
     let hide = Duration::from_millis(cfg.hide_delay_ms as u64);
@@ -557,7 +570,7 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
     if s.summoned.is_some_and(|t| timeout > 0 && t.elapsed().as_secs() >= timeout && !hover) {
         s.summoned = None;
     }
-    let fullscreen = s.wins.iter().any(|w| w.hwnd == s.foreground && !w.minimized && w.frame.l <= m.l && w.frame.t <= m.t && w.frame.r >= m.r && w.frame.b >= m.b) && !p::is_maximized(s.foreground);
+    let fullscreen = fullscreen(&s, m);
     let mut dock_changed = hover != s.dock.hover;
     s.dock.hover = hover;
     let want = Want {
