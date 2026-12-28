@@ -108,12 +108,29 @@ impl Spring {
     }
 }
 
+/// One refresh of the screen, in seconds.
+static TICK: AtomicU32 = AtomicU32::new(0x3C88_8889); // 1/60
+pub fn set_tick(s: f32) {
+    TICK.store(s.to_bits(), Ordering::Relaxed);
+}
+/// The time a picture stands for: whole refreshes after the one before it. After a
+/// rest, or when it has run more than a refresh and a half ahead, the real time.
+pub fn on_tick(last: Option<f64>, now: f64, one: f64) -> f64 {
+    match last {
+        Some(l) if (-0.1..0.1).contains(&(now - l)) => {
+            let t = l + ((now - l) / one).round().max(1.0) * one;
+            if t - now > 1.5 * one { now } else { t }
+        }
+        _ => now,
+    }
+}
+
 /// Seconds since the last picture. After a rest the first step is one frame, not
 /// the whole rest; a late picture slows the motion a little instead of making it jump.
 pub fn step(last: &mut f64, now: f64) -> f32 {
     let d = (now - *last) as f32;
     *last = now;
-    if !(0.0..0.1).contains(&d) { 1.0 / 60.0 } else { d.min(0.034) }
+    if !(0.0..0.1).contains(&d) { f32::from_bits(TICK.load(Ordering::Relaxed)) } else { d.min(0.034) }
 }
 
 /// A spring kept by egui under `id`. `jump` puts it on the goal at once.
@@ -172,6 +189,32 @@ pub fn nth(a: f32, i: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_count_in_whole_refreshes() {
+        let one = 1.0 / 60.0;
+        // made at uneven moments, the first two almost together
+        let made = [5.0, 5.0015, 5.0195, 5.036, 5.0525, 5.0695, 5.086];
+        let mut last = None;
+        let mut steps = vec![];
+        for m in made {
+            let t = on_tick(last, m, one);
+            if let Some(l) = last { steps.push(t - l) }
+            assert!((t - m).abs() < 1.5 * one);
+            last = Some(t);
+        }
+        assert!(steps.iter().all(|s| (s - one).abs() < 1e-9), "{steps:?}");
+        // a picture that came one refresh late counts for two, and a rest starts anew
+        assert!((on_tick(Some(1.0), 1.034, one) - 1.0 - 2.0 * one).abs() < 1e-9);
+        assert_eq!(on_tick(Some(1.0), 9.0, one), 9.0);
+        // pictures made faster than the screen shows them never run away from the clock
+        let mut l = 0.0;
+        for i in 1..500 {
+            let now = i as f64 * 0.003;
+            l = on_tick(Some(l), now, one);
+            assert!(l - now <= 1.5 * one + 1e-9);
+        }
+    }
 
     fn run(s: &mut Spring, goal: f32, damping: f32, fps: f32, secs: f32) -> f32 {
         let mut top = f32::MIN;

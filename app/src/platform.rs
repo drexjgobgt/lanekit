@@ -701,6 +701,24 @@ mod ext {
         }
     }
 
+    /// How long one picture stays on the main screen, in seconds.
+    pub fn refresh_time() -> f64 {
+        use std::sync::Mutex;
+        static KNOWN: Mutex<Option<(std::time::Instant, f64)>> = Mutex::new(None);
+        let mut k = KNOWN.lock().unwrap();
+        if let Some((_, s)) = k.filter(|(t, _)| t.elapsed().as_secs() < 2) {
+            return s;
+        }
+        let s = unsafe {
+            let dc = GetDC(std::ptr::null_mut());
+            let hz = GetDeviceCaps(dc, VREFRESH as i32);
+            ReleaseDC(std::ptr::null_mut(), dc);
+            if (24..=1000).contains(&hz) { 1.0 / hz as f64 } else { 1.0 / 60.0 }
+        };
+        *k = Some((std::time::Instant::now(), s));
+        s
+    }
+
     pub fn dwm_flush() {
         unsafe { DwmFlush() };
     }

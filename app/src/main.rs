@@ -88,21 +88,44 @@ pub fn adopt(title: &str, slot: &AtomicIsize, no_activate: bool, cfg: &Config) {
 
 /// Animated windows share one clock: the screen. A window that comes round for
 /// its second picture waits for the next refresh, and the others ride along.
+/// Call it before painting: a picture made first and kept until the refresh shows
+/// the past, and its small step looks like a stop at the start of every move.
 pub fn pace(ctx: &egui::Context) {
     if overlay::hurries() {
         return; // its first pictures are not on screen yet, so nobody waits for the screen
     }
+    let came = std::time::Instant::now();
     static DRAWN: std::sync::Mutex<Vec<ViewportId>> = std::sync::Mutex::new(Vec::new());
     let v = ctx.viewport_id();
     let mut d = DRAWN.lock().unwrap();
     if d.contains(&v) {
         d.clear();
         platform::next_frame();
-        // A picture handed over right at the tick races with Windows composing the
-        // screen and is sometimes a frame late (measured: 3 of 14). A little later is always in time.
-        std::thread::sleep(std::time::Duration::from_micros(2500));
+        *TICKED.lock().unwrap() = Some(std::time::Instant::now());
     }
     d.push(v);
+    drop(d);
+    // Every picture stays on screen for whole refreshes, so motion counts in those
+    // and not in the uneven moments at which the pictures happen to be made.
+    static SEEN: std::sync::Mutex<Vec<(ViewportId, f64)>> = std::sync::Mutex::new(Vec::new());
+    let one = platform::refresh_time();
+    motion::set_tick(one as f32);
+    let now = ctx.input(|i| i.time) + came.elapsed().as_secs_f64();
+    let mut seen = SEEN.lock().unwrap();
+    let t = motion::on_tick(seen.iter().find(|s| s.0 == v).map(|s| s.1), now, one);
+    seen.retain(|s| s.0 != v);
+    seen.push((v, t));
+    ctx.input_mut(|i| i.time = t);
+}
+
+static TICKED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// Call it after painting. A picture handed over right at the tick races with Windows
+/// composing the screen and is sometimes a frame late (measured: 3 of 14). A little
+/// later is always in time, and the painting itself is most of that little.
+pub fn paced() {
+    if let Some(t) = TICKED.lock().unwrap().take() {
+        std::thread::sleep(std::time::Duration::from_micros(2500).saturating_sub(t.elapsed()));
+    }
 }
 
 struct Host {
@@ -162,6 +185,7 @@ impl eframe::App for Host {
                 alive(ctx);
                 pace(ctx); // first, so the pointer it reads is not a picture old
                 dock::paint(ctx, None);
+                paced();
             });
         } else {
             gone(DOCK_ID);
@@ -179,8 +203,9 @@ impl eframe::App for Host {
             notch_at = Some((at(m.l, m.t) + vec2(x, 0.0), s));
             ctx.show_viewport_deferred(vid(NOTCH_ID), bare("LaneKit Notch").with_position(at(m.l, m.t) + vec2(x, 0.0)).with_inner_size(s).with_drag_and_drop(true), |ctx, _| {
                 alive(ctx);
-                notch::paint(ctx, false);
                 pace(ctx);
+                notch::paint(ctx, false);
+                paced();
             });
         } else {
             gone(NOTCH_ID);
@@ -210,12 +235,13 @@ impl eframe::App for Host {
         if !fx::placed() { place(OVERLAY_ID, far, screen + vec2(0.0, 1.0 / ppp)) }
         ctx.show_viewport_deferred(vid(OVERLAY_ID), bare("LaneKit Overlay").with_position(far).with_inner_size(screen + vec2(0.0, 1.0 / ppp)), |ctx, _| {
             alive(ctx);
+            pace(ctx);
             overlay::paint(ctx, true);
+            paced();
             if fx::OVERLAY.load(Ordering::Relaxed) == 0 {
                 adopt("LaneKit Overlay", &fx::OVERLAY, false, &shared::get().cfg.clone());
                 platform::see_past(fx::OVERLAY.load(Ordering::Relaxed));
             }
-            pace(ctx);
         });
         if shared::get().settings_open {
             let s = self.settings.clone();
