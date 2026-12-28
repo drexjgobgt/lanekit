@@ -198,6 +198,11 @@ pub fn start(ctx: &egui::Context) {
     }).unwrap();
     std::thread::Builder::new().name("status".into()).spawn(status).unwrap();
     std::thread::Builder::new().name("pulse".into()).spawn(beat).unwrap();
+    // so that the first panel has its numbers from the first picture
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(4));
+        numbers();
+    });
 }
 
 /// Slow facts: once a second or less.
@@ -671,25 +676,26 @@ pub fn open_panel(notes: bool) {
         hotkeys::watch_panel(s.panel);
     }
     repaint(crate::NOTCH_ID); // move first, ask Windows for the numbers after
-    std::thread::spawn(|| {
-        let (v, b) = (sys::volume(), sys::brightness());
-        {
-            let mut s = shared::get();
-            s.volume = v.unwrap_or(s.volume);
-            s.brightness = b;
-        }
-        repaint(crate::NOTCH_ID);
-        let (r, n, w, m, mic) = (sys::radios(), sys::wifi_name(), sys::power_mode(), sys::media(), crate::sound::mic_muted());
-        {
-            let mut s = shared::get();
-            s.radios = r;
-            s.ssid = n;
-            s.power = w;
-            s.media = m;
-            s.mic = mic;
-        }
-        repaint(crate::NOTCH_ID);
-    });
+    std::thread::spawn(numbers);
+}
+/// What the tiles of the Control Center show.
+fn numbers() {
+    let (v, b) = (sys::volume(), sys::brightness());
+    {
+        let mut s = shared::get();
+        s.volume = v.unwrap_or(s.volume);
+        s.brightness = b;
+    }
+    repaint(crate::NOTCH_ID);
+    let (r, n, w, m, mic) = (sys::radios(), sys::wifi_name(), sys::power_mode(), sys::media(), crate::sound::mic_muted());
+    {
+        let mut s = shared::get();
+        s.radios = r;
+        s.ssid = n;
+        s.power = w;
+        s.media = m;
+        s.mic = mic;
+    }
     repaint(crate::NOTCH_ID);
 }
 
