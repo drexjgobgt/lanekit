@@ -621,7 +621,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
                     1 => {
                         let mut n = cfg.clone();
                         if pinned { n.pinned.retain(|x| x.command != app.target) } else { n.pinned.push(PinnedApp { name: app.name.clone(), command: app.target.clone() }) }
-                        std::thread::spawn(move || shared::apply(&n));
+                        shared::apply_soon(n);
                     }
                     3 => bin = Some(app.clone()),
                     _ => {

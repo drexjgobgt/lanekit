@@ -833,7 +833,7 @@ impl Panel<'_> {
         let r = Rect::from_min_max(q.min, q.max - vec2(side, 0.0));
         if self.level(ui, pa, r, if muted || v == 0 { ic::MUTE } else { ic::VOLUME }, &mut v, "volume", muted, "") {
             shared::get().volume = (v, false);
-            acts.push(Box::new(move || sys::set_volume(v)));
+            acts.push(newest(&VOLUME, v, sys::set_volume));
             self.ctx.request_repaint();
         }
         // the sign itself mutes
@@ -870,7 +870,7 @@ impl Panel<'_> {
         if self.level(ui, pa, q, ic::SUN, &mut b, "brightness", false, "") {
             let b = b.max(1);
             shared::get().brightness = Some(b);
-            acts.push(Box::new(move || sys::set_brightness(b)));
+            acts.push(newest(&LIGHT, b, |b| { sys::set_brightness(b); }));
             self.ctx.request_repaint();
         }
     }
@@ -1165,7 +1165,7 @@ impl Panel<'_> {
             crate::overlay::win_icon(self.ctx, pa, Rect::from_center_size(b.center() - vec2(0.0, 8.0), Vec2::splat(26.0)), &f.to_string_lossy(), "F", a);
             theme::text(pa, b.center_bottom() - vec2(0.0, 8.0), Align2::CENTER_CENTER, &f.file_name().unwrap_or_default().to_string_lossy(), reg(10.0), alpha(c.sub, a), 54.0);
             if res.clicked() {
-                p::launch_with(&f.to_string_lossy(), "");
+                p::launch_soon(f.to_string_lossy());
             }
             if res.secondary_clicked() {
                 shared::get().shelf.remove(i);
@@ -1329,6 +1329,19 @@ fn mode(i: u8) -> &'static str {
 pub fn left(t: (Instant, u32)) -> String {
     let s = t.0.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u32;
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+/// What a slider was last moved to. Every step is a job of its own; whichever comes
+/// first sets the newest value, so a late one cannot bring an old value back.
+struct Slot(std::sync::atomic::AtomicU32, std::sync::Mutex<()>);
+static VOLUME: Slot = Slot(std::sync::atomic::AtomicU32::new(0), std::sync::Mutex::new(()));
+static LIGHT: Slot = Slot(std::sync::atomic::AtomicU32::new(0), std::sync::Mutex::new(()));
+fn newest(slot: &'static Slot, v: u32, set: fn(u32)) -> Box<dyn FnOnce() + Send> {
+    use std::sync::atomic::Ordering::SeqCst;
+    slot.0.store(v, SeqCst);
+    Box::new(move || {
+        let _one = slot.1.lock().unwrap_or_else(|e| e.into_inner());
+        set(slot.0.load(SeqCst));
+    })
 }
 /// Change one setting from the panel and save it.
 fn change(acts: &mut Acts, f: impl FnOnce(&mut Config) + Send + 'static) {

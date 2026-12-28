@@ -144,24 +144,39 @@ fn number(v: f64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-fn folders(q: &str) -> Vec<Hit> {
+static FOLDERS: std::sync::Mutex<Option<Vec<std::path::PathBuf>>> = std::sync::Mutex::new(None);
+/// Read the folders anew, away from the screen's thread; called when search opens.
+pub fn look_around() {
+    std::thread::spawn(|| {
+        let l = all_folders();
+        *FOLDERS.lock().unwrap() = Some(l);
+    });
+}
+/// The folders in the home folder and one level into the usual ones.
+fn all_folders() -> Vec<std::path::PathBuf> {
     let home = std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default());
     let mut v = vec![];
-    let mut add = |path: std::path::PathBuf| {
+    let dirs = |p: &std::path::Path| std::fs::read_dir(p).map(|r| r.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
+    for d in dirs(&home) {
+        if ["Desktop", "Documents", "Downloads", "OneDrive", "Pictures", "Videos"].iter().any(|n| d.ends_with(n)) {
+            v.extend(dirs(&d).into_iter().take(300));
+        }
+        v.push(d);
+    }
+    v
+}
+
+fn folders(q: &str) -> Vec<Hit> {
+    let known = FOLDERS.lock().unwrap().clone();
+    let home = std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default());
+    let mut v = vec![];
+    for path in known.unwrap_or_else(all_folders) {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let s = if q.is_empty() { 1.0 } else { score(&name, q) };
+        // without a name only the first level
+        let s = if q.is_empty() { (path.parent() == Some(home.as_path())) as u8 as f32 } else { score(&name, q) };
         if s > 0.0 && !name.starts_with('.') {
             v.push(Hit { title: name, sub: path.to_string_lossy().into_owned(), tag: tr("Folder", "Folder"), icon: Ok("@berkas".into()), act: Do::Launch(path.to_string_lossy().into_owned()), score: s });
         }
-    };
-    let dirs = |p: &std::path::Path| std::fs::read_dir(p).map(|r| r.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
-    for d in dirs(&home) {
-        if !q.is_empty() && ["Desktop", "Documents", "Downloads", "OneDrive", "Pictures", "Videos"].iter().any(|n| d.ends_with(n)) {
-            for e in dirs(&d).into_iter().take(300) {
-                add(e);
-            }
-        }
-        add(d);
     }
     v
 }
@@ -315,7 +330,7 @@ fn run_hit(h: &Hit, run: bool) {
             });
         }
         Do::Shell(c) => {
-            p::launch_with("cmd.exe", &format!("/k {c}"));
+            std::thread::spawn(move || p::launch_with("cmd.exe", &format!("/k {c}")));
         }
         Do::Act(a) => wm::send(a),
         Do::Focus(w) => wm::send(Action::Focus(w)),
@@ -497,7 +512,7 @@ pub fn clips(ctx: &egui::Context, ui: &mut egui::Ui) {
             if i.key_pressed(Key::ArrowUp) { sel = (sel + n - 1) % n }
             if i.key_pressed(Key::Enter) { go = Some(sel) }
             if i.modifiers.ctrl && i.key_pressed(Key::P) { pin = Some(sel) }
-            if i.key_pressed(Key::Delete) { del = Some(sel) }
+            if i.key_pressed(Key::Delete) && (sel > 0 || q.is_empty()) { del = Some(sel) }
         }
         quit = i.key_pressed(Key::Escape);
     });

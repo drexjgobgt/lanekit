@@ -176,7 +176,7 @@ impl Settings {
             }
         });
         if cfg != before && live {
-            std::thread::spawn(move || shared::apply(&cfg));
+            shared::apply_soon(cfg);
         }
     }
 }
@@ -386,6 +386,8 @@ fn tabs(ui: &mut Ui, st: &mut St, pages: &[usize]) {
         if res.clicked() {
             st.page = *p;
             st.scroll_top = true;
+            st.record = None; // the key button that would notice is not drawn any more
+            hotkeys::RECORDING.store(false, Ordering::SeqCst);
         }
     }
 }
@@ -810,7 +812,7 @@ fn own_picture() {
     }
     wallpaper::forget();
     let mut c = shared::get().cfg.clone();
-    c.current_wallpaper = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    c.current_wallpaper = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     shared::apply(&c);
 }
 
@@ -888,8 +890,11 @@ fn wall_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
         if let Some(o) = wallpaper::original() {
             row(ui, (SLATE, ic::UNDO), tr("Wallpaper sebelum LaneKit", "Wallpaper from before LaneKit"), &o, "", |ui| {
                 if button(ui, "", tr("Kembalikan", "Bring back"), 100.0).clicked() {
-                    p::set_desktop_wallpaper(&o);
-                    wallpaper::forget();
+                    let o = o.clone();
+                    std::thread::spawn(move || {
+                        p::set_desktop_wallpaper(&o);
+                        wallpaper::forget();
+                    });
                 }
             });
         }
@@ -1482,7 +1487,7 @@ fn log_page(ui: &mut Ui, st: &mut St) {
             if button(ui, ic::COPY, tr("Salin", "Copy"), bw).clicked() {
                 p::clipboard_write(&p::Clip::Text(logs.iter().map(|l| format!("{} {} {}\r\n", l.1, l.0, l.2)).collect()));
             }
-            if button(ui, ic::FOLDER, tr("Buka folder data", "Open the data folder"), bw).clicked() { p::launch_with(&Config::dir().to_string_lossy(), ""); }
+            if button(ui, ic::FOLDER, tr("Buka folder data", "Open the data folder"), bw).clicked() { p::launch_soon(Config::dir().to_string_lossy()) }
             if button(ui, ic::DELETE, tr("Bersihkan", "Clear"), bw).clicked() { shared::get().logs.clear() }
         });
         ui.add_space(8.0);

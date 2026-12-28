@@ -87,6 +87,15 @@ mod imp {
     }
 
     /// (monitor rect, work area) of the primary monitor, in physical pixels.
+    /// Pixels per point on the main screen. The hidden main window can keep an old scale
+    /// for a while after the screen has changed, so Windows is asked.
+    pub fn primary_scale() -> f32 {
+        use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+        let (mut x, mut y) = (0, 0);
+        let m = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+        if unsafe { GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y) } == 0 && x > 0 { x as f32 / 96.0 } else { 1.0 }
+    }
+
     pub fn primary_monitor() -> (Rect, Rect) {
         let mon = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
         monitor_info_for(mon)
@@ -256,7 +265,7 @@ mod imp {
     pub fn place_frame(hwnd: isize, target: Rect) {
         unsafe {
             if IsZoomed(h(hwnd)) != 0 || IsIconic(h(hwnd)) != 0 {
-                ShowWindow(h(hwnd), SW_RESTORE);
+                if answers(hwnd) { ShowWindow(h(hwnd), SW_RESTORE) } else { ShowWindowAsync(h(hwnd), SW_RESTORE) };
             }
             let wr = window_rect(hwnd);
             let fr = frame_rect(hwnd);
@@ -268,13 +277,13 @@ mod imp {
                 target.t - dt,
                 target.w() + dl + dr,
                 target.h() + dt + db,
-                SWP_NOZORDER | SWP_NOACTIVATE,
+                SWP_NOZORDER | SWP_NOACTIVATE | if answers(hwnd) { 0 } else { SWP_ASYNCWINDOWPOS },
             );
         }
     }
 
     pub fn minimize(hwnd: isize) {
-        unsafe { ShowWindow(h(hwnd), SW_MINIMIZE) };
+        unsafe { if answers(hwnd) { ShowWindow(h(hwnd), SW_MINIMIZE) } else { ShowWindowAsync(h(hwnd), SW_MINIMIZE) } };
     }
 
     pub fn close(hwnd: isize) {
@@ -295,7 +304,7 @@ mod imp {
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS, // never waits for the app
             );
         }
     }
@@ -622,9 +631,13 @@ mod ext {
     /// of the pointer, and egui drops a click whose place it does not know: with a
     /// mouse that had already come to rest the first click was lost. Windows itself
     /// has to look again first (a move by nothing), or it says "gone" a moment later.
-    pub fn tell_pointer(hwnd: isize) {
-        unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::mouse_event(windows_sys::Win32::UI::Input::KeyboardAndMouse::MOUSEEVENTF_MOVE, 0, 0, 0, 0) };
+    /// False when another window lies over that place.
+    pub fn tell_pointer(hwnd: isize) -> bool {
         let (x, y) = cursor_pos();
+        if root_at(x, y) != hwnd {
+            return false;
+        }
+        unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::mouse_event(windows_sys::Win32::UI::Input::KeyboardAndMouse::MOUSEEVENTF_MOVE, 0, 0, 0, 0) };
         let r = window_rect(hwnd);
         if x >= r.l && x < r.r && y >= r.t && y < r.b {
             // winit swallows a move to the place it heard last, so come from the pixel beside it
@@ -632,6 +645,7 @@ mod ext {
                 unsafe { PostMessageW(h(hwnd), WM_MOUSEMOVE, 0, (((y - r.t) as isize) << 16) | x as isize) };
             }
         }
+        true
     }
 
     /// Dock and Notch must never take the focus away from the app in use.
@@ -711,7 +725,8 @@ mod ext {
 
     /// A picture of a window's visible frame, even when it is covered.
     pub fn snapshot(hwnd: isize) -> Option<ColorImage> {
-        if is_minimized(hwnd) {
+        // PrintWindow waits for the app, and one that hangs would hold up everything
+        if is_minimized(hwnd) || !answers(hwnd) {
             return None;
         }
         let (wr, fr) = (window_rect(hwnd), frame_rect(hwnd));
@@ -1194,6 +1209,12 @@ pub fn launch_with(target: &str, args: &str) -> bool {
         t if t.starts_with("shell:") => open("explorer.exe", t),
         t => open(t, args),
     }
+}
+
+/// The same without waiting: Windows may ask for admin rights first, or look for a slow drive.
+pub fn launch_soon(target: impl Into<String>) {
+    let t = target.into();
+    std::thread::spawn(move || launch_with(&t, ""));
 }
 
 /// Start LaneKit again once this process has ended.

@@ -74,7 +74,7 @@ fn ours(tasks: bool, c: &Config) -> bool {
         (c.shortcuts_enabled && hotkeys::parse(&hotkeys::key_of(c, "mission")) == hotkeys::parse("Win+Tab"))
             || (c.touchpad_enabled && c.vertical_mission_control && c.auto_takeover_windows_gestures)
     } else {
-        c.shortcuts_enabled && c.solo_win != "windows"
+        c.shortcuts_enabled && c.takes_win()
     }
 }
 

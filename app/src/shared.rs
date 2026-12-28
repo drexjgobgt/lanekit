@@ -258,7 +258,8 @@ impl Shared {
     }
     pub fn used(&mut self, key: &str) {
         *self.usage.entry(key.to_string()).or_default() += 1;
-        let _ = std::fs::write(Config::dir().join("usage.json"), serde_json::to_string(&self.usage).unwrap_or_default());
+        let text = serde_json::to_string(&self.usage).unwrap_or_default();
+        std::thread::spawn(move || std::fs::write(Config::dir().join("usage.json"), text)); // nobody waits for the disk
     }
 }
 
@@ -306,9 +307,22 @@ fn close_overlay(refocus: bool, fade: bool) {
 /// Change settings: save, then tell every part that depends on them.
 pub fn apply(cfg: &Config) {
     let old = std::mem::replace(&mut get().cfg, cfg.clone());
-    if old == *cfg {
-        return;
+    if old != *cfg {
+        settle();
     }
+}
+/// The same without waiting. The new settings count at once and in the order they were made.
+pub fn apply_soon(cfg: Config) {
+    let old = std::mem::replace(&mut get().cfg, cfg.clone());
+    if old != cfg {
+        std::thread::spawn(settle);
+    }
+}
+/// One at a time, and always the newest, however many threads come here.
+fn settle() {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let cfg = get().cfg.clone();
     cfg.save();
-    crate::pulse::configure(cfg);
+    crate::pulse::configure(&cfg);
 }

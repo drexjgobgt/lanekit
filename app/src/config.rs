@@ -219,6 +219,11 @@ impl Config {
         }
     }
 
+    /// Does the Win key on its own open something of ours?
+    pub fn takes_win(&self) -> bool {
+        self.solo_win == "app_grid" || self.solo_win == "dock" && self.dock_enabled
+    }
+
     /// Center-float size as a fraction of the work area.
     pub fn center_fraction(&self) -> f32 {
         match self.snap_center_size.as_str() {

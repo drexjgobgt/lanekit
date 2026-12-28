@@ -855,6 +855,21 @@ unsafe fn bitmap(b: HBITMAP) -> Option<ColorImage> {
 }
 
 /// The Start Menu id of a window (needed for Store apps, which all share one exe).
+/// `window_app_id`, asked at most every 2 s for a window: the Dock wants to know in every picture.
+pub fn app_id(hwnd: isize) -> Option<String> {
+    type Known = std::collections::HashMap<isize, (std::time::Instant, Option<String>)>;
+    static KNOWN: std::sync::Mutex<Option<Known>> = std::sync::Mutex::new(None);
+    let old = KNOWN.lock().unwrap().get_or_insert_with(Default::default).get(&hwnd).cloned();
+    if let Some((_, id)) = old.filter(|o| o.0.elapsed().as_secs() < 2) {
+        return id;
+    }
+    let id = window_app_id(hwnd);
+    let mut g = KNOWN.lock().unwrap();
+    let m = g.get_or_insert_with(Default::default);
+    m.retain(|_, o| o.0.elapsed().as_secs() < 60);
+    m.insert(hwnd, (std::time::Instant::now(), id.clone()));
+    id
+}
 pub fn window_app_id(hwnd: isize) -> Option<String> {
     const KEY: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 5 };
     unsafe {

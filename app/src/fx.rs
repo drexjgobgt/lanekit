@@ -452,6 +452,22 @@ pub fn close(w: isize, c: &Config) {
     end();
 }
 
+/// How long the pointer has been still. A mouse that was left on a button must not
+/// keep pictures coming; the next move starts anew.
+struct Rest((i32, i32), Instant);
+impl Rest {
+    fn new() -> Self {
+        Rest(p::cursor_pos(), Instant::now())
+    }
+    fn long(&mut self) -> bool {
+        let at = p::cursor_pos();
+        if at != self.0 {
+            *self = Rest(at, Instant::now());
+        }
+        self.1.elapsed() > Duration::from_secs(3) && !p::key_down(1)
+    }
+}
+
 /// The pointer is near a window's own X. While it stays there a picture of the
 /// window waits off screen. When the button goes down the picture covers the
 /// window exactly; if the window then closes, the picture shrinks away. Nothing
@@ -469,11 +485,19 @@ pub fn watch_x(w: isize, c: &Config) {
         };
         let gone = || !p::is_window(w) || !p::is_visible(w);
         let mut shot = None::<Instant>;
-        let free = || !crate::shared::overlay_open();
-        while on() && free() {
+        let free = || !crate::shared::overlay_open() && unused();
+        let mut rest = Rest::new();
+        while on() && free() && !rest.long() {
             if shot.is_none_or(|t| t.elapsed() > Duration::from_millis(400)) {
                 let Some(i) = p::snapshot(w) else { break };
+                if !unused() {
+                    shot = None;
+                    break; // something else plays now
+                }
                 begin(Kind::Pop(p::frame_rect(w)), Arc::new(i), 0, 0.0, Feel::Quick);
+                if let Some(f) = FX.lock().unwrap().as_mut() {
+                    f.waiting = true;
+                }
                 shot = Some(Instant::now());
             }
             if p::key_down(1) {
@@ -483,6 +507,13 @@ pub fn watch_x(w: isize, c: &Config) {
                     std::thread::sleep(Duration::from_millis(1));
                 }
                 wait(60, |f| f.frames >= 2);
+                if !unused() {
+                    shot = None;
+                    break;
+                }
+                if let Some(f) = FX.lock().unwrap().as_mut() {
+                    f.waiting = false;
+                }
                 if !gone() && p::holds_mouse(w) {
                     p::no_transitions(w, true);
                     place(true);
@@ -505,7 +536,7 @@ pub fn watch_x(w: isize, c: &Config) {
             }
             std::thread::sleep(Duration::from_millis(4));
         }
-        if shot.is_some() {
+        if shot.is_some() && unused() {
             *FX.lock().unwrap() = None;
             crate::pulse::repaint(crate::OVERLAY_ID);
         }
@@ -546,7 +577,8 @@ pub fn watch_min(w: isize, sure: bool, c: &Config) {
             Some((Instant::now(), img, frame))
         };
         let mut shot = None;
-        while (down || on()) && !crate::shared::overlay_open() && unused() {
+        let mut rest = Rest::new();
+        while (down || on()) && !crate::shared::overlay_open() && unused() && !rest.long() {
             let old = |s: &(Instant, Arc<ColorImage>, Rect), ms| s.0.elapsed() > Duration::from_millis(ms);
             if shot.as_ref().is_none_or(|s| sure && old(s, 400)) {
                 shot = take();

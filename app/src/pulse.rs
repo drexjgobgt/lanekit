@@ -35,7 +35,8 @@ fn repaint_all() {
 /// Push settings into the parts that keep their own copy.
 pub fn configure(cfg: &Config) {
     wm::set_config(cfg);
-    hotkeys::apply(cfg);
+    let on = !shared::get().paused; // a game that is running keeps its keys
+    hotkeys::apply(&Config { shortcuts_enabled: cfg.shortcuts_enabled && on, alt_drag: cfg.alt_drag && on, ..cfg.clone() });
     crate::motion::configure(cfg);
     if let Some(c) = CTX.get() {
         crate::theme::apply(c, cfg);
@@ -143,7 +144,7 @@ pub fn command(s: &str) {
                 let mut j = serde_json::to_value(&shared::get().cfg).unwrap();
                 j[k] = serde_json::from_str(v).unwrap_or(serde_json::Value::String(v.into()));
                 if let Ok(c) = serde_json::from_value::<Config>(j) {
-                    std::thread::spawn(move || shared::apply(&c));
+                    shared::apply_soon(c);
                 }
             }
             return;
@@ -212,7 +213,7 @@ fn status() {
     let mut minute = String::new();
     let mut n = 0u32;
     let mut drawn = Instant::now();
-    let mut mail = (None, Instant::now() - Duration::from_secs(60));
+    let mut mail = (None, None::<Instant>);
     let mut online = true;
     let mut awake = false;
     loop {
@@ -290,8 +291,8 @@ fn status() {
         if shared::get().cfg.notifications {
             // Asking Windows for the list is dear, looking at the date of its file is not.
             let stamp = crate::notify::stamp();
-            if stamp != mail.0 || mail.1.elapsed() >= Duration::from_secs(30) {
-                mail = (stamp, Instant::now());
+            if stamp != mail.0 || mail.1.is_none_or(|t| t.elapsed() >= Duration::from_secs(30)) {
+                mail = (stamp, Some(Instant::now()));
                 notes();
             }
         }
@@ -352,7 +353,11 @@ fn rotate_wallpaper() {
     };
     let mut l = LAST.lock().unwrap();
     let t = l.get_or_insert_with(Instant::now);
-    if t.elapsed().as_secs() >= every {
+    let busy = {
+        let s = shared::get();
+        s.paused || s.ov.is_some() || fullscreen(&s, p::primary_monitor().0) // it waits until the film or the game is over
+    };
+    if t.elapsed().as_secs() >= every && !busy {
         *t = Instant::now();
         wm::send(Action::WallNext);
     }
@@ -460,7 +465,8 @@ fn decide(b: &Bar, t: &mut Timing, w: &Want, hide: Duration, dwell: Duration) ->
 static REFRESHES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 fn beat() {
     let (mut td, mut tn) = (Timing::default(), Timing::default());
-    let mut last_refresh = Instant::now() - Duration::from_secs(1);
+    DIRTY.store(true, Ordering::Relaxed);
+    let mut last_refresh = Instant::now();
     let mut last_move = Instant::now();
     let mut cursor = (0, 0);
     let mut slow = 0u32;
@@ -507,6 +513,7 @@ fn beat() {
                 crate::theme::apply(x, &cfg);
             }
             crate::wallpaper::forget();
+            repaint_root(); // it places the other windows
             repaint_all();
         }
         if (DIRTY.load(Ordering::Relaxed) && last_refresh.elapsed() > Duration::from_millis(110)) || last_refresh.elapsed() > Duration::from_secs(5) {
@@ -612,7 +619,11 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
         s.panel_at = Instant::now();
         panel_changed = true;
     }
-    if cfg.hover_expand && s.panel && s.panel_at.elapsed() > Duration::from_millis(350) && !inside(s.notch.live, x, y) {
+    // opened by a key it stays until the pointer has been there and left
+    static BEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let there = s.panel && (inside(s.notch.live, x, y) || BEEN.load(Ordering::Relaxed));
+    BEEN.store(there, Ordering::Relaxed);
+    if cfg.hover_expand && there && s.panel_at.elapsed() > Duration::from_millis(350) && !inside(s.notch.live, x, y) {
         s.panel = false;
         s.panel_at = Instant::now();
         panel_changed = true;

@@ -696,8 +696,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
         an.pass = Some(pass);
         p::click_through(hwnd, pass);
     }
-    if hwnd != 0 && !pass && hover && ctx.input(|i| i.pointer.latest_pos()).is_none() {
-        p::tell_pointer(hwnd);
+    if hwnd != 0 && !pass && hover && ctx.input(|i| i.pointer.latest_pos()).is_none() && p::tell_pointer(hwnd) {
         ctx.request_repaint_after(Duration::from_millis(16));
     }
     if !an.shown.still(goals[0]) || !an.open.still(goals[1]) || panel && !demo && !an.away.still(0.0) || !an.side.still(goals[2]) || moving {

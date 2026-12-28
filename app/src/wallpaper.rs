@@ -127,7 +127,7 @@ impl Item {
             Item::Art(i) => ART[*i].1.into(),
             Item::Anime(i) => tr(crate::anime::NAMES[*i].0, crate::anime::NAMES[*i].1).into(),
             Item::Scene(i) => tr(SCENES[*i].name, SCENES[*i].en).into(),
-            Item::File(_) => self.key(),
+            Item::File(p) => p.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
         }
     }
     /// Who made it, when that has to be said.
@@ -140,7 +140,7 @@ impl Item {
             Item::Art(i) => ART[*i].1.into(),
             Item::Anime(i) => crate::anime::NAMES[*i].0.into(),
             Item::Scene(i) => SCENES[*i].name.into(),
-            Item::File(p) => p.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+            Item::File(p) => p.file_name().unwrap_or_default().to_string_lossy().into_owned(), // a.jpg and a.png are two
         }
     }
 }
@@ -502,12 +502,11 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     if let Some(s) = new_style {
         let mut c = shared::get().cfg.clone();
         c.wallpaper_picker = s;
-        std::thread::spawn(move || shared::apply(&c));
+        shared::apply_soon(c);
         ctx.request_repaint();
     }
     if go || quit {
-        shared::dismiss(true);
-        drop_thumbs();
+        shared::dismiss(true); // the small pictures go once it has left the screen
     }
     if go {
         crate::wm::send(crate::wm::Action::WallSet(sel));

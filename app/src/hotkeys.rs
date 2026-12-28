@@ -160,8 +160,8 @@ fn build(cfg: &Config) -> Table {
     add(cfg.intercept_win_q, &["Win+Q"], Action::Search);
     add(cfg.intercept_win_s, &["Win+S"], Action::Search);
     add(cfg.intercept_win_r, &["Win+R"], Action::Run);
-    add(cfg.intercept_win_a, &["Win+A"], Action::ControlCenter);
-    add(cfg.intercept_win_n, &["Win+N"], Action::Notifications);
+    add(cfg.intercept_win_a && cfg.notch_enabled, &["Win+A"], Action::ControlCenter);
+    add(cfg.intercept_win_n && cfg.notch_enabled, &["Win+N"], Action::Notifications);
     add(cfg.intercept_win_i, &["Win+I"], Action::Settings);
     add(cfg.intercept_capture, &["Win+Shift+S"], Action::Capture);
     add(cfg.plugin_clipboard, &["Win+V"], Action::Clipboard);
@@ -182,8 +182,11 @@ fn build(cfg: &Config) -> Table {
         v.push((Chord { vk: 0xAE, ..Default::default() }, Action::Volume(-2)));
         v.push((Chord { vk: 0xAF, ..Default::default() }, Action::Volume(2)));
     }
+    if !cfg.notch_enabled {
+        v.retain(|(_, a)| !matches!(a, Action::ControlCenter | Action::Notifications)); // they open in the Notch
+    }
     let remap = if cfg.plugin_remap { cfg.remaps.iter().filter_map(|r| Some((key_vk(&r.from)?, key_vk(&r.to)))).collect() } else { vec![] };
-    let solo = matches!(cfg.solo_win.as_str(), "dock" | "app_grid").then_some(Action::WinKey);
+    let solo = cfg.takes_win().then_some(Action::WinKey);
     let mission = parse(&key_of(cfg, "mission")) == parse("Win+Tab");
     Table { keys: v, remap, solo, mission }
 }
@@ -215,6 +218,8 @@ mod imp {
         at: (i32, i32),
         resize: bool,
         moved: bool,
+        /// when it was last heard of, in Windows' own milliseconds
+        heard: u32,
     }
 
     thread_local! {
@@ -252,7 +257,7 @@ mod imp {
         if code >= 0 && down && (switch::is_alt(k.vkCode as u16) || switch::is_win(k.vkCode as u16)) {
             HEARD.store(true, Ordering::Relaxed);
         }
-        if code >= 0 && k.dwExtraInfo != MAGIC && RECORDING.load(Ordering::Relaxed) {
+        if code >= 0 && k.dwExtraInfo != MAGIC && RECORDING.load(Ordering::Relaxed) && p::foreground() == p::own_window("LaneKit Settings") {
             let vk = k.vkCode as u16;
             let modifier = matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5);
             if down && !modifier {
@@ -382,12 +387,19 @@ mod imp {
             if matches!(wp as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN) && PANEL.load(Ordering::Relaxed) {
                 PostThreadMessageW(HOOKS.load(Ordering::Relaxed), PRESSED, x as usize, y as isize);
             }
+            // The release can go missing (lock screen, UAC). Another press, or a pause
+            // without Alt, means that nothing is held any more.
+            if let Some(d) = DRAG.get() {
+                if matches!(wp as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN) || !p::key_down(0x12) && m.time.wrapping_sub(d.heard) > 1500 {
+                    DRAG.set(None);
+                }
+            }
             match wp as u32 {
                 // the hook may be here for the panel only: then Alt drags nothing
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN if ALT.get() && p::key_down(0x12) && DRAG.get().is_none() => {
                     let w = p::root_at(x, y);
                     if p::is_app_window(w, false) && !p::is_maximized(w) {
-                        DRAG.set(Some(Drag { hwnd: w, from: p::window_rect(w), at: (x, y), resize: wp as u32 == WM_RBUTTONDOWN, moved: false }));
+                        DRAG.set(Some(Drag { hwnd: w, from: p::window_rect(w), at: (x, y), resize: wp as u32 == WM_RBUTTONDOWN, moved: false, heard: m.time }));
                         p::tap_dummy_key();
                         return 1;
                     }
@@ -407,12 +419,14 @@ mod imp {
                             r
                         };
                         d.moved = true;
+                        d.heard = m.time;
                         DRAG.set(Some(d));
                         p::move_raw(d.hwnd, r);
                     }
                 }
                 WM_LBUTTONUP | WM_RBUTTONUP => {
-                    if let Some(d) = DRAG.take() {
+                    if let Some(d) = DRAG.get().filter(|d| d.resize == (wp as u32 == WM_RBUTTONUP)) {
+                        DRAG.set(None);
                         if !d.moved {
                             wm::send(Action::Focus(d.hwnd));
                         }

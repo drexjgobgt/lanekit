@@ -194,7 +194,7 @@ pub fn owns(cmd: &str, w: &Win) -> bool {
         "@files" => exe == "explorer.exe",
         "@browser" => ["msedge.exe", "chrome.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe"].contains(&exe),
         "@terminal" => ["windowsterminal.exe", "cmd.exe", "powershell.exe", "pwsh.exe"].contains(&exe),
-        _ if cmd.starts_with("shell:") => w.icon.eq_ignore_ascii_case(cmd) || crate::icons::window_app_id(w.hwnd).is_some_and(|i| cmd.ends_with(&i)),
+        _ if cmd.starts_with("shell:") => w.icon.eq_ignore_ascii_case(cmd) || crate::icons::app_id(w.hwnd).is_some_and(|i| cmd.ends_with(&i)),
         _ => cmd.rsplit(['\\', '/']).next().is_some_and(|f| f.eq_ignore_ascii_case(exe)),
     }
 }
@@ -274,7 +274,7 @@ fn click(i: &Item) {
         Kind::Launcher => wm::send(Action::AppGrid),
         Kind::Tray => wm::send(Action::Tray),
         Kind::Settings => wm::send(Action::Settings),
-        Kind::Trash => { p::launch_with("shell:RecycleBinFolder", ""); }
+        Kind::Trash => p::launch_soon("shell:RecycleBinFolder"),
         Kind::Pin(a) if i.wins.is_empty() => {
             let c = a.command.clone();
             std::thread::spawn(move || {
@@ -589,7 +589,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
             }
             if res.middle_clicked() {
                 if let Kind::Pin(a) = &it.kind {
-                    p::launch_with(&a.command, "");
+                    p::launch_soon(&a.command);
                 }
             }
             if res.secondary_clicked() && !matches!(it.kind, Kind::Launcher | Kind::Settings | Kind::Tray) {
@@ -618,7 +618,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
                     let mut n = cfg.clone();
                     let x = n.pinned.remove(from - 1);
                     n.pinned.insert(to - 1, x);
-                    std::thread::spawn(move || shared::apply(&n));
+                    shared::apply_soon(n);
                 }
             }
         }
@@ -665,8 +665,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
         an.pass = Some(pass);
         p::click_through(hwnd, pass);
     }
-    if hwnd != 0 && !pass && hover && ctx.input(|i| i.pointer.latest_pos()).is_none() {
-        p::tell_pointer(hwnd);
+    if hwnd != 0 && !pass && hover && ctx.input(|i| i.pointer.latest_pos()).is_none() && p::tell_pointer(hwnd) {
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
     let seats = an.seats.iter().any(|s| !s.p.still((s.real && s.grows) as u8 as f32) || !s.dots.still(s.lit())) || an.hold.is_none() && !an.off.still(0.0);
@@ -743,14 +742,14 @@ fn menu(ctx: &egui::Context, an: &mut Anim, cfg: &Config, list: &[Item], pos: &[
                         let mut n = cfg.clone();
                         match (k, &it.kind) {
                             (0, _) => it.wins.iter().for_each(|w| wm::send(Action::Close(w.hwnd))),
-                            (1, Kind::Pin(a)) => { p::launch_with(&a.command, ""); }
+                            (1, Kind::Pin(a)) => p::launch_soon(&a.command),
                             (2, Kind::Pin(a)) => n.pinned.retain(|x| x != a),
                             (3, _) if it.icon.starts_with("window:") => {} // nothing to start it with
                             (3, _) => n.pinned.push(PinnedApp { name: it.wins[0].exe.trim_end_matches(".exe").into(), command: it.icon.clone() }),
-                            _ => { p::launch_with("shell:RecycleBinFolder", ""); }
+                            _ => p::launch_soon("shell:RecycleBinFolder"),
                         }
                         if n != *cfg {
-                            std::thread::spawn(move || shared::apply(&n));
+                            shared::apply_soon(n);
                         }
                     }
                 }

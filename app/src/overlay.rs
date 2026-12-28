@@ -56,6 +56,7 @@ pub fn prepare(o: Ov) {
         match o {
             Ov::Apps => crate::apps::reset(),
             Ov::Tray => crate::tray::reset(),
+            Ov::Search | Ov::Run => crate::finder::look_around(),
             Ov::Mission { .. } => crate::wallpaper::forget(), // a slideshow changes it without a word
             _ => {}
         }
@@ -195,6 +196,10 @@ fn leave(ctx: &egui::Context, ui: &mut egui::Ui) {
             // it may have been opened again just now
             if s.ov.is_none() {
                 s.leaving = None;
+            }
+            drop(s);
+            if ov == Ov::Wall {
+                crate::wallpaper::drop_thumbs();
             }
             // Parked by the next picture. This empty one has to be seen first, or
             // Windows shows the rest of this overlay when the next one comes.

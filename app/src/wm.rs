@@ -273,7 +273,8 @@ fn run(a: Action) {
         Focus(w) => focus(w, &c),
         Launch(i) => {
             if let Some(l) = c.launchers.get(i) {
-                p::launch(&l.command);
+                let c = l.command.clone();
+                std::thread::spawn(move || p::launch(&c)); // UAC may ask first
             }
         }
         Volume(d) => {

@@ -268,7 +268,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     let far = (inner - area.height()).max(0.0);
     if let (Some(s), true) = (st.sel, ctx.input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::Tab))) {
         let y = HEAD + s as f32 * ROW + if s >= back { none + HEAD + 8.0 } else { 0.0 };
-        st.scroll = st.scroll.clamp(y + ROW - area.height(), y - HEAD);
+        st.scroll = st.scroll.max(y + ROW - area.height()).min(y - HEAD);
     }
     st.scroll = st.scroll.clamp(0.0, far);
     let scroll = motion::value(ctx, Id::new("trays"), st.scroll, Feel::Quick, age < 0.05);

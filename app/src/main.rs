@@ -112,6 +112,10 @@ struct Host {
     asked: bool,
     /// (pictures wanted, painted so far, the move)
     film: Option<(usize, usize, motion::Spring)>,
+    /// the main screen, in pixels, and its scale, when the windows were last placed
+    on: (platform::Rect, f32),
+    /// the main screen changed at that time
+    settle: Option<std::time::Instant>,
 }
 
 impl eframe::App for Host {
@@ -138,11 +142,12 @@ impl eframe::App for Host {
         PAINTS[4].fetch_add(1, Ordering::Relaxed);
         self.frames += 1;
         let cfg = shared::get().cfg.clone();
-        let ppp = ctx.pixels_per_point();
+        let ppp = platform::primary_scale();
         let m = platform::primary_monitor().0;
         let at = |x: i32, y: i32| pos2(x as f32 / ppp, y as f32 / ppp);
         let screen = vec2(m.w() as f32, m.h() as f32) / ppp;
         let bare = |t: &str| ViewportBuilder::default().with_title(t).with_decorations(false).with_transparent(true).with_taskbar(false).with_resizable(false).with_active(false).with_window_level(WindowLevel::AlwaysOnTop);
+        let (mut dock_at, mut notch_at) = (None, None);
         if cfg.dock_enabled {
             let s = dock::window_size(&cfg, screen);
             let pos = match cfg.dock_position.as_str() {
@@ -150,6 +155,7 @@ impl eframe::App for Host {
                 "right" => at(m.r, m.t) - vec2(s.x, 0.0),
                 _ => at(m.l, m.b) - vec2(0.0, s.y),
             };
+            dock_at = Some((pos, s));
             ctx.show_viewport_deferred(vid(DOCK_ID), bare("LaneKit Dock").with_position(pos).with_inner_size(s), |ctx, _| {
                 alive(ctx);
                 pace(ctx); // first, so the pointer it reads is not a picture old
@@ -168,6 +174,7 @@ impl eframe::App for Host {
                 "top_right" => screen.x - s.x,
                 _ => (screen.x - s.x) / 2.0,
             };
+            notch_at = Some((at(m.l, m.t) + vec2(x, 0.0), s));
             ctx.show_viewport_deferred(vid(NOTCH_ID), bare("LaneKit Notch").with_position(at(m.l, m.t) + vec2(x, 0.0)).with_inner_size(s).with_drag_and_drop(true), |ctx, _| {
                 alive(ctx);
                 notch::paint(ctx, false);
@@ -177,7 +184,28 @@ impl eframe::App for Host {
             gone(NOTCH_ID);
             fx::NOTCH.store(0, Ordering::Relaxed);
         }
+        // egui sends a place only when it differs from the last one it sent, but Windows
+        // moves windows by itself when a screen comes, goes or changes its size
+        // and tells them their new scale a little later: so place them once more after that.
+        if std::mem::replace(&mut self.on, (m, ppp)) != (m, ppp) && self.frames > 1 {
+            self.settle = Some(std::time::Instant::now());
+        }
+        let moved = self.settle.is_some();
+        if self.settle.is_some_and(|t| t.elapsed().as_millis() > 1500) {
+            self.settle = None;
+        } else if moved {
+            ctx.request_repaint_after(std::time::Duration::from_millis(400));
+        }
+        let place = |id: &str, at: egui::Pos2, s: egui::Vec2| {
+            if moved {
+                ctx.send_viewport_cmd_to(vid(id), egui::ViewportCommand::OuterPosition(at));
+                ctx.send_viewport_cmd_to(vid(id), egui::ViewportCommand::InnerSize(s));
+            }
+        };
+        if let Some((at, s)) = dock_at { place(DOCK_ID, at, s) }
+        if let Some((at, s)) = notch_at { place(NOTCH_ID, at, s) }
         let far = at(-30000, -30000);
+        if !fx::placed() { place(OVERLAY_ID, far, screen + vec2(0.0, 1.0 / ppp)) }
         ctx.show_viewport_deferred(vid(OVERLAY_ID), bare("LaneKit Overlay").with_position(far).with_inner_size(screen + vec2(0.0, 1.0 / ppp)), |ctx, _| {
             alive(ctx);
             overlay::paint(ctx, true);
@@ -488,7 +516,7 @@ fn main() -> eframe::Result<()> {
                 s.settings_focus = true;
             }
         }
-        Ok(Box::new(Host { shot, frames: 0, view, settings: settings::Settings::new(), asked: false, film: std::env::var("LANEKIT_FILM").ok().and_then(|v| v.parse().ok()).map(|n| (n, 0, Default::default())) }))
+        Ok(Box::new(Host { shot, frames: 0, view, settings: settings::Settings::new(), asked: false, film: std::env::var("LANEKIT_FILM").ok().and_then(|v| v.parse().ok()).map(|n| (n, 0, Default::default())), on: Default::default(), settle: None }))
     }))
 }
 
