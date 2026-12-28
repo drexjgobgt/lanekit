@@ -29,8 +29,10 @@ static WAY: Mutex<(Spring, f64)> = Mutex::new((Spring { x: 0.0, v: 0.0 }, 0.0));
 /// quickly, only the windows in Mission Control travel back at their own pace.
 pub fn feel(o: Ov, leaving: bool) -> Feel {
     match o {
-        _ if leaving && !matches!(o, Ov::Mission { .. }) => Feel::Quick,
         Ov::Switcher => Feel::Key, // half clear it lets the windows behind show through its pictures
+        // a key has been answered: what was chosen stands behind it
+        Ov::Search | Ov::Run | Ov::Clip | Ov::Tray if leaving => Feel::Key,
+        _ if leaving && !matches!(o, Ov::Mission { .. }) => Feel::Quick,
         Ov::Search | Ov::Run | Ov::Clip => Feel::Quick,
         _ => Feel::Normal,
     }
@@ -325,7 +327,8 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, grid: bool) {
     // without the wallpaper the real desktop stays in view, and the picture fades in over it
     let there = crate::wallpaper::current(ctx).is_some() as u8 as f32;
     let lit = motion::value(ctx, Id::new("wall-in"), there, Feel::Normal, !SHOWN.load(Ordering::SeqCst));
-    pa.rect_filled(scr, 0.0, Color32::BLACK.gamma_multiply(a * lit));
+    // round the shrinking desktop it is black from the start, or a second desktop would show there
+    pa.rect_filled(scr, 0.0, Color32::BLACK.gamma_multiply(if grid { a } else { (a * 25.0).min(1.0) } * lit));
     let k = scr.width() / p::primary_monitor().0.w().max(1) as f32; // screen pixels to points
     for w in &wins {
         if let std::collections::hash_map::Entry::Vacant(e) = m.tex.entry(w.hwnd) {
@@ -498,6 +501,9 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, grid: bool) {
                 pa.circle_filled(b.center(), 13.0, theme::RED);
                 theme::icon(&pa, b.center(), ic::CLOSE, 10.0, Color32::WHITE);
             }
+            // icon and name belong to windows that stand side by side: while they overlap on
+            // the way, a name would lie on somebody else's window
+            let a = ((a - 0.55) / 0.45).clamp(0.0, 1.0);
             let i = Rect::from_center_size(r.center_bottom() + vec2(0.0, 2.0), Vec2::splat(42.0));
             win_icon(ctx, &pa, i, &w.icon, &w.title, a * v);
             let name: String = w.title.chars().take(34).collect();
