@@ -1,5 +1,6 @@
 //! Snapping a window moves the real window, on the same spring as everything
-//! else. A second snap on the way only changes the goal.
+//! else. A second snap on the way only changes the goal. This is for windows that
+//! keep their size or stand on another monitor; the rest is `fx::travel`.
 
 use crate::motion::{self, Feel, Spring};
 use crate::platform::{self as p, Rect};
@@ -14,12 +15,17 @@ struct Move {
 }
 static MOVES: Mutex<Option<HashMap<isize, Move>>> = Mutex::new(None);
 
-fn four(r: Rect) -> [f32; 4] {
+pub fn four(r: Rect) -> [f32; 4] {
     [r.l, r.t, r.r, r.b].map(|v| v as f32)
 }
 fn rect(v: [f32; 4]) -> Rect {
     let [l, t, r, b] = v.map(|v| v.round() as i32);
     Rect { l, t, r, b }
+}
+
+/// Is it on its way, resized step by step?
+pub fn busy(w: isize) -> bool {
+    MOVES.lock().unwrap().as_ref().is_some_and(|m| m.contains_key(&w))
 }
 
 /// Where a window stands, or will stand once it has arrived.

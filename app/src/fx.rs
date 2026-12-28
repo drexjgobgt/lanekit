@@ -27,6 +27,9 @@ enum Kind {
     Pop(Rect),
     /// 0 grow, 1 fade, 2 slices
     Wall(u8),
+    /// a window on its way to another place and size: left, top, right, bottom in screen
+    /// pixels. `scale`: an app that ignores display scaling has a smaller picture.
+    Move { side: [Spring; 4], goal: [f32; 4], scale: f32 },
 }
 /// One picture; for the slide also where its desktop stands.
 struct Page {
@@ -34,6 +37,8 @@ struct Page {
     desk: usize,
     img: Option<Arc<ColorImage>>,
     tex: Option<TextureHandle>,
+    /// the plainest column and row, as shares of the picture (only for `Kind::Move`)
+    plain: [f32; 2],
 }
 struct Fx {
     kind: Kind,
@@ -52,7 +57,17 @@ struct Fx {
 }
 impl Fx {
     fn there(&self) -> bool {
-        self.start.is_some() && self.way.still(self.goal)
+        self.start.is_some()
+            && match &self.kind {
+                Kind::Move { side, goal, .. } => side.iter().zip(goal).all(|(s, g)| s.still(*g)),
+                _ => self.way.still(self.goal),
+            }
+    }
+}
+impl Fx {
+    /// a window's new picture is still coming up
+    fn kind_moves(&self) -> bool {
+        matches!(self.kind, Kind::Move { .. }) && self.pages.get(1).is_some_and(|p| p.at < 1.0)
     }
 }
 static FX: Mutex<Option<Fx>> = Mutex::new(None);
@@ -228,7 +243,21 @@ fn exclude(on: bool, c: &Config) {
 }
 
 fn page(at: f32, desk: usize, img: Arc<ColorImage>) -> Page {
-    Page { at, desk, img: Some(img), tex: None }
+    Page { at, desk, img: Some(img), tex: None, plain: [0.0; 2] }
+}
+/// The column and the row with the least in them, past the middle of a picture. A frame
+/// that is larger than its picture repeats these, so no icon turns into a stripe.
+fn plain(i: &ColorImage) -> [f32; 2] {
+    let [w, h] = i.size;
+    let busy = |a: Color32, b: Color32| a.r().abs_diff(b.r()) as u32 + a.g().abs_diff(b.g()) as u32 + a.b().abs_diff(b.b()) as u32;
+    let best = |n: usize, m: usize, px: &dyn Fn(usize, usize) -> Color32| {
+        let cost = |k: usize| (0..m.saturating_sub(3)).step_by(3).map(|j| busy(px(k, j), px(k, j + 3))).sum::<u32>();
+        (n * 45 / 100..n * 85 / 100).rev().step_by(2).min_by_key(|&k| cost(k)).map_or(0.5, |k| (k as f32 + 0.5) / n as f32)
+    };
+    [best(w, h, &|x, y| i.pixels[y * w + x]), best(h, w, &|y, x| i.pixels[y * w + x])]
+}
+fn window_page(img: ColorImage) -> Page {
+    Page { plain: plain(&img), ..page(0.0, 0, Arc::new(img)) }
 }
 fn begin(kind: Kind, img: Arc<ColorImage>, desk: usize, at: f32, feel: Feel) {
     let pages = vec![page(if kind == Kind::Slide { at } else { 0.0 }, desk, img)];
@@ -248,6 +277,10 @@ fn wait(ms: u64, f: impl Fn(&Fx) -> bool) {
 }
 /// First picture is on the parked window; bring it on screen.
 fn show(raise: bool) {
+    bring(raise);
+    p::dwm_flush();
+}
+fn bring(raise: bool) {
     wait(400, |f| f.frames >= 2);
     place(true);
     if raise {
@@ -258,7 +291,6 @@ fn show(raise: bool) {
             }
         }
     }
-    p::dwm_flush();
 }
 /// Set out for `goal`, from wherever the effect is and at the speed it has.
 fn head_for(goal: f32, add: Option<Page>) {
@@ -676,6 +708,136 @@ pub fn restore(w: isize, c: &Config, turn: impl FnMut(bool) -> bool) -> bool {
     }
 }
 
+/// Take a window to another place and size. An app may need several refreshes to draw
+/// itself at a new size, so it does that once, out of sight below the screen, while its
+/// picture moves; the new picture takes over on the way. `next` gives another goal when
+/// one came in. False: not possible here, nothing has happened.
+pub fn travel(w: isize, mut to: Rect, mut next: impl FnMut(Rect) -> Option<Rect>) -> bool {
+    let from = p::frame_rect(w);
+    let same = |a: Rect, b: Rect| (a.w() - b.w()).abs() < 3 && (a.h() - b.h()).abs() < 3;
+    // with a second monitor there may be no place out of sight
+    let can = motion::big() && OVERLAY.load(Ordering::Relaxed) != 0 && p::monitors().len() == 1;
+    if !can || same(from, to) || crate::shared::overlay_open() || !p::is_visible(w) || p::is_minimized(w) {
+        return false;
+    }
+    let Some(img) = p::snapshot(w) else { return false };
+    let scale = from.w() as f32 / img.size[0].max(1) as f32;
+    let still = plain(&img);
+    begin(Kind::Move { side: crate::glide::four(from).map(Spring::at), goal: crate::glide::four(from), scale }, Arc::new(img), 0, 0.0, Feel::Normal);
+    if let Some(p) = FX.lock().unwrap().as_mut().and_then(|f| f.pages.first_mut()) {
+        p.plain = still;
+    }
+    bring(true); // the window may go at once: the screen shows both changes or only the first
+    let far = p::primary_monitor().0.h() + 100;
+    let below = |r: Rect| Rect { t: r.t + far, b: r.b + far, ..r };
+    let last_place = |r: Rect| crate::guard::update(|g| g.parked = vec![(w, [r.l, r.t, r.r, r.b])]);
+    last_place(to);
+    p::no_transitions(w, true);
+    p::place_frame(w, below(from));
+    let head = |r: Rect| {
+        if let Some(Fx { kind: Kind::Move { side, goal, .. }, start, .. }) = FX.lock().unwrap().as_mut() {
+            *goal = crate::glide::four(r);
+            if start.is_none() {
+                // one refresh has gone into bringing the picture
+                side.iter_mut().zip(goal).for_each(|(s, g)| s.go(*g, Feel::Normal, 0.017));
+                *start = Some(Instant::now());
+            }
+        }
+        crate::pulse::repaint(crate::OVERLAY_ID);
+    };
+    loop {
+        head(to);
+        p::place_frame(w, below(to));
+        let got = p::frame_rect(w);
+        if !same(got, to) {
+            // it has a smallest or a fixed size
+            to = Rect { r: to.l + got.w(), b: to.t + got.h(), ..to };
+            head(to);
+        }
+        let asked = Instant::now();
+        let (mut last, mut due, mut fresh) = (None::<ColorImage>, Instant::now(), false);
+        let mut look = |late: u64| {
+            if fresh || Instant::now() < due {
+                return fresh;
+            }
+            if let Some(n) = p::snapshot(w) {
+                let calm = last.as_ref().is_some_and(|l| alike(l, &n) > 0.97);
+                if calm || asked.elapsed() > Duration::from_millis(late) {
+                    if let Some(f) = FX.lock().unwrap().as_mut() {
+                        if f.pages.len() > 1 {
+                            f.pages.remove(0);
+                        }
+                        f.pages.push(window_page(n));
+                    }
+                    crate::pulse::repaint(crate::OVERLAY_ID);
+                    fresh = true;
+                    return true;
+                }
+                last = Some(n);
+            }
+            due = Instant::now() + Duration::from_millis(12);
+            false
+        };
+        // a press goes to what lies below: then the window is wanted at once
+        let new = arrive(|| if !placed() { Some(None) } else if let Some(r) = next(to) { Some(Some(r)) } else { look(160); None });
+        match new {
+            Some(Some(r)) => {
+                to = r;
+                last_place(to);
+                continue;
+            }
+            Some(None) => {}
+            None => {
+                let t = Instant::now();
+                while placed() && !look(160) && t.elapsed() < Duration::from_millis(300) {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                wait(150, |f| f.pages.get(1).is_none_or(|p| p.at >= 1.0));
+            }
+        }
+        break;
+    }
+    p::place_frame(w, to);
+    crate::guard::update(|g| g.parked.clear());
+    if placed() {
+        p::dwm_flush();
+        p::dwm_flush();
+        if let Some(f) = FX.lock().unwrap().as_mut() {
+            f.fade = Some(Instant::now());
+        }
+        crate::pulse::repaint(crate::OVERLAY_ID);
+        std::thread::sleep(Duration::from_millis(FADE_MS + 18));
+    }
+    end();
+    p::no_transitions(w, false);
+    true
+}
+
+/// A window's picture in a frame of another size, as if the window itself had it. Nothing
+/// is stretched: the upper left stays as it is, the buttons keep to the right and the last
+/// line to the bottom. What a larger frame has too much repeats the picture's plainest part.
+fn paint_window(painter: &egui::Painter, tex: &TextureHandle, plain: [f32; 2], r: egui::Rect, size: egui::Vec2, tint: Color32) {
+    let ppp = painter.pixels_per_point();
+    // (from, to) on screen, and the share of the picture at both ends of the whole frame
+    let axis = |lo: f32, hi: f32, all: f32, end: f32, same: f32| {
+        let at = |v: f32| (v * ppp).round() / ppp;
+        let (room, cut) = (hi - lo, at(hi - end));
+        let own = at(lo + all - end).min(cut);
+        [(lo - 1.0, own, 0.0, room / all), (own, cut, same, same), (cut, hi + 1.0, 1.0 - room / all, 1.0)]
+    };
+    let cols = axis(r.left(), r.right(), size.x, (150.0f32).min(size.x * 0.3), plain[0]);
+    let rows = axis(r.top(), r.bottom(), size.y, (34.0f32).min(size.y * 0.2), plain[1]);
+    for (x0, x1, u0, u1) in cols {
+        for (y0, y1, v0, v1) in rows {
+            if x1 > x0 && y1 > y0 {
+                let part = egui::Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+                let uv = egui::Rect::from_min_max(pos2(u0, v0), pos2(u1, v1));
+                painter.with_clip_rect(part).add(egui::epaint::RectShape::filled(r, 6.0, tint).with_texture(tex.id(), uv));
+            }
+        }
+    }
+}
+
 /// Cover the screen with a transition from the current picture to `apply`'s result.
 pub fn wallpaper(mode: u8, c: &Config, apply: impl FnOnce()) {
     if OVERLAY.load(Ordering::Relaxed) == 0 || !motion::big() {
@@ -733,7 +895,18 @@ pub fn paint(ctx: &egui::Context, painter: &egui::Painter) -> bool {
     if let Some(s) = f.start {
         let dt = motion::step(&mut f.last, ctx.input(|i| i.time));
         // a window at 99 % of its size is a little blurred: no long wait there
-        match f.kind {
+        match &mut f.kind {
+            Kind::Move { side, goal, .. } => {
+                for (s, g) in side.iter_mut().zip(goal) {
+                    s.go(*g, f.feel, dt);
+                    if (s.x - *g).abs() < 0.5 && s.v.abs() < 60.0 {
+                        *s = Spring::at(*g);
+                    }
+                }
+                if let Some(p) = f.pages.get_mut(1) {
+                    p.at = (p.at + dt / 0.1).min(1.0);
+                }
+            }
             Kind::Genie { .. } => f.way.land_past(f.goal, f.from, 0.02, f.feel, dt),
             _ => f.way.land(f.goal, f.from, f.feel, dt),
         }
@@ -785,6 +958,19 @@ pub fn paint(ctx: &egui::Context, painter: &egui::Painter) -> bool {
                 }
                 painter.add(m);
             }
+            Kind::Move { side, scale, .. } => {
+                let o = p::primary_monitor().0;
+                let left = f.fade.map_or(1.0, |s| 1.0 - (s.elapsed().as_secs_f32() * 1000.0 / FADE_MS as f32).min(1.0));
+                let [l, t, r, b] = side.map(|s| s.x);
+                let r = egui::Rect::from_min_max(pos2(l - o.l as f32, t - o.t as f32) / ppp, pos2(r - o.l as f32, b - o.t as f32) / ppp);
+                painter.add(egui::epaint::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha((90.0 * left) as u8) }.as_shape(r, 8));
+                for (i, q) in f.pages.iter().enumerate() {
+                    if let Some(k) = &q.tex {
+                        let seen = if i == 0 { 1.0 } else { q.at };
+                        paint_window(painter, k, q.plain, r, k.size_vec2() * *scale / ppp, w.gamma_multiply(seen * left));
+                    }
+                }
+            }
             Kind::Pop(r) => {
                 let o = p::primary_monitor().0;
                 let r = egui::Rect::from_min_max(pos2((r.l - o.l) as f32, (r.t - o.t) as f32) / ppp, pos2((r.r - o.l) as f32, (r.b - o.t) as f32) / ppp);
@@ -827,7 +1013,7 @@ pub fn paint(ctx: &egui::Context, painter: &egui::Painter) -> bool {
             }
         }
     }
-    let moving = f.start.is_some() && !f.there() || f.frames < 4 || f.fade.is_some_and(|s| s.elapsed().as_millis() < 200);
+    let moving = f.start.is_some() && !f.there() || f.frames < 4 || f.kind_moves() || f.fade.is_some_and(|s| s.elapsed().as_millis() < 200);
     drop(g);
     if moving {
         ctx.request_repaint();

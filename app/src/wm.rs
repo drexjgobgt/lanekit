@@ -341,7 +341,10 @@ fn current_slot(hwnd: isize, area: Rect, c: &Config) -> Slot {
     if p::is_maximized(hwnd) {
         return Max;
     }
-    let fr = glide::frame(hwnd);
+    slot_at(glide::frame(hwnd), area, c)
+}
+fn slot_at(fr: Rect, area: Rect, c: &Config) -> Slot {
+    use Slot::*;
     [Left, Right, TopLeft, TopRight, BottomLeft, BottomRight, Max, Center].into_iter().find(|&s| fr.near(&slot_rect(area, s, c), 12)).unwrap_or(Other)
 }
 
@@ -379,8 +382,23 @@ fn next_slot(cur: Slot, a: Action, c: &Config) -> Option<Slot> {
 fn snap(w: isize, a: Action, c: &Config) {
     let area = snap_area(w, c);
     match next_slot(current_slot(w, area, c), a, c) {
-        Some(s) => glide::to(w, slot_rect(area, s, c)),
+        Some(s) => go(w, slot_rect(area, s, c), c),
         None => minimize(w, c),
+    }
+}
+
+/// Take a window to a new place and size. A new size is work for the app, so its
+/// picture moves and the app is asked once; a second snap on the way turns it.
+fn go(w: isize, to: Rect, c: &Config) {
+    let area = snap_area(w, c);
+    let next = |at: Rect| {
+        take_if(|a| match a {
+            Action::SnapLeft | Action::SnapRight | Action::SnapUp | Action::SnapDown => next_slot(slot_at(at, area, c), a, c).map(|s| slot_rect(area, s, c)),
+            _ => None,
+        })
+    };
+    if glide::busy(w) || !fx::travel(w, to, next) {
+        glide::to(w, to);
     }
 }
 
@@ -389,13 +407,13 @@ fn cycle(w: isize, c: &Config) {
     let (_, work) = p::monitor_of(w);
     let area = snap_area(w, &Config { fullscreen_padding: true, ..c.clone() });
     if p::is_maximized(w) {
-        return glide::to(w, area);
+        return go(w, area, c);
     }
     let fr = glide::frame(w);
     if fr.near(&area, 12) && area != work {
-        glide::to(w, centered(area, 0.72));
+        go(w, centered(area, 0.72), c);
     } else if fr.near(&centered(area, 0.72), 12) {
-        glide::to(w, centered(area, 0.5));
+        go(w, centered(area, 0.5), c);
     } else {
         p::maximize(w);
     }

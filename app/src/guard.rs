@@ -11,6 +11,8 @@ use std::sync::Mutex;
 #[serde(default)]
 pub struct Recovery {
     pub hidden: Vec<isize>,
+    /// Windows that wait below the screen while their picture moves, and where they go.
+    pub parked: Vec<(isize, [i32; 4])>,
     /// The taskbar state before LaneKit hid it.
     pub taskbar: Option<u32>,
 }
@@ -42,6 +44,18 @@ pub fn recover() -> usize {
             p::show_no_activate(w);
             n += 1;
         }
+    }
+    for (w, [l, t, r, b]) in r.parked {
+        let to = p::Rect { l, t, r, b };
+        // the app may still be busy with its last move: ask until it stands there
+        for _ in 0..20 {
+            if !p::is_window(w) || p::frame_rect(w).near(&to, 3) {
+                break;
+            }
+            p::place_frame(w, to);
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+        n += 1;
     }
     if let Some(s) = r.taskbar {
         p::taskbar_show(s);
