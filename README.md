@@ -47,6 +47,13 @@
 > [!TIP]
 > LaneKit speaks **English** and **Indonesian**. Switch in Settings, no restart needed.
 
+### Coming in the next version
+
+- **Pictures in Search and the Notch**: ten that come along, your own, or the wallpaper of your desktop, with opacity and more to set.
+- **Snapping without a stutter**: the window glides while its app draws the new size once.
+- **Wallpaper picker**: the chosen picture fills the screen, and the row has no end.
+- **Fixes**: panels no longer flash white when they first open, and one click on the arrow in the Dock no longer closes the list and opens it again.
+
 ### New in 0.8.2
 
 - **Updates**: LaneKit tells you about a new version and installs it in one press, or by itself if you allow it.
@@ -197,7 +204,7 @@ Measured from outside the app on an Intel i5-1235U laptop with a 60 Hz screen, o
 | Repeated frames in Dock, Control Center, Mission Control and desktop slides | 0 |
 | Desktop slide, time between frames | 16.7 ms median, 20.3 ms worst |
 | Processor use at rest | 0.5 to 0.7 % of one core |
-| Private memory at rest | 64 MB |
+| Private memory at rest | 72 MB |
 | Size of the program | 11 MB, plus 25 MB of pictures |
 
 Every animation uses one of three springs, follows your input, and can be turned round halfway without a jump. Set **Animations** to *Off* and nothing moves.
