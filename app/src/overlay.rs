@@ -704,11 +704,13 @@ fn switcher(ctx: &egui::Context, ui: &mut egui::Ui) {
     for q in &cells {
         pa.rect_filled(grow(*q), CornerRadius::same(10), alpha(c.shell_card, a));
     }
-    let glide = |i: u8, to: f32| motion::value(ctx, Id::new(("sw", i)), to, Feel::Quick, fresh);
-    let on = cells[sel];
-    let on = Rect::from_min_max(pos2(glide(0, on.left()), glide(1, on.top())), pos2(glide(2, on.right()), glide(3, on.bottom())));
-    pa.rect(grow(on), CornerRadius::same(10), alpha(c.raised, a), Stroke::new(2.0_f32, alpha(c.accent, a)), egui::StrokeKind::Inside);
-    for ((w, cell), shape) in list.iter().zip(&cells).zip(&shapes) {
+    for (i, ((w, cell), shape)) in list.iter().zip(&cells).zip(&shapes).enumerate() {
+        // the chosen window is clear at once, by its light and its name; the last one goes out
+        let lit = motion::value(ctx, Id::new(("lit", w.hwnd)), (i == sel) as u8 as f32, Feel::Key, fresh);
+        let light = 0.7 + 0.3 * lit;
+        if lit > 0.0 {
+            pa.rect(grow(*cell), CornerRadius::same(10), alpha(c.raised, a * lit), Stroke::new(2.5_f32, alpha(c.accent, a * lit)), egui::StrokeKind::Inside);
+        }
         let q = grow(*cell);
         let space = Rect::from_min_max(q.min + Vec2::splat(PAD), q.max - vec2(PAD, PAD + LINE));
         let high = space.height();
@@ -721,15 +723,13 @@ fn switcher(ctx: &egui::Context, ui: &mut egui::Ui) {
         }
         if let Some(t) = t {
             let r = Rect::from_center_size(space.center(), *shape * (space.width() / shape.x).min(high / shape.y));
-            theme::image(&pa, r, t.id(), 6.0, Color32::WHITE.gamma_multiply(a * seen), UV);
+            theme::image(&pa, r, t.id(), 6.0, alpha(theme::mix(c.shell_card, Color32::WHITE, light), a * seen), UV);
             let s = (high * 0.2).clamp(14.0, 34.0);
             win_icon(ctx, &pa, Rect::from_min_size(space.left_bottom() + vec2(4.0, -4.0 - s), Vec2::splat(s)), &w.icon, &w.title, a * seen);
         }
-        // the title lights up as the marker arrives, so the two always say the same
-        let near = on.intersect(*cell);
-        let near = if near.is_positive() { near.area() / cell.area() } else { 0.0 };
-        theme::text(&pa, pos2(q.center().x, q.bottom() - (PAD + LINE) / 2.0), Align2::CENTER_CENTER, &w.title, semi(12.0), alpha(theme::mix(c.sub, c.text, near), a), space.width());
+        theme::text(&pa, pos2(q.center().x, q.bottom() - (PAD + LINE) / 2.0), Align2::CENTER_CENTER, &w.title, semi(12.0), alpha(if i == sel { c.text } else { c.sub }, a), space.width());
     }
+
 }
 
 // --------------------------------------------------------------- cheat sheet

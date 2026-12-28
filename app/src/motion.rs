@@ -1,6 +1,6 @@
 //! Motion that can be interrupted. A spring keeps its speed when its goal
 //! changes half way, so nothing stops dead or jumps. Everything that moves in
-//! LaneKit uses one of three springs; only the Dock is allowed to bounce.
+//! LaneKit uses one of four springs; only the Dock is allowed to bounce.
 
 use crate::config::Config;
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
@@ -13,6 +13,8 @@ static PACE: AtomicU32 = AtomicU32::new(0x3F80_0000);
 /// The whole family.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Feel {
+    /// follows a key that is pressed again and again: the marker in Alt+Tab
+    Key,
     /// answers a key or the pointer: lists, markers, switches
     Quick,
     /// something comes, goes, or changes size
@@ -23,7 +25,7 @@ pub enum Feel {
 impl Feel {
     /// Seconds of one swing; 95 % of the way takes three quarters of it.
     pub fn response(self) -> f32 {
-        let s: f32 = match self { Feel::Quick => 0.18, Feel::Normal => 0.28, Feel::Big => 0.44 };
+        let s: f32 = match self { Feel::Key => 0.11, Feel::Quick => 0.18, Feel::Normal => 0.28, Feel::Big => 0.44 };
         s * f32::from_bits(PACE.load(Ordering::Relaxed))
     }
 }
