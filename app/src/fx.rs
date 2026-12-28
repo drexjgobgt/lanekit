@@ -5,7 +5,7 @@
 use crate::config::Config;
 use crate::motion::{self, Feel, Spring};
 use crate::platform::{self as p, Rect};
-use crate::theme::{ease_io, UV};
+use crate::theme::UV;
 use egui::{pos2, Color32, ColorImage, Mesh, TextureHandle, TextureOptions};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
@@ -253,8 +253,10 @@ fn show(raise: bool) {
 /// Set out for `goal`, from wherever the effect is and at the speed it has.
 fn head_for(goal: f32, add: Option<Page>) {
     if let Some(f) = FX.lock().unwrap().as_mut() {
+        if add.is_some() {
+            f.frames = 0; // the first picture has been painted, a new one has not
+        }
         f.pages.extend(add);
-        f.frames = 0;
     }
     crate::pulse::repaint(crate::OVERLAY_ID);
     wait(300, |f| f.pages.iter().all(|p| p.img.is_none()) && f.frames >= if f.start.is_some() { 1 } else { 2 }); // textures uploaded
@@ -344,7 +346,7 @@ fn slot_of(w: isize) -> Rect {
 /// other way; it then flows back from where it is. Returns true when the window
 /// ended up open.
 fn genie(w: isize, open: bool, img: Arc<ColorImage>, frame: Rect, c: &Config, turn: impl FnMut(bool) -> bool) -> bool {
-    begin(Kind::Genie { from: frame, to: slot_of(w), fluid: c.app_animation == "fluid" }, img.clone(), 0, open as u8 as f32, Feel::Big);
+    begin(Kind::Genie { from: frame, to: slot_of(w), fluid: c.app_animation == "fluid" }, img.clone(), 0, if open { 0.94 } else { 0.0 }, Feel::Big);
     show(false);
     p::no_transitions(w, true);
     if !open {
@@ -640,8 +642,9 @@ pub fn genie_point(from: Rect, to: Rect, t: f32, u: f32, v: f32, fluid: bool) ->
         let k = t;
         return (lerp(lerp(fl, fr, u), lerp(tl, tr, u), k), lerp(lerp(ft, fb, v), lerp(tt, tb, v), k));
     }
-    let pinch = ease_io((t / 0.45).min(1.0));
-    let drop = ease_io(((t - 0.18) / 0.82).max(0.0));
+    // the spring already starts and stops softly: more easing here means waiting, then rushing
+    let pinch = 1.0 - (1.0 - (t / 0.5).min(1.0)).powi(2);
+    let drop = ((t - 0.08) / 0.92).max(0.0).powf(1.6);
     let y = lerp(lerp(ft, fb, v), lerp(tt, tb, v), drop);
     let s = ((y - ft) / (tt - ft).abs().max(1.0)).clamp(0.0, 1.0);
     let k = (s * s * (3.0 - 2.0 * s) * pinch).max(drop.powi(4));
@@ -691,7 +694,7 @@ pub fn paint(ctx: &egui::Context, painter: &egui::Painter) -> bool {
                 let mut m = Mesh::with_texture(ta.id());
                 let rows = if *fluid { 1 } else { 40 };
                 let left = f.fade.map_or(1.0, |s| 1.0 - (s.elapsed().as_secs_f32() * 1000.0 / FADE_MS as f32).min(1.0));
-                let fade = w.gamma_multiply(left * if t > 0.85 { (1.0 - t) / 0.15 } else { 1.0 });
+                let fade = w.gamma_multiply(left * ((0.97 - t) / 0.14).clamp(0.0, 1.0));
                 for i in 0..=rows {
                     let v = i as f32 / rows as f32;
                     for u in [0.0, 1.0] {

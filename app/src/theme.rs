@@ -322,11 +322,6 @@ pub fn warm(ctx: &egui::Context) {
 
 // ------------------------------------------------------------- draw helpers
 
-pub fn ease_io(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
-}
-
 pub fn icon(p: &Painter, at: Pos2, glyph: &str, size: f32, c: Color32) {
     p.text(at, Align2::CENTER_CENTER, glyph, icon_font(size), c);
 }
