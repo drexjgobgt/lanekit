@@ -47,7 +47,7 @@
 > [!TIP]
 > LaneKit speaks **English** and **Indonesian**. Switch in Settings, no restart needed.
 
-### Coming in the next version
+### New in 0.8.3
 
 - **Pictures in Search and the Notch**: ten that come along, your own, or the wallpaper of your desktop, with opacity and more to set.
 - **Snapping without a stutter**: the window glides while its app draws the new size once.
