@@ -67,6 +67,8 @@ pub struct Desktops {
     pub sticky: HashSet<isize>,
     focus: HashMap<usize, isize>,
     seen: HashMap<isize, (String, String)>,
+    /// the icons know about these windows
+    pictured: HashSet<isize>,
     started: bool,
     full: HashMap<isize, (isize, Rect)>,
 }
@@ -97,7 +99,7 @@ impl std::ops::DerefMut for Guard {
 }
 fn ws() -> Guard {
     let mut g = WS.lock().unwrap_or_else(|e| e.into_inner());
-    g.get_or_insert_with(|| Desktops { current: 0, count: 4, last: 0, owner: HashMap::new(), hidden: vec![], sticky: HashSet::new(), focus: HashMap::new(), seen: HashMap::new(), started: false, full: HashMap::new() });
+    g.get_or_insert_with(|| Desktops { current: 0, count: 4, last: 0, owner: HashMap::new(), hidden: vec![], sticky: HashSet::new(), focus: HashMap::new(), seen: HashMap::new(), pictured: HashSet::new(), started: false, full: HashMap::new() });
     Guard(g)
 }
 
@@ -478,6 +480,7 @@ pub fn refresh() -> Vec<Win> {
         d.hidden.retain(|h| alive.contains(h));
         d.sticky.retain(|h| alive.contains(h));
         d.seen.retain(|h, _| alive.contains(h));
+        d.pictured.retain(|h| alive.contains(h));
         for h in all {
             let ours = d.hidden.contains(&h);
             if !ours && !p::is_app_window(h, false) {
@@ -486,11 +489,29 @@ pub fn refresh() -> Vec<Win> {
             if !d.seen.contains_key(&h) {
                 let path = p::exe_path(h);
                 let exe = path.rsplit('\\').next().unwrap_or("").to_lowercase();
-                let icon = if exe == "applicationframehost.exe" { crate::icons::window_app_id(h).map(|i| format!("shell:AppsFolder\\{i}")).unwrap_or(path) } else { path };
-                d.seen.insert(h, (exe.clone(), icon));
                 if d.started {
-                    fresh.push((h, exe));
+                    fresh.push((h, exe.clone()));
                 }
+                d.seen.insert(h, (exe, path));
+            }
+            // Windows may not say yet, or never, which program it is: then the window has to do
+            if d.seen[&h].1.is_empty() || d.seen[&h].1.starts_with("window:") {
+                let path = p::exe_path(h);
+                let exe = path.rsplit('\\').next().unwrap_or("").to_lowercase();
+                let new = if path.is_empty() { (exe, format!("window:{h}")) } else { (exe, path) };
+                if d.seen[&h] != new {
+                    d.seen.insert(h, new);
+                    d.pictured.remove(&h);
+                }
+            }
+            // Store apps share one host, and say who they are a little after they show
+            if d.seen[&h].1.to_lowercase().ends_with("\\applicationframehost.exe") {
+                if let (Some(i), Some(s)) = (crate::icons::window_app_id(h), d.seen.get_mut(&h)) {
+                    s.1 = format!("shell:AppsFolder\\{i}");
+                }
+            }
+            if d.pictured.insert(h) {
+                crate::icons::window(&d.seen[&h].1, h);
             }
             let (exe, icon) = d.seen[&h].clone();
             if c.ignored_apps.iter().any(|i| i.eq_ignore_ascii_case(&exe)) {

@@ -4,22 +4,50 @@
 use egui::{Color32, ColorImage, TextureHandle};
 use std::collections::HashMap;
 use std::sync::{mpsc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::core::{GUID, HSTRING};
 use windows::Win32::Foundation::{HWND, PROPERTYKEY, SIZE};
 use windows::Win32::Graphics::Gdi::{DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HBITMAP};
-use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, HICON, ICONINFO};
 
-/// Every picture in use, and when it was last drawn.
-static CACHE: Mutex<Option<HashMap<String, (Option<TextureHandle>, Instant)>>> = Mutex::new(None);
+struct Slot {
+    tex: Option<TextureHandle>,
+    /// last drawn
+    used: Instant,
+    /// Windows had no real picture: how often we asked, and when to ask again
+    tries: usize,
+    again: Option<Instant>,
+}
+/// Every picture in use.
+static CACHE: Mutex<Option<HashMap<String, Slot>>> = Mutex::new(None);
+/// Seconds between two attempts. Right after the start, or while an app updates itself,
+/// Windows may not have the picture yet.
+const AGAIN: [u64; 5] = [1, 3, 10, 40, 180];
+/// The newest window of each program: what the taskbar shows when the file has no picture.
+static WINDOWS: Mutex<Option<HashMap<String, isize>>> = Mutex::new(None);
 static TX: OnceLock<Mutex<mpsc::Sender<(egui::Context, String)>>> = OnceLock::new();
 
 pub fn com() {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+}
+
+/// Ask Windows for icons in here. Some of the parts that draw them (those of the .msc tools
+/// for one) only answer a thread of this kind. It must not stay one while it waits: its
+/// hidden window would hold up every message that goes to all programs.
+fn asking<T>(f: impl FnOnce() -> T) -> T {
+    unsafe {
+        let ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let r = f();
+        if ok {
+            CoUninitialize();
+        }
+        r
     }
 }
 
@@ -30,11 +58,18 @@ pub fn get(ctx: &egui::Context, key: &str) -> Option<TextureHandle> {
     }
     let mut g = CACHE.lock().unwrap();
     let m = g.get_or_insert_with(HashMap::new);
-    if let Some(t) = m.get_mut(key) {
-        t.1 = Instant::now();
-        return t.0.clone();
+    let now = Instant::now();
+    let s = m.entry(key.to_string()).or_insert(Slot { tex: None, used: now, tries: 0, again: Some(now) });
+    s.used = now;
+    let old = s.tex.clone();
+    match s.again {
+        Some(t) if t <= now => s.again = None, // on its way
+        Some(t) => {
+            ctx.request_repaint_after(t - now);
+            return old;
+        }
+        None => return old,
     }
-    m.insert(key.to_string(), (None, Instant::now()));
     drop(g);
     let tx = TX.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<(egui::Context, String)>();
@@ -42,15 +77,21 @@ pub fn get(ctx: &egui::Context, key: &str) -> Option<TextureHandle> {
         for _ in 0..3 {
             let rx = rx.clone();
             std::thread::Builder::new().name("icons".into()).spawn(move || {
-            com();
             loop {
                 let Ok((ctx, key)) = rx.lock().unwrap().recv() else { break };
-                if let Some(img) = picture(&key) {
-                    let t = ctx.load_texture(format!("icon:{key}"), img, crate::theme::SMOOTH);
-                    CACHE.lock().unwrap().as_mut().unwrap().insert(key, (Some(t), Instant::now()));
-                    for v in crate::surfaces() {
-                        ctx.request_repaint_of(v);
+                let (img, sure) = asking(|| picture(&key));
+                let t = img.map(|i| ctx.load_texture(format!("icon:{key}"), i, crate::theme::SMOOTH));
+                let mut g = CACHE.lock().unwrap();
+                if let Some(s) = g.as_mut().and_then(|m| m.get_mut(&key)) {
+                    s.tex = t.or(s.tex.take());
+                    if !sure && s.again.is_none() {
+                        s.again = AGAIN.get(s.tries).map(|n| Instant::now() + Duration::from_secs(*n));
+                        s.tries += 1;
                     }
+                }
+                drop(g);
+                for v in crate::surfaces() {
+                    ctx.request_repaint_of(v);
                 }
             }
             }).unwrap();
@@ -58,7 +99,20 @@ pub fn get(ctx: &egui::Context, key: &str) -> Option<TextureHandle> {
         Mutex::new(tx)
     });
     let _ = tx.lock().unwrap().send((ctx.clone(), key.to_string()));
-    None
+    old
+}
+
+/// A new window of the program `key`. Its own picture may help where the file has none.
+pub fn window(key: &str, hwnd: isize) {
+    if key.is_empty() {
+        return;
+    }
+    WINDOWS.lock().unwrap().get_or_insert_with(HashMap::new).insert(key.to_string(), hwnd);
+    if let Some(s) = CACHE.lock().unwrap().as_mut().and_then(|m| m.get_mut(key)) {
+        if s.tries > 0 || host(key) {
+            (s.tries, s.again) = (0, Some(Instant::now()));
+        }
+    }
 }
 
 /// Pixels of a finished picture. The largest an icon is drawn is 108.
@@ -70,7 +124,7 @@ pub fn trim(keep: &[String]) {
     let mut g = CACHE.lock().unwrap();
     if let Some(m) = g.as_mut().filter(|m| m.len() > keep.len()) {
         let n = m.len();
-        m.retain(|k, v| v.1.elapsed().as_secs() < 12 || keep.contains(k));
+        m.retain(|k, v| v.used.elapsed().as_secs() < 12 || keep.contains(k));
         let gone = n - m.len();
         drop(g);
         if gone > 20 {
@@ -82,12 +136,138 @@ pub fn trim(keep: &[String]) {
     }
 }
 
-/// An app's picture in LaneKit's size.
-fn picture(key: &str) -> Option<ColorImage> {
-    let i = load(key, 256)?;
+/// An app's picture in LaneKit's size, and whether it is really its own.
+fn picture(key: &str) -> (Option<ColorImage>, bool) {
+    if let Some(h) = key.strip_prefix("window:") {
+        let i = h.parse().ok().and_then(of_window);
+        let sure = i.is_some();
+        return (i, sure);
+    }
+    let key = &place(key);
+    let hwnd = WINDOWS.lock().unwrap().as_ref().and_then(|m| m.get(key)).copied();
+    // the window knows better than a file that runs many different programs
+    if let Some(i) = hwnd.filter(|_| host(key)).and_then(of_window) {
+        return (Some(i), true);
+    }
+    if let Some(i) = of_file(key) {
+        return (Some(i), true);
+    }
+    let own = elsewhere(key).iter().find_map(|k| of_file(k)).or_else(|| hwnd.and_then(of_window));
+    let sure = own.is_some();
+    // the plain sheet of Windows is still better than nothing
+    (own.or_else(|| load(key, 256).map(even)), sure)
+}
+/// The picture of a file or an entry of the app list, unless it is one of the blank ones.
+fn of_file(key: &str) -> Option<ColorImage> {
+    let i = load(key, 256).filter(|i| !blank(i))?;
     // An old program only has small pictures. Windows then draws a thin frame with
     // the small one in the middle; take the small one and set it on a plate.
     if framed(&i) { load(key, 48).map(plated) } else { Some(even(i)) }
+}
+/// Nothing in it, or what Windows draws for a file without a picture: the empty window
+/// of a program, the white sheet of an unknown file.
+fn blank(i: &ColorImage) -> bool {
+    static PLAIN: OnceLock<Vec<ColorImage>> = OnceLock::new();
+    let plain = PLAIN.get_or_init(|| {
+        let none = std::env::temp_dir().join("lanekit.no-such-kind");
+        let _ = std::fs::write(&none, "");
+        let v = ["%SystemRoot%\\System32\\svchost.exe", &none.to_string_lossy()].iter().filter_map(|k| load(k, 256)).collect();
+        let _ = std::fs::remove_file(none);
+        v
+    });
+    !i.pixels.iter().any(|c| c.a() > 24) || plain.iter().any(|p| p.size == i.size && p.pixels == i.pixels)
+}
+/// Programs that run other people's apps: the file's picture says nothing about the app.
+fn host(key: &str) -> bool {
+    let f = key.rsplit('\\').next().unwrap_or(key).to_lowercase();
+    ["java.exe", "javaw.exe", "python.exe", "pythonw.exe", "electron.exe", "nw.exe", "mshta.exe", "autohotkey.exe", "autohotkey64.exe", "autohotkeyu64.exe", "applicationframehost.exe"].contains(&f.as_str())
+}
+/// Tools are listed by their bare name; Windows wants to know where they are.
+fn place(key: &str) -> String {
+    // two pages of the old Control Panel: their files only show a gear
+    match key {
+        "ncpa.cpl" => return "shell:::{7007ACC7-3202-11D1-AAD2-00805FC1270E}".into(),
+        "appwiz.cpl" => return "shell:::{7B81BE6A-CE2B-4676-A29E-EB907A5126C5}".into(),
+        _ => {}
+    }
+    if !key.contains(['\\', '/', ':']) {
+        for dir in ["%SystemRoot%\\System32\\", "%SystemRoot%\\"] {
+            let full = crate::platform::expand_env(&format!("{dir}{key}"));
+            if std::path::Path::new(&full).exists() {
+                return full;
+            }
+        }
+    }
+    key.to_string()
+}
+/// Other places that may have the picture of `key`.
+fn elsewhere(key: &str) -> Vec<String> {
+    let mut v = vec![];
+    let file = if key.starts_with("shell:") { property(key, "System.Link.TargetParsingPath").unwrap_or_default() } else { key.to_string() };
+    if !file.contains('\\') {
+        return v;
+    }
+    // a Store app: the picture belongs to its entry in the app list
+    if let Some(f) = crate::tray::family(&file) {
+        let start = format!("shell:appsfolder\\{f}!");
+        v.extend(crate::shared::get().apps.iter().filter(|a| a.target.to_lowercase().starts_with(&start)).map(|a| a.target.clone()));
+    }
+    if file != key {
+        v.push(file.clone());
+    }
+    v.extend(newer(std::path::Path::new(&file)));
+    // a picture that lies beside the program
+    let p = std::path::Path::new(&file);
+    if let (Some(dir), Some(name)) = (p.parent(), p.file_stem()) {
+        for d in [dir.to_path_buf(), dir.join("bin"), dir.join("resources")] {
+            v.push(d.join(name).with_extension("ico").to_string_lossy().into_owned());
+        }
+    }
+    v.retain(|f| f.starts_with("shell:") || std::path::Path::new(f).exists());
+    v
+}
+/// An app that updates itself has a folder per version ("app-1.2", "version-ab12"), and its
+/// shortcut may still lead to one that is gone. The newest folder beside it has the program.
+fn newer(file: &std::path::Path) -> Option<String> {
+    let (name, dir) = (file.file_name()?, file.parent()?);
+    if file.exists() || !dir.file_name()?.to_string_lossy().contains(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let all = std::fs::read_dir(dir.parent()?).ok()?;
+    all.flatten().map(|d| d.path().join(name)).filter(|f| f.exists()).max_by_key(|f| f.metadata().and_then(|m| m.modified()).ok()).map(|f| f.to_string_lossy().into_owned())
+}
+fn property(key: &str, name: &str) -> Option<String> {
+    unsafe {
+        let i: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(key), None).ok()?;
+        let mut k = PROPERTYKEY::default();
+        PropertiesSystem::PSGetPropertyKeyFromName(&HSTRING::from(name), &mut k).ok()?;
+        let p = i.GetString(&k).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const _));
+        s
+    }
+}
+/// The picture a window carries, the one the taskbar shows.
+fn of_window(hwnd: isize) -> Option<ColorImage> {
+    let icon = crate::platform::window_icon(hwnd)?;
+    unsafe {
+        let mut n = ICONINFO::default();
+        GetIconInfo(HICON(icon as *mut _), &mut n).ok()?;
+        let (c, m) = (bitmap(n.hbmColor), bitmap(n.hbmMask));
+        let _ = (DeleteObject(n.hbmColor.into()), DeleteObject(n.hbmMask.into()));
+        let mut c = c?;
+        let solid = c.pixels.iter().all(|p| p.a() == 255);
+        for (i, p) in c.pixels.iter_mut().enumerate() {
+            let [r, g, b, a] = p.to_array();
+            // old icons say with a second picture what is see-through
+            let out = solid && m.as_ref().is_some_and(|m| m.size == [n.xHotspot as usize * 2, n.yHotspot as usize * 2] && m.pixels.get(i).is_some_and(|q| q.r() > 127));
+            *p = if out { Color32::TRANSPARENT } else { Color32::from_rgba_unmultiplied(r, g, b, a) };
+        }
+        if blank(&c) {
+            return None;
+        }
+        Some(if c.size[0] <= 48 { plated(c) } else { even(c) })
+    }
 }
 /// A line around the edge and nothing right behind it.
 fn framed(i: &ColorImage) -> bool {
@@ -223,6 +403,74 @@ mod tests {
             println!("{} {w}x{h} framed {}", a.name, framed(&i));
             for y in [0, 1, 2, 3, 4, 5, 8, 20, 40] { println!("  row {y}: {} over 24, {} over 0", (0..w).filter(|x| i.pixels[y * w + x].a() > 24).count(), (0..w).filter(|x| i.pixels[y * w + x].a() > 0).count()); }
         }
+    }
+    /// cargo test --release all_icons -- --ignored --nocapture: the picture of every app on this PC, on one sheet
+    #[test]
+    #[ignore]
+    fn all_icons() {
+        com();
+        crate::shared::init(crate::config::Config::default());
+        shared_apps();
+        let mut keys: Vec<(String, String)> = installed().into_iter().map(|a| (a.target, a.name)).collect();
+        for path in crate::platform::tray_programs().iter().map(|s| crate::tray::full_path(s)).chain(crate::platform::processes(|_| true).into_iter().map(|p| p.1)) {
+            if !keys.iter().any(|k| k.0.eq_ignore_ascii_case(&path)) {
+                let name = path.rsplit('\\').next().unwrap_or("").to_string();
+                keys.push((path, format!("* {name}")));
+            }
+        }
+        let hash = |i: &ColorImage| i.pixels.iter().fold(7u64, |h, c| h.wrapping_mul(31).wrapping_add(u32::from_le_bytes(c.to_array()) as u64));
+        let mut seen: HashMap<u64, Vec<usize>> = HashMap::new();
+        let (cols, cell) = (20, SIDE / 2);
+        let start = Instant::now();
+        let mut sheet = image::RgbaImage::from_pixel((cols * cell) as u32, (keys.len().div_ceil(cols) * cell) as u32, image::Rgba([90, 100, 115, 255]));
+        for (n, (key, name)) in keys.iter().enumerate() {
+            let (Some(p), sure) = std::thread::scope(|s| s.spawn(|| asking(|| picture(key))).join().unwrap()) else { println!("NONE {n} {name} | {key}"); continue };
+            if !sure { println!("BLANK {n} {name} | {key}") }
+            let some = p.pixels.iter().filter(|c| c.a() > 24).count();
+            if some < SIDE * SIDE / 40 { println!("EMPTY {n} {name} | {key}") }
+            seen.entry(hash(&p)).or_default().push(n);
+            for y in 0..p.size[1] / 2 { for x in 0..p.size[0] / 2 {
+                let c = p.pixels[y * 2 * p.size[0] + x * 2];
+                let q = sheet.get_pixel_mut((n % cols * cell + x) as u32, (n / cols * cell + y) as u32);
+                for k in 0..3 { q.0[k] = (c.to_array()[k] as u32 + q.0[k] as u32 * (255 - c.a() as u32) / 255).min(255) as u8 }
+            } }
+        }
+        for v in seen.values().filter(|v| v.len() > 2) { println!("SAME {}", v.iter().map(|n| format!("{n} {}", keys[*n].1)).collect::<Vec<_>>().join(", ")) }
+        println!("{} pictures in {} ms", keys.len(), start.elapsed().as_millis());
+        sheet.save(std::env::temp_dir().join("lanekit-ikon.png")).unwrap();
+    }
+    /// cargo test --release window_pictures -- --ignored --nocapture: what the open windows carry themselves
+    #[test]
+    #[ignore]
+    fn window_pictures() {
+        for h in crate::platform::all_top_windows().into_iter().filter(|h| crate::platform::is_app_window(*h, false)) {
+            let i = asking(|| of_window(h));
+            println!("WIN {} | {:?} {} | id {:?}", crate::platform::exe_path(h).rsplit('\\').next().unwrap_or(""), i.as_ref().map(|i| i.size), i.is_some_and(|i| i.pixels[SIDE * SIDE / 2 + SIDE / 2].a() > 0), window_app_id(h));
+        }
+        for a in installed().iter().filter(|a| a.target.contains("_crx_")) { println!("WEB {} {}", a.name, a.target) }
+    }
+    fn shared_apps() {
+        crate::shared::get().apps = std::sync::Arc::new(installed());
+    }
+    #[test]
+    fn tools_and_moved_versions_are_found() {
+        com();
+        assert!(place("devmgmt.msc").to_lowercase().ends_with("\\system32\\devmgmt.msc"));
+        assert_eq!(place("shell:startup"), "shell:startup");
+        let d = std::env::temp_dir().join("lanekit-versions");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("app-2.0")).unwrap();
+        std::fs::write(d.join("app-2.0/a.exe"), "").unwrap();
+        assert!(newer(&d.join("app-1.0/a.exe")).unwrap().ends_with("app-2.0\\a.exe"));
+        assert_eq!((newer(&d.join("app-2.0/a.exe")), newer(&d.join("app-1.0/b.exe")), newer(&d.join("old/a.exe"))), (None, None, None));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test]
+    fn the_blank_pictures_of_windows_are_known() {
+        com();
+        assert!(blank(&load("%SystemRoot%\\System32\\svchost.exe", 256).unwrap()));
+        assert!(!blank(&load("%SystemRoot%\\explorer.exe", 256).unwrap()));
+        assert!(blank(&ColorImage::new([8, 8], Color32::TRANSPARENT)));
     }
     #[test]
     fn square_plates_get_round_corners_and_round_ones_keep_theirs() {

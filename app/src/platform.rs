@@ -539,6 +539,24 @@ mod ext {
         on != 0
     }
 
+    /// The picture a window carries, the largest first. It stays the window's own.
+    pub fn window_icon(hwnd: isize) -> Option<isize> {
+        unsafe {
+            for (msg, n) in [(true, 1), (false, -14), (true, 2), (true, 0), (false, -34)] {
+                let mut r = 0;
+                if !msg {
+                    r = GetClassLongPtrW(h(hwnd), n);
+                } else if SendMessageTimeoutW(h(hwnd), WM_GETICON, n as usize, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &mut r) == 0 {
+                    r = 0;
+                }
+                if r != 0 {
+                    return Some(r as isize);
+                }
+            }
+        }
+        None
+    }
+
     pub fn exe_path(hwnd: isize) -> String {
         unsafe {
             let ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, window_pid(hwnd));

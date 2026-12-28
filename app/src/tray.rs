@@ -27,7 +27,7 @@ static LIST: Mutex<Option<Arc<Vec<Prog>>>> = Mutex::new(None);
 pub static ARROW: Mutex<p::Rect> = Mutex::new(p::Rect { l: 0, t: 0, r: 0, b: 0 });
 
 /// Known folders that Windows writes as an id.
-fn full_path(s: &str) -> String {
+pub fn full_path(s: &str) -> String {
     let env = |n: &str| std::env::var(n).unwrap_or_default();
     for (id, to) in [
         ("{6D809377-6AF0-444B-8957-A3773F02200E}", env("ProgramW6432")),
@@ -51,7 +51,7 @@ fn is_app(path: &str) -> bool {
     !file.is_empty() && file != "lanekit.exe" && (!l.starts_with(&format!("{win}\\")) || file == "securityhealthsystray.exe")
 }
 /// The package of a Store app, from its folder: `Name_1.2.0_x64__key` is `Name_key`.
-fn family(path: &str) -> Option<String> {
+pub fn family(path: &str) -> Option<String> {
     let l = path.to_lowercase();
     let dir = l.split("\\windowsapps\\").nth(1)?.split('\\').next()?;
     let (name, key) = (dir.split('_').next()?, dir.rsplit('_').next()?);

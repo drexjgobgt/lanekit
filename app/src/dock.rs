@@ -725,6 +725,7 @@ fn menu(ctx: &egui::Context, an: &mut Anim, cfg: &Config, list: &[Item], pos: &[
                             (0, _) => it.wins.iter().for_each(|w| wm::send(Action::Close(w.hwnd))),
                             (1, Kind::Pin(a)) => { p::launch_with(&a.command, ""); }
                             (2, Kind::Pin(a)) => n.pinned.retain(|x| x != a),
+                            (3, _) if it.icon.starts_with("window:") => {} // nothing to start it with
                             (3, _) => n.pinned.push(PinnedApp { name: it.wins[0].exe.trim_end_matches(".exe").into(), command: it.icon.clone() }),
                             _ => { p::launch_with("shell:RecycleBinFolder", ""); }
                         }
