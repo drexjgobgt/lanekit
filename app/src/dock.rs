@@ -15,6 +15,9 @@ use std::sync::Mutex;
 
 /// Space between icon slots, relative to the icon size (55.5 / 40 in the clips).
 const PITCH: f32 = 1.3875;
+/// Bar beyond the first and last icon, and the room of a divider, relative to the icon size.
+const PAD: f32 = 0.275;
+const SPLIT: f32 = 0.36;
 const EDGE: f32 = 9.0;
 const RADIUS: f32 = 20.0;
 const LABEL: f32 = 44.0;
@@ -44,6 +47,99 @@ pub struct Item {
 pub fn zoom(d: f32) -> f32 {
     const R: f32 = 0.93;
     if d >= R { 0.0 } else { 1.0 - (d / R).powi(2) }
+}
+
+/// A place in the Dock. An app that has gone keeps its place until it has closed.
+#[derive(Clone)]
+struct Seat {
+    id: u64,
+    item: Item,
+    /// 0 not there, 1 full size
+    p: Spring,
+    /// when it came; it waits a moment for its picture, then grows
+    at: f64,
+    grows: bool,
+    /// one of `items()`; false for an app that has gone
+    real: bool,
+}
+
+/// Give every item its seat, in the order of `list`. Those that have gone stay
+/// behind the neighbour they had.
+fn seat(mut old: Vec<Seat>, list: &[Item], now: f64, next: &mut u64) -> Vec<Seat> {
+    old.retain(|s| s.real || !s.p.still(0.0));
+    let same = |s: &Seat, i: &Item| std::mem::discriminant(&s.item.kind) == std::mem::discriminant(&i.kind) && s.item.icon == i.icon;
+    let ids: Vec<u64> = old.iter().map(|s| s.id).collect();
+    let mut used = vec![false; old.len()];
+    let mut out: Vec<Seat> = vec![];
+    for (i, it) in list.iter().enumerate() {
+        let find = |real: bool| (0..old.len()).find(|k| !used[*k] && old[*k].real == real && same(&old[*k], it));
+        // Icons are sorted by window, so an app that is opened again may belong
+        // elsewhere: then it grows there, and the old place goes on closing.
+        let fits = |g: &usize| list.iter().enumerate().filter_map(|(j, o)| Some((j, old.iter().position(|s| s.real && same(s, o))?))).all(|(j, k)| (j < i) == (k < *g));
+        let k = find(true).or_else(|| find(false).filter(fits));
+        out.push(match k {
+            Some(k) => {
+                used[k] = true;
+                Seat { item: it.clone(), real: true, ..old[k].clone() }
+            }
+            None => {
+                *next += 1;
+                Seat { id: *next, item: it.clone(), p: Spring::at(0.0), at: now, grows: false, real: true }
+            }
+        });
+    }
+    for (k, s) in old.into_iter().enumerate().filter(|x| !used[x.0]) {
+        let at = if k == 0 { 0 } else { out.iter().position(|o| o.id == ids[k - 1]).map_or(0, |p| p + 1) };
+        out.insert(at, Seat { real: false, ..s });
+    }
+    out
+}
+
+/// How much of each seat is there, and of the divider before it. The running
+/// apps share one divider, whichever of them is first.
+fn parts(seats: &[Seat]) -> Vec<(f32, f32)> {
+    let p = |s: &Seat| s.p.x.clamp(0.0, 1.0);
+    let run = |s: &Seat| s.item.kind == Kind::Run;
+    let first = seats.iter().position(run);
+    let most = seats.iter().filter(|s| run(s)).map(p).fold(0.0, f32::max);
+    seats.iter().enumerate().map(|(k, s)| (p(s), if run(s) { if first == Some(k) { most } else { 0.0 } } else { s.item.split as u8 as f32 })).collect()
+}
+
+/// The Dock at rest, in the middle of `len`: the centre of every seat and the
+/// length of the bar.
+fn lay(parts: &[(f32, f32)], size: f32, len: f32) -> (Vec<f32>, f32) {
+    let (pitch, pad, split) = (size * PITCH, size * PAD, size * SPLIT);
+    let base = 2.0 * pad + parts.iter().map(|q| q.0 * pitch + q.1 * split).sum::<f32>() - (pitch - size);
+    let mut x = (len - base) / 2.0 + pad;
+    let centers = parts.iter().map(|(p, gap)| {
+        x += gap * split;
+        let c = x + size / 2.0 - (1.0 - p) * pitch / 2.0;
+        x += p * pitch;
+        c
+    }).collect();
+    (centers, base)
+}
+
+/// The Dock magnified by up to `more` around `along`.
+struct Swell {
+    sizes: Vec<f32>,
+    pos: Vec<f32>,
+    grow: f32,
+    /// how much of `grow` goes to the side before the pointer
+    pivot: f32,
+}
+fn swell(centers: &[f32], parts: &[(f32, f32)], along: Option<f32>, size: f32, more: f32) -> Swell {
+    let pitch = size * PITCH;
+    let sizes: Vec<f32> = centers.iter().zip(parts).map(|(k, q)| q.0 * (size + more * along.map_or(0.0, |a| zoom((a - k).abs() / pitch)))).collect();
+    // neighbours make room on both sides, so the icon under the pointer stays put
+    let extra: Vec<f32> = sizes.iter().zip(parts).map(|(s, q)| s - q.0 * size).collect();
+    let pivot = along.map_or(0.0, |a| (0..extra.len()).map(|i| extra[i] * ((a - centers[i]) / (parts[i].0 * pitch).max(0.01) + 0.5).clamp(0.0, 1.0)).sum());
+    let mut acc = -pivot;
+    let pos = centers.iter().zip(&extra).map(|(k, e)| {
+        acc += e;
+        k + acc - e / 2.0
+    }).collect();
+    Swell { sizes, pos, grow: extra.iter().sum(), pivot }
 }
 
 /// Height of a hopping icon `t` seconds after the click, as a share of the first
@@ -196,7 +292,18 @@ struct Anim {
     /// apps being opened, by icon
     bounce: HashMap<String, Launch>,
     drag: Option<usize>,
+    seats: Vec<Seat>,
+    /// the last seat id given out
+    ids: u64,
+    /// what the seats were made for; when it changes nothing moves
+    look: Look,
+    /// how far the Dock is from the middle of the screen
+    off: Spring,
+    /// the seat under the pointer and where its centre has to stay
+    hold: Option<(u64, f32)>,
 }
+/// length of the screen, icon size, position, pins, switches that add or remove icons
+type Look = (u32, u32, String, Vec<PinnedApp>, [bool; 3]);
 static AN: Mutex<Option<Anim>> = Mutex::new(None);
 
 /// `demo` puts the pointer over an icon and skips everything that touches the desktop.
@@ -216,13 +323,14 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     let size = cfg.icon_size as f32;
     let max = if cfg.magnification { (cfg.magnified_size as f32).max(size) } else { size };
     let pitch = size * PITCH;
-    let pad = size * 0.275;
+    let pad = size * PAD;
     let height = size + 21.0;
     // ---- motion
     let now = ctx.input(|i| i.time);
     let dt = motion::step(&mut an.last, now);
     let show = show || demo.is_some();
     let up = show as u8 as f32;
+    let hidden = an.shown.x < 0.02;
     if live {
         // a small push at the start, so it answers at once; a small bounce on
         // the way in, none on the way out
@@ -238,19 +346,48 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     let out = an.shown.x;
     // ---- layout along the Dock
     let len = if side { scr.height() } else { scr.width() };
-    let split = size * 0.36;
-    let total = |extra: f32| 2.0 * pad + list.len() as f32 * pitch - (pitch - size) + list.iter().filter(|i| i.split).count() as f32 * split + extra;
-    let base_len = total(0.0);
-    let start = (len - base_len) / 2.0 + pad;
-    let mut centers = vec![];
-    let mut x = start;
-    for i in &list {
-        if i.split {
-            x += split;
-        }
-        centers.push(x + size / 2.0);
-        x += pitch;
+    let split = size * SPLIT;
+    let look = (len as u32, cfg.icon_size, cfg.dock_position.clone(), cfg.pinned.clone(), [cfg.show_running, cfg.show_trash, cfg.dock_all_desktops]);
+    let changed = look != an.look;
+    an.look = look;
+    let jump = !live || hidden || changed;
+    let menu_id = an.menu.and_then(|m| an.seats.iter().filter(|s| s.real).nth(m)).map(|s| s.id);
+    an.seats = seat(std::mem::take(&mut an.seats), &list, now, &mut an.ids);
+    if jump {
+        an.seats.retain(|s| s.real);
     }
+    for s in &mut an.seats {
+        if s.real && !s.grows {
+            const WAIT: f64 = 0.15;
+            let left = WAIT - (now - s.at);
+            s.grows = overlay::icon_ready(ctx, &s.item.icon) || jump || left <= 0.0;
+            if !s.grows {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+            }
+        }
+        let goal = (s.real && s.grows) as u8 as f32;
+        if jump { s.p = Spring::at(goal) } else { s.p.go(goal, Feel::Normal, dt) }
+    }
+    // the seat of every item in `list`
+    let real: Vec<usize> = (0..an.seats.len()).filter(|k| an.seats[*k].real).collect();
+    an.menu = menu_id.and_then(|m| real.iter().position(|k| an.seats[*k].id == m));
+    let parts = parts(&an.seats);
+    let (mut centers, base_len) = lay(&parts, size, len);
+    // the icon under the pointer stays where it is; without a pointer the Dock
+    // goes back to the middle
+    if !live || hidden {
+        an.off = Spring::at(0.0);
+    } else if let Some((id, at)) = an.hold {
+        if let Some(k) = an.seats.iter().position(|s| s.id == id).filter(|_| !changed) {
+            an.off = Spring::at(at - centers[k]);
+        }
+    } else {
+        an.off.go(0.0, Feel::Normal, dt);
+    }
+    let room = ((len - base_len) / 2.0 - EDGE - (max - size)).max(0.0);
+    an.off.x = an.off.x.clamp(-room, room);
+    centers.iter_mut().for_each(|k| *k += an.off.x);
+    let start = (len - base_len) / 2.0 + pad + an.off.x;
     // asked from Windows: a click-through window gets no pointer events
     let ptr = live.then(|| {
         let (x, y) = p::cursor_pos();
@@ -267,16 +404,15 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     } else {
         an.mag = Spring::at(goal);
     }
-    let sizes: Vec<f32> = centers.iter().map(|k| size + (max - size) * along.map(|a| zoom((a - k).abs() / pitch)).unwrap_or(0.0) * an.mag.x).collect();
-    // neighbours make room on both sides, so the icon under the pointer stays put
-    let grow: f32 = sizes.iter().map(|s| s - size).sum();
-    let pivot = along.map(|a| centers.iter().zip(&sizes).map(|(k, s)| (s - size) * ((a - k) / pitch + 0.5).clamp(0.0, 1.0)).sum::<f32>()).unwrap_or(0.0);
-    let mut pos = vec![];
-    let mut acc = -pivot;
-    for (k, s) in centers.iter().zip(&sizes) {
-        pos.push(k + acc + (s - size) / 2.0);
-        acc += s - size;
-    }
+    let under = match an.menu {
+        Some(m) => real.get(m).copied(),
+        None => along.filter(|_| near).and_then(|a| {
+            let far = |k: &usize| (a - centers[*k]).abs() - parts[*k].0 * pitch / 2.0;
+            (0..centers.len()).min_by(|x, y| far(x).total_cmp(&far(y)))
+        }),
+    };
+    an.hold = under.filter(|_| live).map(|k| (an.seats[k].id, centers[k]));
+    let Swell { sizes, pos, grow, pivot } = swell(&centers, &parts, along, size, (max - size) * an.mag.x);
     let hide = (1.0 - out) * (height + EDGE + 6.0);
     // a rectangle from (along, away from the edge)
     let rect = |a: f32, l: f32, d: f32, t: f32| {
@@ -293,8 +429,10 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
         }
         theme::panel(&pa, bar, radius as u8, alpha(c.shell, 0.97), if c.dark { Color32::from_white_alpha(34) } else { c.border });
         let mut hovered = None;
-        for (i, it) in list.iter().enumerate() {
-            let s = sizes[i];
+        for (k, seat) in an.seats.iter().enumerate() {
+            let (it, i) = (&seat.item, real.iter().position(|r| *r == k));
+            let (s, (part, gap)) = (sizes[k], parts[k]);
+            let cell = s + (pitch - size) * part;
             let tile = s * 0.9;
             let mut lift = 0.0;
             if let Some(l) = an.bounce.get_mut(&it.icon) {
@@ -314,15 +452,16 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
                     None => { an.bounce.remove(&it.icon); }
                 }
             }
-            if it.split {
-                let q = pos[i] - s / 2.0 - (pitch - size) / 2.0 - split / 2.0;
-                pa.rect_filled(rect(q, 1.0, EDGE + height * 0.24, height * 0.52), 0.0, alpha(c.text, 0.17));
+            if gap > 0.0 {
+                let q = pos[k] - cell / 2.0 - gap * split / 2.0;
+                pa.rect_filled(rect(q, 1.0, EDGE + height * 0.24, height * 0.52), 0.0, alpha(c.text, 0.17 * gap));
             }
             // icons stand on one line and grow away from the edge
-            let r = rect(pos[i] - tile / 2.0, tile, EDGE + (height - size * 0.9) / 2.0 + 1.0 + lift, tile);
-            let slot = rect(pos[i] - s / 2.0 - (pitch - size) / 2.0, s + pitch - size, EDGE, height.max(s + 10.0));
-            let dim = if an.drag == Some(i) { 0.35 } else { 1.0 };
+            let r = rect(pos[k] - tile / 2.0, tile, EDGE + (height - size * 0.9) / 2.0 + 1.0 + lift, tile);
+            let slot = rect(pos[k] - cell / 2.0, cell, EDGE, height.max(s + 10.0));
+            let dim = if i.is_some() && an.drag == i { 0.35 } else { 1.0 };
             match &it.kind {
+                _ if s < 0.5 => {} // not there yet, or gone
                 Kind::Launcher => {
                     theme::art(&pa, r, "aplikasi", 1.0);
                 }
@@ -339,16 +478,17 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
                 let mini = it.wins.iter().filter(|w| !here || w.desktop == cur).all(|w| w.minimized);
                 let col = match (here, mini) { (true, false) => theme::GREEN, (true, true) => theme::hex(0xFFD60A), (false, false) => theme::hex(0x4DA3FF), (false, true) => theme::hex(0xA78BFA) };
                 let n = it.wins.len().min(3);
-                for k in 0..n {
-                    let o = (k as f32 - (n - 1) as f32 / 2.0) * 6.0;
-                    let q = rect(pos[i] + o - 2.0, 4.0, EDGE + 3.5, 4.0);
+                for d in 0..n {
+                    let o = (d as f32 - (n - 1) as f32 / 2.0) * 6.0 * part;
+                    let q = rect(pos[k] + o - 2.0, 4.0, EDGE + 3.5, 4.0);
                     let active = it.wins.iter().any(|w| w.hwnd == fg);
-                    pa.circle_filled(q.center(), if active { 2.4 } else { 1.9 }, col);
+                    pa.circle_filled(q.center(), if active { 2.4 } else { 1.9 } * part, col);
                 }
             }
+            let Some(i) = i else { continue };
             let ppp = ctx.pixels_per_point();
             let o = ctx.input(|i| i.viewport().inner_rect).map(|r| r.min.to_vec2()).unwrap_or_default();
-            let rest = rect(centers[i] - size * 0.45, size * 0.9, EDGE + 11.0 + hide, size * 0.9).translate(o);
+            let rest = rect(centers[k] - size * 0.45, size * 0.9, EDGE + 11.0 + hide, size * 0.9).translate(o);
             let at = p::Rect { l: (rest.left() * ppp) as i32, t: (rest.top() * ppp) as i32, r: (rest.right() * ppp) as i32, b: (rest.bottom() * ppp) as i32 };
             if live && it.kind == Kind::Tray {
                 *crate::tray::ARROW.lock().unwrap() = at;
@@ -363,7 +503,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
             if !live {
                 continue;
             }
-            let res = ui.interact(slot, Id::new(("dock", i)), Sense::click_and_drag());
+            let res = ui.interact(slot, Id::new(("dock", seat.id)), Sense::click_and_drag());
             if res.contains_pointer() {
                 hovered = Some((i, r));
             }
@@ -390,8 +530,9 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
         }
         if let (Some(from), Some(a)) = (an.drag, along) {
             let pins = cfg.pinned.len();
-            let to = centers.iter().enumerate().skip(1).take(pins).min_by(|x, y| (x.1 - a).abs().total_cmp(&(y.1 - a).abs())).map(|x| x.0).unwrap_or(from);
-            let q = rect(pos[to] + if to > from { sizes[to] / 2.0 + 4.0 } else { -sizes[to] / 2.0 - 6.0 }, 2.5, EDGE + 10.0, height - 20.0);
+            let to = real.iter().map(|k| centers[*k]).enumerate().skip(1).take(pins).min_by(|x, y| (x.1 - a).abs().total_cmp(&(y.1 - a).abs())).map(|x| x.0).unwrap_or(from);
+            let k = real[to];
+            let q = rect(pos[k] + if to > from { sizes[k] / 2.0 + 4.0 } else { -sizes[k] / 2.0 - 6.0 }, 2.5, EDGE + 10.0, height - 20.0);
             if to != from {
                 pa.rect_filled(q, 1.0, c.accent);
             }
@@ -415,6 +556,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
         }
     });
     if live {
+        let pos: Vec<f32> = real.iter().map(|k| pos[*k]).collect();
         menu(ctx, an, &cfg, &list, &pos, bar, side);
     }
     // ---- tell the pulse where the Dock is
@@ -450,7 +592,8 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
         p::tell_pointer(hwnd);
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
-    let moving = !an.turn.still(turned) || !an.shown.still(up) || !an.mag.still(goal);
+    let seats = an.seats.iter().any(|s| !s.p.still((s.real && s.grows) as u8 as f32)) || an.hold.is_none() && !an.off.still(0.0);
+    let moving = seats || !an.turn.still(turned) || !an.shown.still(up) || !an.mag.still(goal);
     if moving || an.drag.is_some() {
         ctx.request_repaint();
     } else if hover || an.mag.x > 0.0 || menu_open {
@@ -570,6 +713,97 @@ mod tests {
             // no jump anywhere, the start and the end included
             assert!(v[0] == Some(0.0) && v.windows(2).all(|w| (w[0].unwrap_or(0.0) - w[1].unwrap_or(0.0)).abs() < 0.011), "{seen:?}");
         }
+    }
+
+    #[test]
+    fn all_there_is_the_plain_layout() {
+        let q = [(1.0, 0.0), (1.0, 1.0), (1.0, 0.0), (1.0, 1.0), (1.0, 1.0)];
+        for size in [32.0_f32, 40.0, 57.0] {
+            let (pitch, pad, split) = (size * 1.3875, size * 0.275, size * 0.36);
+            let base = 2.0 * pad + 5.0 * pitch - (pitch - size) + 3.0 * split;
+            let (c, l) = lay(&q, size, 1536.0);
+            assert!((l - base).abs() < 0.001, "{l} {base}");
+            let mut x = (1536.0 - base) / 2.0 + pad;
+            for (k, (_, gap)) in c.iter().zip(q) {
+                x += gap * split;
+                assert!((k - x - size / 2.0).abs() < 0.001);
+                x += pitch;
+            }
+        }
+    }
+
+    #[test]
+    fn not_there_takes_no_room() {
+        let (a, l) = lay(&[(1.0, 0.0), (1.0, 1.0), (0.0, 0.0), (1.0, 1.0)], 40.0, 1536.0);
+        let (b, m) = lay(&[(1.0, 0.0), (1.0, 1.0), (1.0, 1.0)], 40.0, 1536.0);
+        assert_eq!(l, m);
+        assert_eq!([a[0], a[1], a[3]], [b[0], b[1], b[2]]);
+    }
+
+    #[test]
+    fn the_held_icon_stays_while_a_neighbour_grows() {
+        for (h, n) in [(1, 2), (2, 1)] {
+            for lean in [-24.0, 0.0, 9.0, 24.0] {
+                let mut first = None;
+                for step in 0..=20 {
+                    let mut q = [(1.0, 0.0); 4];
+                    q[n] = (step as f32 / 20.0, step as f32 / 20.0);
+                    let (mut c, _) = lay(&q, 40.0, 1536.0);
+                    let off = 700.0 - c[h];
+                    c.iter_mut().for_each(|k| *k += off);
+                    let w = swell(&c, &q, Some(700.0 + lean), 40.0, 24.0);
+                    // magnified too: neither its place nor its size changes
+                    let (p, s) = *first.get_or_insert((w.pos[h], w.sizes[h]));
+                    assert!((w.pos[h] - p).abs() < 0.01 && (w.sizes[h] - s).abs() < 0.01, "{h} {lean} {step}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn seats_outlive_their_apps() {
+        let cfg = Config::default();
+        let of = |w: &[Win]| items(&cfg, w, 0);
+        let run = |v: &[Seat]| v.iter().filter(|s| s.item.kind == Kind::Run).map(|s| (s.item.name.clone(), s.real, s.p.x)).collect::<Vec<_>>();
+        let full = |mut v: Vec<Seat>| { v.iter_mut().for_each(|s| s.p = Spring::at(1.0)); v };
+        let (a, b, c) = (win(3, "a.exe", 0), win(5, "b.exe", 0), win(7, "c.exe", 0));
+        let mut n = 0;
+        let v = full(seat(vec![], &of(&[a.clone(), b, c.clone()]), 0.0, &mut n));
+        // the one in the middle goes and keeps its place
+        let mut v = seat(v, &of(&[a.clone(), c.clone()]), 1.0, &mut n);
+        assert_eq!(run(&v), [("w3".into(), true, 1.0), ("w5".into(), false, 1.0), ("w7".into(), true, 1.0)]);
+        let ghost = v.iter_mut().find(|s| !s.real).unwrap();
+        ghost.p.x = 0.4;
+        let id = ghost.id;
+        // back at the same place: it turns round
+        let same = seat(v.clone(), &of(&[a.clone(), win(6, "b.exe", 0), c.clone()]), 1.1, &mut n);
+        assert_eq!(run(&same), [("w3".into(), true, 1.0), ("w6".into(), true, 0.4), ("w7".into(), true, 1.0)]);
+        assert!(same.iter().any(|s| s.id == id));
+        // back at another place: it does not jump there
+        let other = seat(v.clone(), &of(&[a.clone(), c.clone(), win(9, "b.exe", 0)]), 1.1, &mut n);
+        assert_eq!(run(&other), [("w3".into(), true, 1.0), ("w5".into(), false, 0.4), ("w7".into(), true, 1.0), ("w9".into(), true, 0.0)]);
+        // closed: dropped
+        v.iter_mut().filter(|s| !s.real).for_each(|s| s.p = Spring::at(0.0));
+        assert_eq!(run(&seat(v, &of(&[a, c]), 1.2, &mut n)).len(), 2);
+        // the first window of a pin changes nothing
+        let v = full(seat(vec![], &of(&[]), 0.0, &mut n));
+        let w = seat(v.clone(), &of(&[win(1, "chrome.exe", 0)]), 1.0, &mut n);
+        assert!(v.len() == w.len() && v.iter().zip(&w).all(|(a, b)| a.id == b.id && b.p.still(1.0)));
+    }
+
+    #[test]
+    fn running_apps_share_one_divider() {
+        let cfg = Config::default();
+        let mut n = 0;
+        let mut v = seat(vec![], &items(&cfg, &[win(5, "b.exe", 0)], 0), 0.0, &mut n);
+        v.iter_mut().for_each(|s| s.p = Spring::at(1.0));
+        let before = lay(&parts(&v), 40.0, 1536.0).1;
+        // a new first one takes the divider over, without a jump
+        let v = seat(v, &items(&cfg, &[win(3, "a.exe", 0), win(5, "b.exe", 0)], 0), 1.0, &mut n);
+        assert_eq!(lay(&parts(&v), 40.0, 1536.0).1, before);
+        // and the last ones keep it while they go
+        let v = seat(v, &items(&cfg, &[], 0), 1.0, &mut n);
+        assert_eq!(lay(&parts(&v), 40.0, 1536.0).1, before);
     }
 
     fn win(h: isize, exe: &str, d: usize) -> Win {

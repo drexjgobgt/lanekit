@@ -202,6 +202,12 @@ pub fn win_icon(ctx: &egui::Context, pa: &Painter, r: Rect, key: &str, name: &st
     }
 }
 
+/// Would `win_icon` draw the real picture now? Asking starts loading it.
+pub fn icon_ready(ctx: &egui::Context, key: &str) -> bool {
+    let generic = shared::get().cfg.generic_icons || key.starts_with('@');
+    generic && crate::dock::generic(key).is_some() || icons::get(ctx, key).is_some()
+}
+
 // ---------------------------------------------------------- mission control
 
 /// Fit window pictures into `area` without overlap, as large as possible.

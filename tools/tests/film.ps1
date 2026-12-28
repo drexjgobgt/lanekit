@@ -1,5 +1,5 @@
 # Films the lower part of the real screen at 60 pictures a second while the Dock is used, for the
-# blind comparison. The dot in the corner turns at every mark. About 40 s.
+# blind comparison. The dot in the corner turns at every mark. About 45 s.
 param([string]$Exe, [string]$Out, [string]$Pic, [int]$Takes = 1)
 if (Get-Process snapylane, lanekit -ErrorAction SilentlyContinue) { 'STOP another LaneKit or SnapyLane is running'; return }
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -28,5 +28,8 @@ try {
     Film "come$k" 5 @(300, 1100, 2200) @("flip;p:$($m[2][0]),700,$($m[2][0]),1079,180", "flip;p:$($m[2][0]),1040,$($m[4][0]),1040,700", "flip;p:$($m[4][0]),1040,$($m[4][0] + 60),700,160"); Start-Sleep -Milliseconds 700
     # a click on an app whose window belongs to another program
     [W]::Move($m[4][0], 1079); Start-Sleep -Milliseconds 700; [W]::Move($m[4][0], $m[4][1]); Start-Sleep -Milliseconds 500
-    Film "click$k" 9.5 @(, 300) @(, "flip;c:$($m[4][0] + 5),$($m[4][1])"); Get-Process lkapp -ErrorAction SilentlyContinue | Stop-Process -Force; [W]::Move(960, 500); Start-Sleep -Milliseconds 1200 }
+    Film "click$k" 9.5 @(, 300) @(, "flip;c:$($m[4][0] + 5),$($m[4][1])"); 
+    # the app closes while the pointer still rests on the Dock, then the pointer leaves
+    Start-Process cmd '/c ping -n 4 127.0.0.1 >nul & taskkill /im lkapp.exe' -WindowStyle Hidden
+    Film "shut$k" 7 @(300, 4200) @("flip;m:$($m[4][0] + 5),$($m[4][1])", "p:$($m[4][0] + 5),$($m[4][1]),$($m[4][0] + 60),700,160"); Get-Process lkapp -ErrorAction SilentlyContinue | Stop-Process -Force; [W]::Move(960, 500); Start-Sleep -Milliseconds 1200 }
 } catch { "$_" } finally { Get-Process lkapp -ErrorAction SilentlyContinue | Stop-Process -Force; [G]::Drop([G]::Mark); [G]::Drop($back); Finish }
