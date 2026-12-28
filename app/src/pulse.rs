@@ -584,18 +584,19 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
     let show = decide(&s.notch, tn, &want, hide, dwell);
     notch_changed |= show != s.notch.show;
     s.notch.show = show;
-    // panel: open on hover when asked to, close on a click elsewhere
+    // panel: open on hover when asked to, and then close when the pointer leaves
     let mut panel_changed = false;
     if cfg.hover_expand && hover && !s.panel && show {
         s.panel = true;
         s.panel_at = Instant::now();
         panel_changed = true;
     }
-    if s.panel && s.panel_at.elapsed() > Duration::from_millis(350) && !inside(s.notch.live, x, y) && (cfg.hover_expand || p::key_down(1)) {
+    if cfg.hover_expand && s.panel && s.panel_at.elapsed() > Duration::from_millis(350) && !inside(s.notch.live, x, y) {
         s.panel = false;
         s.panel_at = Instant::now();
         panel_changed = true;
     }
+    hotkeys::watch_panel(s.panel); // also for those who only set the flag
     if s.hud.as_ref().is_some_and(|(h, t)| t.elapsed() > h.time() && !(hover && matches!(h, Hud::Note(_)))) {
         s.hud = None;
         panel_changed = true;
@@ -623,8 +624,25 @@ fn close_panel() {
         let mut s = shared::get();
         s.panel = false;
         s.panel_at = Instant::now();
+        hotkeys::watch_panel(false);
     }
     repaint(crate::NOTCH_ID);
+}
+
+/// Does a press close the panel? Not one on the Notch or what hangs below it, and
+/// not one from before the panel was opened: that may be the press that opened it.
+fn closes(live: Rect, (x, y): (i32, i32), when: Instant, opened: Instant) -> bool {
+    when >= opened && !inside(live, x, y)
+}
+/// The mouse hook heard a press while the panel was open.
+pub fn pressed(at: (i32, i32), when: Instant) {
+    let hit = {
+        let s = shared::get();
+        s.panel && closes(s.notch.live, at, when, s.panel_at)
+    };
+    if hit {
+        close_panel();
+    }
 }
 pub fn open_panel(notes: bool) {
     crate::control::fresh();
@@ -637,6 +655,7 @@ pub fn open_panel(notes: bool) {
             s.unseen = false;
         }
         s.panel_at = Instant::now();
+        hotkeys::watch_panel(s.panel);
     }
     repaint(crate::NOTCH_ID); // move first, ask Windows for the numbers after
     std::thread::spawn(|| {
@@ -920,6 +939,22 @@ mod tests {
         let mut t = Timing::default();
         assert!(decide(&bar(true, true), &mut t, &w("edge_hover", false, false, false), far, z));
         assert!(decide(&bar(true, false), &mut t, &w("edge_hover", false, false, false), far, z));
+    }
+
+    #[test]
+    fn a_press_beside_the_panel_closes_it() {
+        let live = Rect { l: 600, t: 0, r: 1300, b: 700 };
+        let ms = Duration::from_millis;
+        let before = Instant::now();
+        let opened = before + ms(1);
+        assert!(closes(live, (200, 500), opened + ms(1200), opened));
+        assert!(closes(live, (200, 500), opened + ms(1), opened)); // right after opening too
+        assert!(closes(live, (900, 700), opened + ms(1), opened)); // the first row below it
+        assert!(closes(live, (-1500, 300), opened + ms(1), opened)); // a monitor to the left
+        assert!(!closes(live, (900, 10), opened + ms(1200), opened)); // the bar
+        assert!(!closes(live, (600, 699), opened + ms(1200), opened)); // the last card
+        // the press that opened it, wherever it was
+        assert!(!closes(live, (200, 500), before, opened));
     }
 
     #[test]

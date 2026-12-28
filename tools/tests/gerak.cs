@@ -50,5 +50,6 @@ public class G{
  public static Form Back(string pic){var f=Back();f.Invoke((Action)(()=>{f.BackgroundImage=Image.FromFile(pic);f.BackgroundImageLayout=ImageLayout.Stretch;}));return f;}
  public static Form Back(){return Show("LK backdrop",Color.FromArgb(38,70,120),new Rectangle(4,0,1912,1078));}
  public static Form Dot(){var f=Show("LK dot",Color.Black,new Rectangle(1900,1060,16,16));f.Invoke((Action)(()=>{f.TopMost=true;}));return f;}public static void Flip(Form f){f.Invoke((Action)(()=>{f.BackColor=f.BackColor==Color.Black?Color.White:Color.Black;f.Refresh();}));}
+ public static int Hits;public static void Count(Form f){f.Invoke((Action)(()=>{f.MouseDown+=(s,e)=>Hits++;}));}
  public static void Drop(Form f){f.Invoke((Action)(()=>f.Dispose()));}
 }

@@ -1,7 +1,7 @@
 //! Global shortcuts. The "keys" thread owns the low-level keyboard hook and does
 //! nothing else, so Windows never has to wait for it. The "hooks" thread has the
-//! rest: the short lived mouse hook for Alt+drag, the window-event hook and the
-//! control window used by `lanekit --cmd`.
+//! rest: the short lived mouse hook for Alt+drag and for a press beside the open
+//! panel, the window-event hook and the control window used by `lanekit --cmd`.
 
 use crate::config::Config;
 use crate::wm::{self, Action};
@@ -126,6 +126,8 @@ static ALT_DRAG: AtomicBool = AtomicBool::new(false);
 pub static RECORDING: AtomicBool = AtomicBool::new(false);
 /// The keyboard hook has heard the Alt or Win key that is down now.
 static HEARD: AtomicBool = AtomicBool::new(false);
+/// The Control Center is open: hear every press, also one that is over in a moment.
+static PANEL: AtomicBool = AtomicBool::new(false);
 static KEYS: AtomicU32 = AtomicU32::new(0);
 static HOOKS: AtomicU32 = AtomicU32::new(0);
 
@@ -221,13 +223,26 @@ mod imp {
         static WATCH: Cell<usize> = const { Cell::new(0) };
         static HOOK: Cell<isize> = const { Cell::new(0) };
         static MOUSE: Cell<isize> = const { Cell::new(0) };
+        /// Alt is held and may drag windows
+        static ALT: Cell<bool> = const { Cell::new(false) };
         static DRAG: Cell<Option<Drag>> = const { Cell::new(None) };
     }
 
-    fn drop_mouse_hook() {
-        let m = MOUSE.replace(0);
-        if m != 0 {
-            unsafe { UnhookWindowsHookEx(m as HHOOK) };
+    /// The mouse hook is there while Alt is held or the panel is open, and only then.
+    unsafe fn mouse_hook() {
+        let want = ALT.get() || PANEL.load(Ordering::SeqCst);
+        if want && MOUSE.get() == 0 {
+            MOUSE.set(SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), GetModuleHandleW(std::ptr::null()), 0) as isize);
+        } else if !want && MOUSE.get() != 0 {
+            UnhookWindowsHookEx(MOUSE.replace(0) as HHOOK);
+        }
+    }
+
+    /// Say whether the panel is open. Call it with the shared state still locked, so
+    /// two threads cannot tell it in the wrong order; it never waits.
+    pub fn watch_panel(open: bool) {
+        if PANEL.swap(open, Ordering::SeqCst) != open {
+            unsafe { PostThreadMessageW(HOOKS.load(Ordering::SeqCst), PANEL_TURNED, 0, 0) };
         }
     }
 
@@ -360,8 +375,12 @@ mod imp {
         if code >= 0 {
             let m = &*(lp as *const MSLLHOOKSTRUCT);
             let (x, y) = (m.pt.x, m.pt.y);
+            if matches!(wp as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN) && PANEL.load(Ordering::Relaxed) {
+                PostThreadMessageW(HOOKS.load(Ordering::Relaxed), PRESSED, x as usize, y as isize);
+            }
             match wp as u32 {
-                WM_LBUTTONDOWN | WM_RBUTTONDOWN if p::key_down(0x12) && DRAG.get().is_none() => {
+                // the hook may be here for the panel only: then Alt drags nothing
+                WM_LBUTTONDOWN | WM_RBUTTONDOWN if ALT.get() && p::key_down(0x12) && DRAG.get().is_none() => {
                     let w = p::root_at(x, y);
                     if p::is_app_window(w, false) && !p::is_maximized(w) {
                         DRAG.set(Some(Drag { hwnd: w, from: p::window_rect(w), at: (x, y), resize: wp as u32 == WM_RBUTTONDOWN, moved: false }));
@@ -394,7 +413,8 @@ mod imp {
                             wm::send(Action::Focus(d.hwnd));
                         }
                         if !p::key_down(0x12) {
-                            drop_mouse_hook();
+                            ALT.set(false);
+                            mouse_hook();
                         }
                         return 1;
                     }
@@ -437,6 +457,8 @@ mod imp {
     const ALT_UP: u32 = WM_APP + 2;
     const REHOOK: u32 = WM_APP + 3;
     const UNHOOK: u32 = WM_APP + 4;
+    const PANEL_TURNED: u32 = WM_APP + 5;
+    const PRESSED: u32 = WM_APP + 6;
 
     pub const IPC: &str = "LaneKitControl";
 
@@ -453,12 +475,31 @@ mod imp {
             for (a, b) in [(0x0003, 0x0003), (0x0016, 0x0017), (0x8000, 0x8003), (0x800B, 0x800C), (0x8017, 0x8018)] {
                 SetWinEventHook(a, b, null_mut(), Some(event_proc), 0, 0, 2 /* out of context, skip own process */);
             }
+            mouse_hook(); // the panel may have been opened before this thread could be told
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
                 match msg.message {
-                    ALT_DOWN if MOUSE.get() == 0 => MOUSE.set(SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), inst, 0) as isize),
-                    ALT_UP if DRAG.get().is_none() => drop_mouse_hook(),
-                    ALT_DOWN | ALT_UP => {}
+                    ALT_DOWN => {
+                        ALT.set(true);
+                        mouse_hook();
+                    }
+                    ALT_UP if DRAG.get().is_none() => {
+                        ALT.set(false);
+                        mouse_hook();
+                    }
+                    ALT_UP => {}
+                    PANEL_TURNED => {
+                        // the release of Alt can go missing, see watch_alt
+                        if DRAG.get().is_none() && !p::key_down(0x12) {
+                            ALT.set(false);
+                        }
+                        mouse_hook();
+                    }
+                    PRESSED => {
+                        // on a thread of its own: this one must stay free for the mouse
+                        let (at, when) = ((msg.wParam as i32, msg.lParam as i32), std::time::Instant::now());
+                        std::thread::spawn(move || crate::pulse::pressed(at, when));
+                    }
                     _ => { DispatchMessageW(&msg); }
                 }
             }
@@ -518,7 +559,7 @@ mod imp {
         }
     }
 }
-pub use imp::{check, install, lose_hook, send_command};
+pub use imp::{check, install, lose_hook, send_command, watch_panel};
 
 #[cfg(test)]
 mod tests {

@@ -306,6 +306,9 @@ fn message(ctx: &egui::Context, pa: &Painter, r: Rect, h: &Hud, dot: f32, vol: f
 pub fn paint(ctx: &egui::Context, demo: bool) {
     let (cfg, st, media, hud, show, hover, panel, desk, bt, low, shelf, side, timer, unseen) = {
         let s = shared::get();
+        if !demo {
+            crate::hotkeys::watch_panel(s.panel); // a button in the panel may have closed it
+        }
         (s.cfg.clone(), s.stats.clone(), s.media.clone(), s.hud.clone().map(|h| h.0), s.notch.show, s.notch.hover, s.panel, s.desktops, s.radios.bluetooth == Some(true), s.low_battery(), s.shelf.clone(), s.notes_page && s.cfg.notifications, s.timer, s.unseen)
     };
     let art = cover(ctx, media.as_ref());
@@ -523,6 +526,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
             }
             s.panel = true;
             s.panel_at = std::time::Instant::now();
+            crate::hotkeys::watch_panel(true);
         }
     });
     for a in acts {
