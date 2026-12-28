@@ -527,6 +527,7 @@ fn main() -> eframe::Result<()> {
         ViewportBuilder::default().with_title("LaneKit").with_inner_size([8.0, 8.0]).with_position([-20000.0, -20000.0]).with_decorations(false).with_transparent(true).with_taskbar(false).with_active(false)
     };
     let options = eframe::NativeOptions { viewport: vb, vsync: shot.is_some(), persist_window: false, centered: false, ..Default::default() };
+    platform::born_small();
     eframe::run_native("LaneKit", options, Box::new(move |cc| {
         theme::install_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx, &cfg);

@@ -667,6 +667,23 @@ mod ext {
         }
     }
 
+    /// Windows of this thread are born one pixel large. winit shows a window before it
+    /// gives it its size: until then it has the one Windows picks, three quarters of the
+    /// screen, and that is white. It was seen when LaneKit started, and again for one
+    /// refresh when the first panel came on screen.
+    pub fn born_small() {
+        unsafe extern "system" fn hear(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            if code == HCBT_CREATEWND as i32 && lp != 0 {
+                let c = (*(lp as *const CBT_CREATEWNDW)).lpcs;
+                if !c.is_null() && (*c).cx == CW_USEDEFAULT {
+                    ((*c).cx, (*c).cy) = (1, 1);
+                }
+            }
+            CallNextHookEx(std::ptr::null_mut(), code, wp, lp)
+        }
+        unsafe { SetWindowsHookExW(WH_CBT, Some(hear), std::ptr::null_mut(), windows_sys::Win32::System::Threading::GetCurrentThreadId()) };
+    }
+
     pub fn capture_exclude(hwnd: isize, on: bool) {
         unsafe { SetWindowDisplayAffinity(h(hwnd), if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
     }

@@ -74,10 +74,15 @@ pub fn shot(w: isize) -> Option<(Arc<ColorImage>, Rect)> {
 }
 fn keep(w: isize, img: ColorImage, frame: Rect) -> Arc<ColorImage> {
     let a = Arc::new(img);
-    let mut g = SHOTS.lock().unwrap();
-    let m = g.get_or_insert_with(HashMap::new);
-    m.retain(|h, _| p::is_window(*h));
-    m.insert(w, Shot { img: shrink(&a, 1000), frame });
+    let big = a.clone();
+    // nobody waits for the small one, and making it takes longer than one refresh
+    std::thread::spawn(move || {
+        let small = shrink(&big, 1000);
+        let mut g = SHOTS.lock().unwrap();
+        let m = g.get_or_insert_with(HashMap::new);
+        m.retain(|h, _| p::is_window(*h));
+        m.insert(w, Shot { img: small, frame });
+    });
     a
 }
 /// Full-size pictures of minimised windows, so that they come back sharp. A raw one
@@ -182,6 +187,9 @@ pub fn place(on: bool) {
         return;
     }
     PLACED.store(on, Ordering::SeqCst);
+    if on {
+        crate::overlay::HURRY.store(false, Ordering::SeqCst);
+    }
     let m = p::primary_monitor().0;
     // one pixel taller: a window that covers the screen exactly loses its transparency on some drivers
     let r = if on { Rect { b: m.b + 1, ..m } } else { Rect { l: -30000, t: -30000, r: -30000 + m.w(), b: -30000 + m.h() + 1 } };
@@ -224,6 +232,8 @@ fn page(at: f32, desk: usize, img: Arc<ColorImage>) -> Page {
 }
 fn begin(kind: Kind, img: Arc<ColorImage>, desk: usize, at: f32, feel: Feel) {
     let pages = vec![page(if kind == Kind::Slide { at } else { 0.0 }, desk, img)];
+    // nothing of ours is on screen: its first pictures need not wait for the refresh
+    crate::overlay::HURRY.store(!placed(), Ordering::SeqCst);
     *FX.lock().unwrap() = Some(Fx { kind, pages, way: Spring::at(at), from: at, goal: at, feel, start: None, last: 0.0, frames: 0, waiting: false, fade: None });
     crate::pulse::repaint(crate::OVERLAY_ID);
 }
@@ -346,11 +356,16 @@ fn slot_of(w: isize) -> Rect {
 /// other way; it then flows back from where it is. Returns true when the window
 /// ended up open.
 fn genie(w: isize, open: bool, img: Arc<ColorImage>, frame: Rect, c: &Config, turn: impl FnMut(bool) -> bool) -> bool {
-    begin(Kind::Genie { from: frame, to: slot_of(w), fluid: c.app_animation == "fluid" }, img.clone(), 0, if open { 0.94 } else { 0.0 }, Feel::Big);
+    begin(Kind::Genie { from: frame, to: slot_of(w), fluid: c.app_animation == "fluid" }, img.clone(), 0, if open { 0.985 } else { 0.0 }, Feel::Big);
     show(false);
     p::no_transitions(w, true);
     if !open {
         p::minimize(w);
+        // the picture must not bend while the real window still stands behind it
+        let t = Instant::now();
+        while !p::is_minimized(w) && t.elapsed() < Duration::from_millis(100) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
     flow(w, open, Some(img), turn)
 }
@@ -666,22 +681,29 @@ pub fn wallpaper(mode: u8, c: &Config, apply: impl FnOnce()) {
     exclude(false, c);
 }
 
-pub fn genie_point(from: Rect, to: Rect, t: f32, u: f32, v: f32, fluid: bool) -> (f32, f32) {
+/// Where a point of the window's picture is, and how far its row has come. The lower
+/// edge sets out first and reaches the Dock, so the picture hangs on its icon by a
+/// neck; then the rows above run down through it, the title bar last.
+pub fn genie_point(from: Rect, to: Rect, t: f32, u: f32, v: f32, fluid: bool) -> (f32, f32, f32) {
     let lerp = |a: f32, b: f32, k: f32| a + (b - a) * k;
     let (fl, fr, ft, fb) = (from.l as f32, from.r as f32, from.t as f32, from.b as f32);
     let (tl, tr, tt, tb) = (to.l as f32, to.r as f32, to.t as f32, to.b as f32);
     if fluid {
         let k = t;
-        return (lerp(lerp(fl, fr, u), lerp(tl, tr, u), k), lerp(lerp(ft, fb, v), lerp(tt, tb, v), k));
+        return (lerp(lerp(fl, fr, u), lerp(tl, tr, u), k), lerp(lerp(ft, fb, v), lerp(tt, tb, v), k), k);
     }
     // the spring already starts and stops softly: more easing here means waiting, then rushing
     let pinch = 1.0 - (1.0 - (t / 0.5).min(1.0)).powi(2);
-    let drop = ((t - 0.08) / 0.92).max(0.0).powf(1.6);
+    let late = LAG * (1.0 - v);
+    let row = ((t - late) / (1.0 - LAG)).clamp(0.0, 1.0);
+    let drop = row.powf(1.5 - 0.3 * v);
     let y = lerp(lerp(ft, fb, v), lerp(tt, tb, v), drop);
     let s = ((y - ft) / (tt - ft).abs().max(1.0)).clamp(0.0, 1.0);
     let k = (s * s * (3.0 - 2.0 * s) * pinch).max(drop.powi(4));
-    (lerp(lerp(fl, tl, k), lerp(fr, tr, k), u), y)
+    (lerp(lerp(fl, tl, k), lerp(fr, tr, k), u), y, row)
 }
+/// How much later than the lower edge the upper one sets out.
+const LAG: f32 = 0.4;
 
 /// Paint the running effect. Returns false when there is none.
 pub fn paint(ctx: &egui::Context, painter: &egui::Painter) -> bool {
@@ -706,6 +728,9 @@ pub fn paint(ctx: &egui::Context, painter: &egui::Painter) -> bool {
     }
     let t = f.way.x;
     f.frames += 1;
+    if f.frames >= 2 {
+        crate::overlay::HURRY.store(false, Ordering::SeqCst); // ready; from here on the screen sets the pace
+    }
     let w = Color32::WHITE;
     let tex = |i: usize| f.pages.get(i).and_then(|p| p.tex.as_ref());
     if let Some(ta) = tex(0) {
@@ -726,11 +751,12 @@ pub fn paint(ctx: &egui::Context, painter: &egui::Painter) -> bool {
                 let mut m = Mesh::with_texture(ta.id());
                 let rows = if *fluid { 1 } else { 40 };
                 let left = f.fade.map_or(1.0, |s| 1.0 - (s.elapsed().as_secs_f32() * 1000.0 / FADE_MS as f32).min(1.0));
-                let fade = w.gamma_multiply(left * ((0.97 - t) / 0.14).clamp(0.0, 1.0));
                 for i in 0..=rows {
                     let v = i as f32 / rows as f32;
                     for u in [0.0, 1.0] {
-                        let (x, y) = genie_point(*from, *to, t, u, v, *fluid);
+                        let (x, y, way) = genie_point(*from, *to, t, u, v, *fluid);
+                        // each row goes out as it enters the icon
+                        let fade = w.gamma_multiply(left * ((1.0 - way) / 0.12).clamp(0.0, 1.0));
                         m.vertices.push(egui::epaint::Vertex { pos: pos2((x - o.l as f32) / ppp, (y - o.t as f32) / ppp), uv: pos2(u, v), color: fade });
                     }
                     if i > 0 {

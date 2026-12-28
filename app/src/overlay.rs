@@ -17,7 +17,7 @@ static SHOWN: AtomicBool = AtomicBool::new(false);
 
 /// An overlay was asked for and paints the pictures it needs before it can show itself.
 /// Alt+Tab waits on purpose, so it does not count.
-static HURRY: AtomicBool = AtomicBool::new(false);
+pub static HURRY: AtomicBool = AtomicBool::new(false);
 pub fn hurries() -> bool {
     HURRY.load(Ordering::SeqCst)
 }

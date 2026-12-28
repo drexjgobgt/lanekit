@@ -16,6 +16,7 @@ function Begin($config) {
   New-Item -ItemType Directory -Force "$Out\LaneKit" | Out-Null
   $env:LANEKIT_HOME = $Out; $env:LANEKIT_TEST_TITLE = 'LKTEST'; $env:LANEKIT_FX = '1'
   Remove-Item "$Out\LaneKit\*" -Recurse -Force -ErrorAction SilentlyContinue
+  if ($env:LANEKIT_ICONS) { New-Item -ItemType Directory -Force "$Out\LaneKit" | Out-Null; Copy-Item $env:LANEKIT_ICONS "$Out\LaneKit\icons.bin" } # films: the second use, not the first
   $config | Out-File "$Out\LaneKit\config.json" -Encoding ascii
   $script:win = Start-Process powershell -ArgumentList "-NoProfile -File `"$PSScriptRoot\windows.ps1`" -Secs 110" -WindowStyle Hidden -PassThru
 $old = New-Object Drawing.Point; [void][W]::GetCursorPos([ref]$old); $script:old = $old
