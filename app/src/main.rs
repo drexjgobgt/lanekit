@@ -406,6 +406,10 @@ fn main() -> eframe::Result<()> {
         update::helper(&args[i + 1..]);
         return Ok(());
     }
+    if args.iter().any(|a| a == "--icons") {
+        icons::helper();
+        return Ok(());
+    }
     if let Some(c) = after("--cmd") {
         std::process::exit(if hotkeys::send_command(&c) { 0 } else { 1 });
     }
@@ -468,7 +472,7 @@ fn main() -> eframe::Result<()> {
             hotkeys::install();
             touchpad::start();
             pulse::start(&cc.egui_ctx);
-            icons::start(&cc.egui_ctx);
+            icons::start();
             pulse::configure(&cfg);
             update::start();
             if !cfg.onboarded {

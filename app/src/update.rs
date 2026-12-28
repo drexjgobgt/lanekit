@@ -545,7 +545,7 @@ fn run_setup(setup: &str, sha: &str) -> Option<()> {
     Some(())
 }
 
-fn shell_runs() -> bool {
+pub fn shell_runs() -> bool {
     use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::OpenMutexW};
     unsafe {
         let h = OpenMutexW(0x0010_0000 /* SYNCHRONIZE */, 0, p::wide(crate::MUTEX).as_ptr());

@@ -4,6 +4,7 @@
 
 use egui::{Color32, ColorImage, TextureHandle};
 use std::collections::HashMap;
+use std::os::windows::process::CommandExt;
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::{GUID, HSTRING};
@@ -303,35 +304,56 @@ fn save(path: &std::path::Path) {
     }
 }
 
-/// Get the pictures of all apps before anybody wants to see them, one at a time and only
-/// those that are missing or whose app has changed. Again every six hours.
-pub fn start(ctx: &egui::Context) {
-    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
-    let ctx = ctx.clone();
-    std::thread::Builder::new().name("icon store".into()).spawn(move || {
-        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+/// Get the pictures of all apps before anybody wants to see them. Another process asks
+/// Windows: the parts of Explorer it needs would stay in our memory (40 MB) for good.
+pub fn start() {
+    std::thread::Builder::new().name("icon store".into()).spawn(|| {
         std::thread::sleep(Duration::from_secs(20)); // the start itself comes first
         loop {
-            let apps = crate::shared::get().apps.clone();
-            for (i, a) in apps.iter().enumerate() {
-                if i % 40 == 39 {
-                    save(&file()); // the first round takes minutes; an early end loses little
+            const QUIET: u32 = 0x0800_0000 | 0x4000; // no window, below normal priority
+            let helper = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--icons").creation_flags(QUIET).status());
+            if helper.is_ok_and(|s| s.success()) {
+                if let Some(new) = std::fs::read(file()).ok().and_then(|b| Store::read(&b)) {
+                    with(|s| {
+                        let dirty = s.dirty;
+                        new.all.into_iter().for_each(|(key, k)| s.put(&key, k));
+                        s.dirty = dirty;
+                    });
                 }
-                let now = asking(|| stamp(&a.target));
-                let ask = with(|s| s.old(&a.target, now));
-                if ask {
-                    fetch(&ctx, &a.target);
-                }
-                // one picture is 25 to 85 ms of work
-                std::thread::sleep(Duration::from_millis(if ask { 1000 } else { 20 }));
             }
-            // what was asked for in between is written once a minute
+            // what was asked for in between is written once a minute; the helper runs every six hours
             for _ in 0..360 {
                 save(&file());
                 std::thread::sleep(Duration::from_secs(60));
             }
         }
     }).unwrap();
+}
+/// Body of `lanekit --icons`: one app at a time, only those that are missing or have
+/// changed. It ends with the shell, so that nothing holds the program's file.
+pub fn helper() {
+    let alone = || !crate::update::shell_runs();
+    let apps = std::thread::spawn(installed).join().unwrap_or_default(); // its own thread: it needs another kind of COM
+    for (i, a) in apps.iter().enumerate() {
+        if i % 40 == 39 {
+            save(&file()); // the first round takes minutes; an early end loses little
+        }
+        let key = &a.target;
+        let stamp = asking(|| stamp(key));
+        let ask = with(|s| s.old(key, stamp));
+        if ask {
+            let (img, sure) = asking(|| picture(key));
+            with(|s| s.put(key, Kept { stamp, sure, used: today(), png: img.as_ref().map(pack).unwrap_or_default() }));
+        }
+        // one picture is 25 to 85 ms of work
+        for _ in 0..if ask { 10 } else { 1 } {
+            if alone() {
+                return save(&file());
+            }
+            std::thread::sleep(Duration::from_millis(if ask { 100 } else { 20 }));
+        }
+    }
+    save(&file());
 }
 
 /// A new window of the program `key`. Its own picture may help where the file has none.
