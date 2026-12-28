@@ -52,6 +52,10 @@ fn launcher(n: &str, k: &str, c: &str) -> Launcher {
 }
 
 config! {
+    // pictures in Search and the Notch, see pic.rs
+    search_pic: crate::pic::Pic = crate::pic::Pic::search();
+    notch_pic: crate::pic::Pic = crate::pic::Pic::notch();
+
     language: String = "id".into();                 // id | en
     onboarded: bool = false;
 

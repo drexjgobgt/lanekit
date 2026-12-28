@@ -35,7 +35,7 @@
   <tr>
     <td width="33%" valign="top"><img src="docs/icons/apps.svg" width="44" alt=""><br><b>App list</b><br><sub>Sorted by kind, letter or use. Search as you type, uninstall with the bin on a tile.</sub></td>
     <td width="33%" valign="top"><img src="docs/icons/running.svg" width="44" alt=""><br><b>What is running</b><br><sub>An arrow in the Dock lists background apps and open windows, with the memory each one takes.</sub></td>
-    <td width="33%" valign="top"><img src="docs/icons/search.svg" width="44" alt=""><br><b>Search</b><br><sub>Apps, open windows, settings, folders and sums from one box.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/search.svg" width="44" alt=""><br><b>Search</b><br><sub>Apps, open windows, settings, folders and sums from one box, with a picture you choose beside it.</sub></td>
   </tr>
   <tr>
     <td width="33%" valign="top"><img src="docs/icons/tools.svg" width="44" alt=""><br><b>Tools</b><br><sub>Screen capture with text recognition, clipboard history, drawing, zoom, key remaps and macros.</sub></td>
@@ -105,6 +105,18 @@ Scroll on the Notch for the volume or the next desktop. Middle click plays or pa
 <sub>Three icon styles, drawn for LaneKit: Solid, Glass and Flat.</sub>
 
 Click **Personalise** in Settings for a guide in six steps, or read [Make LaneKit yours](docs/PERSONALISE.md) with three complete setups.
+
+### Pictures in Search and the Notch
+
+<img src="docs/images/pictures.jpg" alt="Search with a picture beside and behind the results, and the Control Center with one on top and behind">
+
+Ten anime-style paintings come with LaneKit. You can also use any picture on your PC, the pictures in your wallpaper folder, or whatever is on your desktop right now. Search and the Notch each have their own.
+
+- **Three layouts**: beside the results, on top, or behind everything.
+- **Opacity, blur and zoom**, and you drag the picture in the preview to choose the part you see.
+- **Always readable**: LaneKit measures how bright the picture is and dims what lies behind the letters just enough.
+
+Settings → Appearance & Wallpaper → Pictures in Search & Notch. One switch turns them off.
 
 ### 4K wallpapers
 
@@ -186,7 +198,7 @@ Measured from outside the app on an Intel i5-1235U laptop with a 60 Hz screen, o
 | Desktop slide, time between frames | 16.7 ms median, 20.3 ms worst |
 | Processor use at rest | 0.5 to 0.7 % of one core |
 | Private memory at rest | 64 MB |
-| Size of the program | 11 MB, plus 22 MB of wallpapers |
+| Size of the program | 11 MB, plus 25 MB of pictures |
 
 Every animation uses one of three springs, follows your input, and can be turned round halfway without a jump. Set **Animations** to *Off* and nothing moves.
 
@@ -291,13 +303,14 @@ The live tests in `tools/tests` use the real keyboard and mouse. Close LaneKit f
 .\tools\tests\gerak.ps1  -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
 .\tools\tests\susur.ps1  -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
 .\tools\tests\klikdock.ps1 -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
+.\tools\tests\gambar.ps1 -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
 ```
 
 If LaneKit is useful to you, a star helps others find it.
 
 ## Credits
 
-The 4K wallpapers are by David Revoy, mostly from his webcomic [Pepper&Carrot](https://www.peppercarrot.com), under CC BY 4.0. Titles, sources and changes are in [CREDITS.txt](app/assets/wallpapers/CREDITS.txt). The artist does not endorse LaneKit.
+The 4K wallpapers and the pictures in Search and the Notch are by David Revoy, mostly from his webcomic [Pepper&Carrot](https://www.peppercarrot.com), under CC BY 4.0. Titles, sources and changes are in [CREDITS.txt](app/assets/wallpapers/CREDITS.txt). The artist does not endorse LaneKit.
 
 The look and workflow are inspired by SnapyLane. LaneKit is a separate project. It is not affiliated with SnapyLane and contains none of its code or assets.
 

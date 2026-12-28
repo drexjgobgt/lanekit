@@ -20,6 +20,10 @@ pub const W: f32 = 396.0;
 pub const SIDE: f32 = 316.0;
 pub const MUSIC: f32 = 136.0;
 const HEAD: f32 = 66.0;
+/// The header, and under it the room for a picture that lies on top of the panel.
+pub fn head(cfg: &Config) -> f32 {
+    HEAD + if cfg.notch_pic.layout != "full" && crate::pic::any(&cfg.notch_pic) { 86.0 } else { 0.0 }
+}
 const PAD: f32 = 15.0;
 const CELL: f32 = 50.0;
 const GAP: f32 = 9.0;
@@ -160,7 +164,7 @@ pub fn tall(cfg: &Config) -> f32 {
         Some(Page::Off) => 44.0 + 2.0 * (CELL + GAP),
         None => rows_high(flow(&list.iter().map(|l| split(l)).collect::<Vec<_>>()).1) + if edit { 34.0 + rows_high(unused(&list).len().div_ceil(COLS)) + 50.0 } else { 0.0 },
     };
-    (HEAD + body + PAD).max(230.0)
+    (head(cfg) + body + PAD).max(230.0)
 }
 pub type Acts = Vec<Box<dyn FnOnce() + Send>>;
 
@@ -343,6 +347,8 @@ pub struct Panel<'a> {
     pub st: &'a Stats,
     /// it takes clicks
     pub live: bool,
+    /// how solid the buttons are: less than 1 when a picture lies behind everything
+    pub glass: f32,
     pub off: Vec2,
 }
 
@@ -373,7 +379,8 @@ impl Panel<'_> {
         let over = self.ease(res.id.with("over"), res.hovered());
         let down = self.ease(res.id.with("down"), res.is_pointer_button_down_on());
         let q = q.shrink(2.2 * down);
-        pa.rect_filled(q, CornerRadius::same(radius), mix(mix(c.shell_card, c.raised, over), mix(c.fill, Color32::WHITE, over * 0.08), on));
+        let see = egui::lerp(self.glass..=self.glass.max(0.92), on);
+        pa.rect_filled(q, CornerRadius::same(radius), alpha(mix(mix(c.shell_card, c.raised, over), mix(c.fill, Color32::WHITE, over * 0.08), on), see));
         if on < 1.0 {
             pa.rect_stroke(q, CornerRadius::same(radius), Stroke::new(1.0_f32, alpha(c.border, 0.8 * (1.0 - on))), egui::StrokeKind::Inside);
         }
@@ -412,7 +419,7 @@ impl Panel<'_> {
         // under the finger it is exact, from elsewhere it glides
         let w = motion::value(self.ctx, res.id.with("fill"), r.width() * *v as f32 / 100.0, Feel::Quick, res.dragged());
         let round = CornerRadius::same(14);
-        pa.rect_filled(r, round, mix(c.shell_card, c.raised, 0.5 + 0.5 * over));
+        pa.rect_filled(r, round, alpha(mix(c.shell_card, c.raised, 0.5 + 0.5 * over), self.glass));
         if w > 0.5 {
             // short fills keep the round left end of the track
             pa.with_clip_rect(Rect::from_min_size(r.min, vec2(w.max(10.0), r.height())).intersect(pa.clip_rect())).rect_filled(Rect::from_min_size(r.min, vec2(w.max(27.0), r.height())), round, if dim { c.off } else { mix(c.fill, Color32::WHITE, over * 0.08) });
@@ -552,7 +559,7 @@ impl Panel<'_> {
         });
         self.header(ui, pa, r, side, &st, acts);
         let t = motion::value(self.ctx, Id::new("cc-page"), st.page.is_some() as u8 as f32, Feel::Normal, self.fresh);
-        let body = Rect::from_min_max(pos2(r.left(), r.top() + HEAD), r.max);
+        let body = Rect::from_min_max(pos2(r.left(), r.top() + head(self.cfg)), r.max);
         if t < 0.6 {
             let g = self.faded(pa, 1.0 - (t / 0.6).min(1.0)).with_clip_rect(body.expand2(vec2(0.0, 6.0)).intersect(pa.clip_rect()));
             let me = Panel { live: self.live && st.page.is_none(), ..*self };
@@ -638,7 +645,7 @@ impl Panel<'_> {
         let items: Vec<(&str, usize)> = list.iter().map(|l| split(l)).filter(|i| ALL.contains(&i.0)).collect();
         let (at, rows) = flow(&items);
         // more rows than the screen has room for: the wheel moves them
-        let long = tall(self.cfg) - HEAD - PAD;
+        let long = tall(self.cfg) - head(self.cfg) - PAD;
         let most = (long - (body.height() - PAD)).max(0.0);
         let mut scroll = st.scroll.min(most);
         if most > 1.0 && self.live && ui.rect_contains_pointer(body) {

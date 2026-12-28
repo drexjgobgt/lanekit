@@ -4,6 +4,8 @@ https://creativecommons.org/licenses/by/4.0/ . The artist's pages add: "AI deriv
 
 Changes made for LaneKit: cropped to 16:9, resized to 3840x2160, saved again as JPEG.
 "previews" holds the same pictures at 960x540.
+"panels" holds the pictures of Search and the Notch: resized, not cropped, saved again as JPEG.
+LaneKit can show them blurred, dimmed or in part, as the user chooses.
 David Revoy is not connected to LaneKit and does not endorse it.
 
 They are not covered by LaneKit's own MIT licence.
@@ -68,3 +70,34 @@ They are not covered by LaneKit's own MIT licence.
 20-lanternfish.jpg
   "Lanternfish" by David Revoy, CC BY 4.0
   https://www.peppercarrot.com/0_sources/0ther/misc/hi-res/2018-04-25_lanternfish_random-speedpainting-streaming_by-David-Revoy.jpg
+
+panels\dawn.jpg
+  "Dawn" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/artworks/hi-res/2020-03-04_Dawn_by-David-Revoy.jpg
+panels\rain-city.jpg
+  "Rain City" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/artworks/hi-res/2022-12-06_Rain-City_by-David-Revoy.jpg
+panels\shichimi.jpg
+  "Shichimi" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/artworks/hi-res/2019-10-19_Shichimi_by-David-Revoy.jpg
+panels\enchanted-pages.jpg
+  "Enchanted Pages" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/artworks/hi-res/2025-03-26_Enchanted-Pages_by-David-Revoy.jpg
+panels\pepper.jpg
+  "Pepper" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/artworks/hi-res/2019-10-16_Pepper_by-David-Revoy.jpg
+panels\winter-fairies.jpg
+  "Winter Fairies" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/artworks/hi-res/2020-12-21_Winter-Fairies_by-David-Revoy.jpg
+panels\asleep.jpg
+  "Asleep" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/artworks/hi-res/2022-06-30_Asleep_by-David-Revoy.jpg
+panels\in-bloom.jpg
+  "In Bloom" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/artworks/hi-res/2022-03-02_In-Bloom_by-David-Revoy.jpg
+panels\lofi-cyberpunk.jpg
+  "Lofi Cyberpunk" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/misc/hi-res/2021-09-29_Lofi_Cyberpunk_by_David-Revoy_by-David-Revoy.jpg
+panels\dreamers-lake.jpg
+  "A Dreamer's Lake" by David Revoy, CC BY 4.0
+  https://www.peppercarrot.com/0_sources/0ther/artworks/hi-res/2025-03-21_A-Dreamer-s-Lake_by-David-Revoy.jpg

@@ -57,6 +57,7 @@ const TOPICS: &[(usize, &str, &str)] = &[
     (3, "Posisi Dock", "Dock position"), (3, "Cara munculkan Dock", "How the Dock appears"), (3, "Ukuran ikon Dock", "Dock icon size"), (3, "Pembesaran ikon", "Icon magnification"), (3, "Aplikasi di Dock", "Apps in the Dock"), (3, "Sembunyikan taskbar Windows", "Hide the Windows taskbar"), (3, "Panah aplikasi latar", "Arrow for background apps"),
     (4, "Jumlah desktop awal", "Desktops at start"), (4, "Gaya Mission Control", "Mission Control style"), (4, "Animasi pindah desktop", "Desktop animation"), (4, "Animasi minimize genie", "Genie minimise animation"),
     (5, "Smart Snap", "Smart Snap"), (5, "Border fokus", "Focus border"), (5, "Geser jendela pakai Alt klik", "Move windows with Alt click"), (5, "Padding dan jarak snap", "Snap padding and gap"), (5, "Aturan aplikasi", "App rules"),
+    (0, "Gambar anime di Search", "Anime picture in Search"), (0, "Gambar anime di Notch", "Anime picture in the Notch"), (0, "Opasitas dan blur gambar", "Picture opacity and blur"),
     (6, "Gestur touchpad", "Touchpad gestures"),
     (7, "Tombol Win", "Win key"), (7, "Ubah pintasan", "Change shortcuts"), (7, "Alias pencarian", "Search aliases"), (7, "Peluncur aplikasi", "App launchers"),
     (8, "Remap keyboard", "Keyboard remap"), (8, "ZoomIt coret layar", "ZoomIt draw on screen"), (8, "Riwayat clipboard", "Clipboard history"),
@@ -219,7 +220,7 @@ fn header(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Conf
 /// Put the fields of one page back to their defaults.
 fn reset_page(page: usize, cfg: &mut Config) {
     let keys: &[&str] = match page {
-        0 => &["theme", "color_mode", "accent_source", "custom_accent_hex", "corner_style", "motion_speed", "animations", "notch_backdrop"],
+        0 => &["theme", "color_mode", "accent_source", "custom_accent_hex", "corner_style", "motion_speed", "animations", "notch_backdrop", "search_pic", "notch_pic"],
         1 => &["wallpaper_transition", "wallpaper_picker", "wallpaper_auto_rotate"],
         2 => &["notch_enabled", "notch_visibility", "notch_position", "notch_layout", "low_battery_always_show", "low_battery_threshold", "show_battery", "show_network", "show_clock", "show_cpu", "show_ram", "show_music", "notch_size", "notch_shape", "notch_left", "notch_right", "clock_style", "clock_date", "notch_scroll", "live_song", "live_charge", "cc_items", "hover_expand", "file_shelf", "notifications", "notif_panel_open", "notif_quiet"],
         3 => &["dock_enabled", "hide_taskbar", "dock_position", "reveal_mode", "smart_dodge_dwell_ms", "hide_delay_ms", "win_summon_timeout_secs", "smart_dodge_idle_hide", "generic_icons", "icon_style", "icon_size", "magnification", "magnified_size", "show_indicators", "show_trash", "show_running", "pinned"],
@@ -818,6 +819,217 @@ fn own_picture() {
 
 // ------------------------------------------------------------------- pages
 
+/// The picture of Search or of the Notch, small. Dragging it chooses the part that is seen.
+fn picture_view(ctx: &egui::Context, ui: &mut Ui, p: &mut crate::pic::Pic, search: bool, bar: bool) {
+    let c = pal();
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 214.0), Sense::hover());
+    scene(ctx, ui.painter(), r, 10.0);
+    let pa = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+    let got = crate::pic::get(ctx, p).ok().flatten();
+    let line = |x: f32, y: f32, w: f32, a: f32| { pa.rect_filled(Rect::from_min_size(pos2(x, y - 2.0), vec2(w, 4.0)), 2.0, alpha(c.text, a)); };
+    let q = if search {
+        let k = 0.41;
+        let (side, hero) = match (&got, p.layout.as_str()) { (None, _) | (_, "full") => (0.0, 0.0), (_, "cover") => (0.0, 118.0 * k), _ => (236.0 * k, 0.0) };
+        let q = Rect::from_center_size(r.center(), vec2(660.0 * k + side, 194.0));
+        pa.rect_filled(q, 7.0, c.shell);
+        if let Some(s) = &got {
+            crate::finder::backdrop(ctx, &pa, s, p, q, side, hero + 56.0 * k, 1.0, k);
+        }
+        let l = Rect::from_min_max(q.min + vec2(0.0, hero), q.max - vec2(side, 0.0));
+        if hero > 0.0 {
+            pa.rect(Rect::from_min_size(l.min + vec2(5.0, 2.0), vec2(l.width() - 10.0, 18.0)), 5.0, alpha(c.shell, 0.86), Stroke::new(1.0_f32, c.border), StrokeKind::Inside);
+        } else {
+            pa.hline(l.x_range(), l.top() + 56.0 * k, Stroke::new(1.0_f32, c.border));
+        }
+        icon(&pa, pos2(l.left() + 13.0, l.top() + 11.5), ic::SEARCH, 7.0, c.sub);
+        line(l.left() + 23.0, l.top() + 11.5, 88.0, 0.4);
+        let mut y = l.top() + 56.0 * k + 4.0;
+        let mut i = 0;
+        while y + 21.7 < q.bottom() - 4.0 {
+            if i == 0 {
+                pa.rect_filled(Rect::from_min_size(pos2(l.left() + 4.0, y), vec2(l.width() - 8.0, 21.7)), 4.0, c.raised);
+            }
+            pa.rect_filled(Rect::from_min_size(pos2(l.left() + 9.0, y + 4.0), Vec2::splat(13.6)), 3.0, theme::hex([0x3BA7FF, 0x2FCB8B, 0x7C5CFF, 0xFF9F43, 0xFF5C8A, 0x5B6B8C, 0x2FB5C9][i % 7]));
+            line(l.left() + 28.0, y + 7.6, [62.0, 48.0, 56.0, 44.0, 66.0, 50.0, 58.0][i % 7], 0.85);
+            line(l.left() + 28.0, y + 14.6, [90.0, 78.0, 84.0, 70.0, 80.0, 74.0, 88.0][i % 7], 0.35);
+            y += 21.7;
+            i += 1;
+        }
+        q
+    } else {
+        let k = 0.5;
+        let head = if got.is_some() && p.layout != "full" { 152.0 } else { 66.0 };
+        let w = crate::control::W * k;
+        // the bar on its own when it has the picture too
+        let x = r.center().x - if bar { w / 2.0 + 84.0 } else { w / 2.0 };
+        let q = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height() - 8.0));
+        let round = CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 };
+        pa.rect_filled(q, round, c.shell);
+        if let Some(s) = &got {
+            crate::pic::notch(&pa, s, p, q, q, head, round, 1.0, 1.0, k);
+        }
+        pa.text(q.min + vec2(9.0, 14.0), Align2::LEFT_CENTER, "15:04", semi(10.0), c.text);
+        line(q.left() + 9.0, q.top() + 24.0, 30.0, 0.4);
+        for i in 0..4 {
+            pa.circle_filled(pos2(q.right() - 14.0 - i as f32 * 17.0, q.top() + 16.5), 7.0, if i == 0 { theme::hex(0x5A1A1E) } else { c.shell_card });
+        }
+        let see = if p.layout == "full" && got.is_some() { 0.74 } else { 1.0 };
+        let mut y = q.top() + head * k;
+        for h in 0.. {
+            let n = if h < 2 { 2 } else if h < 4 { 1 } else { 4 };
+            if y + 25.0 > q.bottom() - 6.0 {
+                break;
+            }
+            let g = 4.5;
+            let tw = (w - 15.0 - (n - 1) as f32 * g) / n as f32;
+            for i in 0..n {
+                let t = Rect::from_min_size(pos2(q.left() + 7.5 + i as f32 * (tw + g), y), vec2(tw, 25.0));
+                pa.rect(t, 6.0, if h == 0 { c.fill } else { alpha(c.shell_card, see) }, Stroke::new(1.0_f32, alpha(c.border, 0.8)), StrokeKind::Inside);
+                if n == 1 {
+                    pa.rect_filled(Rect::from_min_size(t.min, vec2(tw * 0.6, 25.0)), 6.0, c.fill);
+                }
+            }
+            y += 29.5;
+        }
+        if bar {
+            let b = Rect::from_min_size(pos2(q.right() + 24.0, r.top()), vec2(160.0, 18.0));
+            crate::notch::capsule(&pa, b, 7.0, c.shell);
+            if let Some(s) = &got {
+                let from = Rect::from_min_size(pos2(b.center().x - w / 2.0, b.top()), vec2(w, 200.0));
+                crate::pic::notch(&pa, s, p, b, from, head, CornerRadius { nw: 0, ne: 0, sw: 7, se: 7 }, 0.0, 1.0, k);
+            }
+            line(b.left() + 9.0, b.center().y, 44.0, 0.9);
+            line(b.right() - 57.0, b.center().y, 48.0, 0.9);
+        }
+        q
+    };
+    if p.on {
+        let res = ui.interact(q, Id::new("pic-drag"), Sense::drag());
+        if res.hovered() || res.dragged() {
+            ctx.set_cursor_icon(if res.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+        }
+        // the parts of a percent wait here until they are one
+        let id = Id::new("pic-rest");
+        if res.drag_started() {
+            ui.data_mut(|d| d.insert_temp(id, vec2(p.x as f32, p.y as f32)));
+        }
+        if res.dragged() {
+            let at: Vec2 = ui.data(|d| d.get_temp(id)).unwrap_or(vec2(p.x as f32, p.y as f32)) - res.drag_delta() * 0.4;
+            let at = at.clamp(Vec2::ZERO, Vec2::splat(100.0));
+            ui.data_mut(|d| d.insert_temp(id, at));
+            (p.x, p.y) = (at.x.round() as u32, at.y.round() as u32);
+        }
+        res.on_hover_text(tr("Geser gambarnya untuk memilih bagian yang terlihat", "Drag the picture to choose the part you see"));
+    }
+}
+/// New files in the wallpaper folder show up while this page is open.
+fn watch_folder(ui: &Ui) {
+    let now = ui.input(|i| i.time);
+    if now - ui.data(|d| d.get_temp::<f64>(Id::new("scan")).unwrap_or(-9.0)) > 2.0 {
+        ui.data_mut(|d| d.insert_temp(Id::new("scan"), now));
+        std::thread::spawn(wallpaper::rescan);
+    }
+}
+/// Ten pictures that come with LaneKit, and your own.
+fn picture_list(ctx: &egui::Context, ui: &mut Ui, p: &mut crate::pic::Pic, search: bool) {
+    let c = pal();
+    w::line(ui);
+    watch_folder(ui);
+    // what everybody has, the desktop's own, the one that was picked, and the wallpaper folder
+    let mut all: Vec<(crate::pic::Pic, String, String)> = crate::pic::BUILT_IN.iter().enumerate().map(|(i, b)| (crate::pic::Pic::default().with(i), b.1.to_string(), format!("{}\n{}", b.1, wallpaper::ART_CREDIT))).collect();
+    let own = |f: String| crate::pic::Pic { file: f, ..Default::default() };
+    if wallpaper::file_now().is_some() {
+        all.push((own(crate::pic::DESKTOP.into()), "Wallpaper".into(), tr("Selalu sama dengan wallpaper yang sedang dipakai", "Always the same as the wallpaper on the desktop").into()));
+    }
+    let file = |f: &std::path::Path| f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if !p.own.is_empty() {
+        all.push((own(p.own.clone()), tr("Punyamu", "Yours").into(), file(std::path::Path::new(&p.own))));
+    }
+    for f in wallpaper::files().into_iter().take(36) {
+        let s = f.to_string_lossy().into_owned();
+        if s != p.own {
+            all.push((own(s), f.file_stem().unwrap_or_default().to_string_lossy().into_owned(), file(&f)));
+        }
+    }
+    let gap = 9.0;
+    let cw = (ui.available_width() - 5.0 * gap) / 6.0;
+    let ch = cw * 0.72;
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), (all.len() + 1).div_ceil(6) as f32 * (ch + 22.0) + 12.0), Sense::hover());
+    let spot = |i: usize| Rect::from_min_size(r.min + vec2((i % 6) as f32 * (cw + gap), 10.0 + (i / 6) as f32 * (ch + 22.0)), vec2(cw, ch));
+    let tile = |i: usize, one: &crate::pic::Pic, name: &str, tip: &str| -> bool {
+        let q = spot(i);
+        let res = ui.interact(q.expand2(vec2(2.0, 8.0)), Id::new(("pic", i)), Sense::click());
+        let t = one.path().and_then(|f| wallpaper::thumb(ctx, &wallpaper::Item::File(f), 320));
+        match t {
+            Some(t) => theme::image(ui.painter(), q, t.id(), 9.0, Color32::WHITE, crate::pic::part(t.size_vec2(), q, q.size(), one, pos2(0.5, 0.45))),
+            None => { ui.painter().rect_filled(q, 9.0, c.raised); }
+        }
+        let on = p.file == one.file;
+        if on || res.hovered() {
+            ui.painter().rect_stroke(q.expand(3.0), CornerRadius::same(12), Stroke::new(1.8_f32, if on { c.accent } else { c.off }), StrokeKind::Inside);
+        }
+        theme::text(ui.painter(), pos2(q.center().x, q.bottom() + 11.0), Align2::CENTER_CENTER, name, reg(10.0), if on { c.text } else { c.sub }, cw);
+        res.on_hover_text(tip).clicked()
+    };
+    let mut pick = None;
+    for (i, (one, name, tip)) in all.iter().enumerate() {
+        if tile(i, one, name, tip) {
+            pick = Some(one.clone());
+        }
+    }
+    if let Some(n) = pick {
+        crate::pic::again();
+        (p.file, p.x, p.y, p.zoom) = (n.file, n.x, n.y, 100);
+    }
+    // the last place: any picture on this PC
+    let q = spot(all.len());
+    let res = ui.interact(q, Id::new("pic-add"), Sense::click());
+    ui.painter().rect(q, 9.0, if res.hovered() { c.raised } else { c.seg }, Stroke::new(1.0_f32, c.border), StrokeKind::Inside);
+    icon(ui.painter(), q.center(), ic::ADD, 14.0, c.text);
+    theme::text(ui.painter(), pos2(q.center().x, q.bottom() + 11.0), Align2::CENTER_CENTER, tr("Pilih gambar", "Choose"), reg(10.0), c.sub, cw + 6.0);
+    if res.on_hover_text(tr("Gambar apa saja di PC ini: PNG, JPG, atau WebP. Gambar di folder wallpaper kamu juga muncul di sini", "Any picture on this PC: PNG, JPG or WebP. The pictures in your wallpaper folder show up here too")).clicked() {
+        std::thread::spawn(move || {
+            let Some(f) = sys::choose_file(p::own_window("LaneKit Settings"), tr("Pilih gambar", "Choose a picture")) else { return };
+            crate::pic::again();
+            let mut cfg = shared::get().cfg.clone();
+            let p = if search { &mut cfg.search_pic } else { &mut cfg.notch_pic };
+            (p.own, p.file, p.on, p.x, p.y, p.zoom) = (f.clone(), f, true, 50, 50, 100);
+            shared::apply(&cfg);
+        });
+    }
+}
+fn picture_card(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
+    heading(ui, tr("Gambar di Search & Notch", "Pictures in Search & Notch"));
+    card(ui, |ui| {
+        let id = Id::new("pic-place");
+        let mut place: String = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| "search".into());
+        row(ui, (PINK, ic::PICTURE), tr("Atur Gambar Untuk", "Picture for"), if place == "search" { tr("Panel pencarian", "The search panel") } else { tr("Control Center dan bar Notch", "The Control Center and the Notch bar") }, "", |ui| segmented(ui, &mut place, &[("search", "Search"), ("notch", "Notch")]));
+        let search = place == "search";
+        ui.data_mut(|d| d.insert_temp(id, place));
+        let p = if search { &mut cfg.search_pic } else { &mut cfg.notch_pic };
+        let bad = crate::pic::bad(p);
+        row(ui, (GREEN, ic::CHECK), tr("Tampilkan Gambar", "Show the picture"), if bad { tr("Gambar ini tidak bisa dibaca atau sudah dipindah", "This picture cannot be read or has moved") } else { "" }, "", |ui| { toggle(ui, &mut p.on); });
+        ui.add_space(8.0);
+        let bar = !search && p.bar && p.on;
+        picture_view(ctx, ui, p, search, bar);
+        if !p.on {
+            return;
+        }
+        ui.add_space(8.0);
+        picture_list(ctx, ui, p, search);
+        row(ui, (INDIGO, ic::LAYERS), tr("Tata Letak", "Layout"), match p.layout.as_str() { "cover" => tr("Di atas isi panel", "Above the controls"), "full" => tr("Di belakang semuanya", "Behind everything"), _ => tr("Di samping hasil", "Beside the results") }, "", |ui| {
+            let all = [("side", tr("Samping", "Side")), ("cover", tr("Sampul", "Cover")), ("full", tr("Penuh", "Full"))];
+            segmented(ui, &mut p.layout, if search { &all } else { &all[1..] });
+        });
+        slider(ui, (BLUE, ic::SUN), tr("Opasitas Gambar", "Picture opacity"), tr("Teks tetap terbaca: bagian di belakang huruf digelapkan sesuai terang gambarnya.", "The text stays readable: what lies behind the letters is dimmed by how bright the picture is."), &mut p.opacity, 10, 100, 5, "%");
+        slider(ui, (PURPLE, ic::FOCUS), "Blur", "", &mut p.blur, 0, 40, 2, "px");
+        slider(ui, (ORANGE, ic::ZOOM_IN), "Zoom", tr("Geser gambar di pratinjau untuk memilih bagian yang terlihat.", "Drag the picture in the preview to choose the part you see."), &mut p.zoom, 100, 300, 5, "%");
+        if !search {
+            row(ui, (GREEN, ic::NOTCH), tr("Tampil Juga di Bar Notch", "Show it in the closed Notch too"), "", "", |ui| { toggle(ui, &mut p.bar); });
+        }
+    });
+}
+
 fn theme_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
     heading(ui, tr("Tampilan & tema", "Look & theme"));
     let name = theme::PRESETS.iter().find(|t| t.0 == cfg.theme).unwrap_or(&theme::PRESETS[0]).3;
@@ -838,7 +1050,7 @@ fn theme_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
         row(ui, (GREEN, ic::LAYERS), tr("Gaya Sudut UI", "Corner style"), tr("Lengkung Dock dan Notch", "How round the Dock and Notch are"), "", |ui| segmented(ui, &mut cfg.corner_style, &[("pill", "Pill"), ("rounded", tr("Bulat", "Round")), ("square", tr("Tegas", "Square"))]));
         speed_rows(ui, cfg);
     });
-    let _ = ctx;
+    picture_card(ctx, ui, cfg);
 }
 
 fn wall_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
@@ -865,12 +1077,7 @@ fn wall_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
             }
         });
         w::line(ui);
-        // new files show up while this page is open
-        let now = ui.input(|i| i.time);
-        if now - ui.data(|d| d.get_temp::<f64>(Id::new("scan")).unwrap_or(-9.0)) > 2.0 {
-            ui.data_mut(|d| d.insert_temp(Id::new("scan"), now));
-            std::thread::spawn(wallpaper::rescan);
-        }
+        watch_folder(ui);
         pictures(ctx, ui, cfg, 80);
     });
     heading(ui, tr("Animasi & rotasi", "Animation & rotation"));

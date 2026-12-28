@@ -504,6 +504,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
     let (main, r) = grow(o);
     let body = Rect::from_min_size(pos2(spread(W), main.top()), vec2(W, tall));
     let say = control::say(&cfg, &st);
+    let picture = crate::pic::get(ctx, &cfg.notch_pic).ok().flatten();
     let mut hot = r.union(rest);
     let round = match cfg.corner_style.as_str() { "pill" => 16.0, "square" => 4.0, _ => 13.0 };
     let radius = (round + 3.0 * an.hud.x * (bh > 40.0) as u8 as f32 + 7.0 * o).min(bh / 2.0 + 7.0 * o);
@@ -538,6 +539,14 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
         }
         if !full || o > 0.0 || an.hud.x > 0.0 {
             backdrop(r);
+        }
+        if let (Some(s), true) = (&picture, o > 0.0 || cfg.notch_pic.bar && !full) {
+            // where the notification side begins, the picture ends straight
+            let mut round = corners;
+            if beside * o > 1.0 {
+                if flip { (round.ne, round.se) = (0, 0) } else { (round.nw, round.sw) = (0, 0) }
+            }
+            crate::pic::notch(&pa, s, &cfg.notch_pic, main, body, control::head(&cfg), round, o, s.there(ctx), 1.0);
         }
         let line = if full { Rect::from_min_size(pos2(scr.left() + 6.0, scr.top() - up), vec2(scr.width() - 12.0, H)) } else { Rect::from_min_size(main.min, vec2(main.width(), bh)) };
         // the bar's own content makes way for a message, and both for the panel
@@ -610,7 +619,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
             if panel {
                 hot = hot.union(body);
             }
-            let on = Panel { ctx, a: f, o, bar, lines: lines(o, away), say: &say, surface: r, fresh: o < 0.15, cfg: &cfg, shelf: &shelf, st: &st, live: panel || demo, off: ctx.input(|i| i.viewport().inner_rect).map(|r| r.min.to_vec2()).unwrap_or_default() };
+            let on = Panel { ctx, a: f, o, bar, lines: lines(o, away), say: &say, surface: r, fresh: o < 0.15, cfg: &cfg, shelf: &shelf, st: &st, live: panel || demo, glass: picture.as_ref().filter(|_| cfg.notch_pic.layout == "full").map_or(1.0, |s| s.glass(&cfg.notch_pic)), off: ctx.input(|i| i.viewport().inner_rect).map(|r| r.min.to_vec2()).unwrap_or_default() };
             on.control(ui, &clip, body, side, &mut acts);
             if an.side.x > 0.6 && side {
                 let x = if flip { body.right() } else { body.left() - SIDE };

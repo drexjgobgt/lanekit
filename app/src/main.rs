@@ -20,6 +20,7 @@ mod motion;
 mod native;
 mod notch;
 mod overlay;
+mod pic;
 mod platform;
 mod pulse;
 mod remove;
@@ -142,6 +143,7 @@ impl eframe::App for Host {
         PAINTS[4].fetch_add(1, Ordering::Relaxed);
         self.frames += 1;
         let cfg = shared::get().cfg.clone();
+        pic::keep(ctx, &cfg);
         let ppp = platform::primary_scale();
         let m = platform::primary_monitor().0;
         let at = |x: i32, y: i32| pos2(x as f32 / ppp, y as f32 / ppp);
@@ -251,6 +253,8 @@ impl Host {
     fn screenshot(&mut self, ctx: &egui::Context) {
         self.frames += 1;
         ctx.request_repaint();
+        let cfg = shared::get().cfg.clone();
+        pic::keep(ctx, &cfg);
         ctx.input_mut(|i| i.pointer = Default::default()); // the real mouse is not in the picture
         let demo_bg = |ctx: &egui::Context| {
             if let Some(t) = wallpaper::current(ctx) {

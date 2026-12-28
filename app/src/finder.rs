@@ -368,6 +368,37 @@ fn hints(pa: &egui::Painter, mut x: f32, y: f32, list: &[(&str, &str)], a: f32) 
     }
 }
 
+/// The picture of Search. `side` and `top` are the room it has beside the list and above it,
+/// `k` the scale (Settings shows a small one).
+#[allow(clippy::too_many_arguments)]
+pub fn backdrop(ctx: &egui::Context, pa: &egui::Painter, s: &crate::pic::Shown, p: &crate::pic::Pic, whole: Rect, side: f32, top: f32, a: f32, k: f32) {
+    use crate::pic::{part, shade, soft};
+    let c = pal();
+    let op = p.opacity as f32 / 100.0 * s.there(ctx);
+    let all = CornerRadius::same((18.0 * k) as u8);
+    let tall = |q: Rect| vec2(q.width(), q.height().max(471.0 * k));
+    match p.layout.as_str() {
+        "cover" => {
+            let q = Rect::from_min_max(whole.min, pos2(whole.right(), whole.bottom().min(whole.top() + top)));
+            let round = CornerRadius { sw: 0, se: 0, ..all };
+            s.paint(pa, q, round, part(s.size(), q, q.size(), p, pos2(0.5, 0.33)), op * a);
+            shade(pa, Rect::from_min_max(q.min, q.max + vec2(0.0, 1.0)), round, alpha(c.shell, a), true, |t| soft(t, 0.55, 1.0));
+        }
+        "full" => {
+            s.paint(pa, whole, all, part(s.size(), whole, tall(whole), p, pos2(0.72, 0.42)), op * a);
+            let v = s.veil(c.shell, c.sub, op);
+            shade(pa, whole, all, alpha(c.shell, a), false, |t| egui::lerp(v..=v * 0.5, soft(t, 0.42, 0.8)));
+        }
+        _ => {
+            // a little of it reaches under the list and fades there
+            let q = Rect::from_min_max(pos2(whole.right() - side - 56.0 * k, whole.top()), whole.max);
+            let round = CornerRadius { nw: 0, sw: 0, ..all };
+            s.paint(pa, q, round, part(s.size(), q, tall(q), p, pos2(0.56, 0.42)), op * a);
+            shade(pa, q, round, alpha(c.shell, a), false, |t| 1.0 - soft(t, 0.08, 0.5));
+        }
+    }
+}
+
 pub fn search(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, run: bool) {
     const ROW: f32 = 53.0;
     let (mut q, mut sel) = {
@@ -391,21 +422,38 @@ pub fn search(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, run: bool) {
             h
         }
     };
-    let shown = hits.len().min(7);
+    // a picture stands beside the list, on top of it, or behind it
+    let pic = shared::get().cfg.search_pic.clone();
+    let got = crate::pic::get(ctx, &pic);
+    let (side, hero) = match (&got, pic.layout.as_str()) { (Err(()), _) | (_, "full") => (0.0, 0.0), (_, "cover") => (0.0, 118.0), _ => (236.0, 0.0) };
     let head = 56.0;
+    let top = scr.height() * if hero > 0.0 { 0.12 } else { 0.17 };
+    let room = ((scr.height() - top - head - hero - 24.0 - 8.0 - 36.0 - 12.0) / ROW).max(2.0) as usize;
+    let shown = hits.len().min(7).min(room);
     let label = if q.trim().is_empty() && shown > 0 { 24.0 } else { 0.0 };
-    let want_h = head + label + shown as f32 * ROW + if shown > 0 { 8.0 } else { 0.0 } + 36.0;
+    let want_h = hero + head + label + shown as f32 * ROW + if shown > 0 { 8.0 } else { 0.0 } + 36.0;
     let h = motion::value(ctx, Id::new("sh"), want_h, Feel::Normal, age < 0.05);
-    let r = Rect::from_min_size(pos2(scr.center().x - 330.0, scr.height() * 0.17 + (1.0 - a) * 10.0), vec2(660.0, h));
-    theme::shadow(&pa, r, 18, (170.0 * a) as u8);
-    pa.rect(r, CornerRadius::same(18), alpha(c.shell, a), Stroke::new(1.0_f32, alpha(c.border, a)), egui::StrokeKind::Inside);
+    let whole = Rect::from_min_size(pos2(scr.center().x - 330.0 - side / 2.0, top + (1.0 - a) * 10.0), vec2(660.0 + side, h));
+    let r = Rect::from_min_max(pos2(whole.left(), whole.top() + hero.min(h)), whole.max - vec2(side, 0.0));
+    theme::shadow(&pa, whole, 18, (170.0 * a) as u8);
+    pa.rect_filled(whole, CornerRadius::same(18), alpha(c.shell, a));
+    if let Ok(Some(s)) = &got {
+        backdrop(ctx, &pa, s, &pic, whole, side, hero + head, a, 1.0);
+    }
+    pa.rect_stroke(whole, CornerRadius::same(18), Stroke::new(1.0_f32, alpha(c.border, a)), egui::StrokeKind::Inside);
+    if hero > 0.0 {
+        let q = Rect::from_min_max(pos2(r.left() + 12.0, r.top() + 5.0), pos2(r.right() - 12.0, r.top() + head - 7.0));
+        pa.rect(q, CornerRadius::same(14), alpha(c.shell, 0.86 * a), Stroke::new(1.0_f32, alpha(c.border, a)), egui::StrokeKind::Inside);
+    }
     theme::icon(&pa, pos2(r.left() + 30.0, r.top() + head / 2.0), if run { ic::RUN } else { ic::SEARCH }, 17.0, alpha(c.sub, a));
     let hint = if run { tr("Jalankan: nama program, folder, atau alamat", "Run: a program, folder or address") } else { tr("Cari aplikasi, jendela, setelan, atau hitung…", "Search apps, windows, settings, or a sum…") };
     if field(ui, Rect::from_min_max(pos2(r.left() + 54.0, r.top() + 8.0), pos2(r.right() - 24.0, r.top() + head - 8.0)), "q", &mut q, hint, 18.0, a) {
         sel = 0;
         ctx.request_repaint();
     }
-    pa.hline(r.x_range(), r.top() + head, Stroke::new(1.0_f32, alpha(c.border, a)));
+    if hero == 0.0 {
+        pa.hline(r.x_range(), r.top() + head, Stroke::new(1.0_f32, alpha(c.border, a)));
+    }
     let (mut go, mut quit) = (None, false);
     let n = hits.len();
     ctx.input(|i| {
@@ -422,7 +470,7 @@ pub fn search(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, run: bool) {
         clip.text(pos2(r.left() + 20.0, y + 15.0), Align2::LEFT_CENTER, tr("BERJALAN & SERING DIPAKAI", "RUNNING & FREQUENT"), semi(10.0), alpha(c.sub, a));
         y += label;
     }
-    let first = sel.saturating_sub(6).min(n - shown);
+    let first = sel.saturating_sub(shown.max(1) - 1).min(n - shown);
     let mut hit = false;
     if n > 0 {
         // the marker glides to the chosen row
@@ -461,12 +509,16 @@ pub fn search(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, run: bool) {
     pa.hline(r.x_range(), r.bottom() - 36.0, Stroke::new(1.0_f32, alpha(c.border, a)));
     let l: &[(&str, &str)] = if run { &[("Enter", tr("jalankan", "run")), ("Esc", tr("tutup", "close"))] } else { &[("Enter", tr("buka", "open")), ("!", tr("perintah", "command")), ("@", tr("folder", "folder")), ("Esc", tr("tutup", "close"))] };
     hints(&clip, r.left() + 18.0, fy, l, a);
+    if pic.layout == "full" && matches!(got, Ok(Some(_))) && (n > 0 || !q.trim().is_empty()) {
+        // the picture is stronger on this side
+        clip.rect_filled(Rect::from_min_max(pos2(r.right() - if n > 0 { 74.0 } else { 104.0 }, fy - 11.0), pos2(r.right() - 9.0, fy + 11.0)), 8.0, alpha(c.shell, 0.86 * a));
+    }
     if n > 0 {
         clip.text(pos2(r.right() - 18.0, fy), Align2::RIGHT_CENTER, format!("{} / {n}", sel + 1), reg(12.0), alpha(c.sub, a));
     } else if !q.trim().is_empty() {
         clip.text(pos2(r.right() - 18.0, fy), Align2::RIGHT_CENTER, tr("Tidak ketemu", "Nothing found"), reg(12.0), alpha(c.sub, a));
     }
-    if !hit && ctx.input(|i| i.pointer.primary_clicked()) && !r.contains(ctx.pointer_latest_pos().unwrap_or_default()) {
+    if !hit && ctx.input(|i| i.pointer.primary_clicked()) && !whole.contains(ctx.pointer_latest_pos().unwrap_or_default()) {
         quit = true;
     }
     {

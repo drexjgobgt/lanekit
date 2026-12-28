@@ -104,7 +104,7 @@ const ART: [(&str, &str); 20] = [
 ];
 pub const ART_CREDIT: &str = "David Revoy · CC BY 4.0";
 /// Where the paintings are: beside the program, or in the source folder it was built in.
-fn art_dir() -> Option<&'static PathBuf> {
+pub fn art_dir() -> Option<&'static PathBuf> {
     static DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
         let exe = std::env::current_exe().ok()?;
@@ -244,6 +244,18 @@ pub fn forget() {
         look(c.clone());
     }
 }
+/// The file that is on the desktop, as far as LaneKit has looked.
+static NOW: Mutex<Option<PathBuf>> = Mutex::new(None);
+pub fn file_now() -> Option<PathBuf> {
+    if crate::shared::is_demo() {
+        return art_dir().map(|d| d.join("previews").join(format!("{}.jpg", ART[16].0)));
+    }
+    NOW.lock().unwrap().clone()
+}
+/// Your own pictures in the folder.
+pub fn files() -> Vec<PathBuf> {
+    FILES.lock().unwrap().clone()
+}
 fn look(ctx: egui::Context) {
     static LAST: Mutex<Option<(String, Option<std::time::SystemTime>)>> = Mutex::new(None);
     std::thread::spawn(move || {
@@ -253,6 +265,8 @@ fn look(ctx: egui::Context) {
         if *last == now {
             return;
         }
+        *NOW.lock().unwrap() = Some(PathBuf::from(&path)).filter(|p| p.is_file());
+        crate::pic::forget_desktop();
         *SOFT.lock().unwrap() = None;
         *DESK.lock().unwrap() = None;
         let img = load(std::path::Path::new(&path), 1600).unwrap_or_else(|| scene(0, 960, 540));
