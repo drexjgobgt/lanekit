@@ -48,6 +48,9 @@ Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Name: "{autoprograms}\LaneKit"; Filename: "{app}\lanekit.exe"
 Name: "{autodesktop}\LaneKit"; Filename: "{app}\lanekit.exe"; Tasks: desktopicon
 
+[UninstallDelete]
+Type: files; Name: "{app}\setup.sha256"
+
 [Registry]
 ; the same value as "Start at sign-in" in LaneKit's own Settings
 Root: HKCU; Subkey: "{#Run}"; ValueType: string; ValueName: "LaneKit"; ValueData: """{app}\lanekit.exe"""; Tasks: startup
@@ -78,6 +81,13 @@ begin
     if not QuitLaneKit(ExpandConstant('{tmp}\lanekit.exe')) then
       Result := 'LaneKit is still running. Quit it with the power button in its Settings, then try again.';
   end;
+end;
+
+// LaneKit compares this with GitHub, so that it also finds a release rebuilt under the same number.
+procedure CurStepChanged(Step: TSetupStep);
+begin
+  if Step = ssPostInstall then
+    SaveStringToFile(ExpandConstant('{app}\setup.sha256'), GetSHA256OfFile(ExpandConstant('{srcexe}')), False);
 end;
 
 function InitializeUninstall(): Boolean;

@@ -1,6 +1,6 @@
 # The whole way of an update on this PC: a local server plays GitHub, an old copy from a test setup with its
 # own id and folder finds the new version, says so, refuses a damaged file, survives a setup that fails,
-# then replaces itself and comes back. Your installed LaneKit is not touched. About 90 s, no mouse.
+# then replaces itself and comes back. Your installed LaneKit is not touched. About 2 min, no mouse.
 #   -Old and -New: two builds with different versions. -Iscc: the compiler of Inno Setup.
 param([string]$Old, [string]$New, [string]$Iscc, [string]$Out)
 if (Get-Process lanekit, snapylane, lanekit-update -ErrorAction SilentlyContinue) { 'STOP another LaneKit or SnapyLane is running'; return }
@@ -21,13 +21,13 @@ $iss = (Get-Content "$root\tools\setup.iss" -Raw).Replace('{{6E0D1B5C-3B0A-4C57-
 $iss | Out-File "$root\tools\setup-test.iss" -Encoding utf8
 function Build($exe, $v, $to) { $s = "$Out\stage$v"; New-Item -ItemType Directory -Force $s | Out-Null; Copy-Item $exe "$s\lanekit.exe"; & $Iscc /Q "/DVersion=$v" "/DStage=$s" "/DOut=$Out\srv" "/F$to" "$root\tools\setup-test.iss" | Out-Null; if ($LASTEXITCODE) { throw "ISCC $LASTEXITCODE" } }
 $vo = '0.8.1'; $vn = '0.8.2'
-try { Build $Old $vo 'old'; Build $New $vn 'LaneKit-Setup' } finally { Remove-Item "$root\tools\setup-test.iss" }
+try { Build $Old $vo 'old'; Build $New $vn 'LaneKit-Setup'; 'rebuilt' | Out-File "$Out\stage$vn\rebuilt.txt"; Build $New $vn 'again' } finally { Remove-Item "$root\tools\setup-test.iss" }
 Copy-Item "$env:WINDIR\System32\where.exe" "$Out\srv\fails.exe" # runs, does nothing, ends with an error
 'good' | Out-File "$Out\srv\mode" -Encoding ascii
 $js = @'
 const h=require('http'),fs=require('fs'),c=require('crypto'),d=process.argv[2]+'/',log=[];
 h.createServer((q,r)=>{const m=fs.readFileSync(d+'mode','utf8').trim();fs.appendFileSync(d+'asked',q.url+' | '+q.headers['user-agent']+' | '+Object.keys(q.headers).sort()+'\n');
-if(q.url=='/latest'){if(m=='busy'){r.statusCode=403;return r.end('{}')}const f=m=='fails'?'fails.exe':'LaneKit-Setup.exe',b=fs.readFileSync(d+f);let s=c.createHash('sha256').update(b).digest('hex');if(m=='bad')s='0'.repeat(64);
+if(q.url=='/latest'){if(m=='busy'){r.statusCode=403;return r.end('{}')}const f=m=='fails'?'fails.exe':m=='again'?'again.exe':'LaneKit-Setup.exe',b=fs.readFileSync(d+f);let s=c.createHash('sha256').update(b).digest('hex');if(m=='bad')s='0'.repeat(64);
 return r.end(JSON.stringify({tag_name:'v0.8.2',draft:false,prerelease:false,assets:[{name:'LaneKit-Setup.exe',browser_download_url:'http://127.0.0.1:18432/'+f,size:b.length,digest:'sha256:'+s}]}))}
 r.end(fs.readFileSync(d+q.url.replace(/[^\w.-]/g,'')))}).listen(18432,'127.0.0.1');
 '@
@@ -54,6 +54,10 @@ try {
   Check 'the new version is installed and running' $new "$([int]$t.Elapsed.TotalSeconds) s"
   Start-Sleep 3; Check 'one shell with its guardian, taskbar away' ((Up) -eq 2 -and -not (Bar)) "processes $(Up)"
   Check 'nothing newer now' ((State).update.state -eq 'newest') (State).update.state
+  Press; Start-Sleep 2; Check 'its own setup is not offered again' ((State).update.state -eq 'newest') (State).update.state
+  Mode 'again'; Press; Check 'a release rebuilt under the same number is found' (Until { (State).update.state -eq 'ready' } 5000) (State).update.version
+  Press; Check 'and installed' (Until { (Test-Path "$dir\rebuilt.txt") -and (Up) -eq 2 -and (State).update.state -eq 'newest' } 60000)
+  Press; Start-Sleep 2; Check 'once' ((State).update.state -eq 'newest') (State).update.state
   Check 'sign-in entries untouched' (((Get-ItemProperty $run).LaneKit -eq $own) -and -not (Get-ItemProperty $run).LaneKitTest)
   [void](Until { -not (Test-Path "$store\*") } 50000); Check 'the download is cleaned up' (-not (Test-Path "$store\*"))
   Get-Content "$Out\srv\asked" | Select-Object -Unique

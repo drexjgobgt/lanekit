@@ -32,6 +32,20 @@ struct Release {
     sha: String,
 }
 
+impl Release {
+    /// A rebuilt release of the version that runs now.
+    fn again(&self) -> bool {
+        same(&self.version, VERSION)
+    }
+    /// What it is remembered by: a rebuilt release is a new one.
+    fn key(&self) -> String {
+        if self.again() { format!("{} {}", self.version, self.sha) } else { self.version.clone() }
+    }
+    fn title(&self) -> String {
+        format!("LaneKit {} {}", self.version, if self.again() { tr("punya perbaikan", "has a fix") } else { tr("sudah tersedia", "is ready") })
+    }
+}
+
 /// update.json in the config folder.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -41,7 +55,7 @@ struct Saved {
     /// the last answer had nothing newer
     newest: bool,
     release: Option<Release>,
-    /// the version the Notch has already announced
+    /// the release the Notch has already announced (see `Release::key`)
     told: String,
     /// the version that ran last
     ran: String,
@@ -96,6 +110,24 @@ fn newer(a: &str, than: &str) -> bool {
     matches!((numbers(a), numbers(than)), (Some(a), Some(b)) if a > b)
 }
 
+fn same(a: &str, b: &str) -> bool {
+    numbers(a).is_some() && numbers(a) == numbers(b)
+}
+fn is_sha(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+/// Is this release for a copy of version `own` that came from the setup `from`?
+/// A release can be rebuilt under its old number; then only the setup's checksum differs.
+/// A copy that does not know its setup (from a zip, or built by hand) waits for a higher number.
+fn wanted(tag: &str, sha: &str, own: &str, from: &str) -> bool {
+    newer(tag, own) || same(tag, own) && is_sha(sha) && is_sha(from) && !sha.eq_ignore_ascii_case(from)
+}
+/// The checksum of the setup this copy came from; the setup writes it beside the program.
+fn origin() -> &'static str {
+    static SHA: OnceLock<String> = OnceLock::new();
+    SHA.get_or_init(|| std::env::current_exe().ok().and_then(|e| std::fs::read_to_string(e.with_file_name("setup.sha256")).ok()).map(|s| s.trim().to_lowercase()).unwrap_or_default())
+}
+
 /// http://127.0.0.1:<port>/..., and not http://127.0.0.1:80@elsewhere/
 fn local(url: &str) -> bool {
     url.strip_prefix("http://127.0.0.1:").and_then(|r| r.split('/').next()).is_some_and(|port| port.parse::<u16>().is_ok())
@@ -108,15 +140,15 @@ fn sound(r: &Release, testing: bool) -> bool {
     allowed(&r.url, testing) && (1..=MAX).contains(&r.size) && r.sha.len() == 64
 }
 
-/// What GitHub said: a release newer than `own`, or None.
-fn read_answer(body: &[u8], own: &str) -> Result<Option<Release>, Fail> {
+/// What GitHub said: a release for this copy (see `wanted`), or None.
+fn read_answer(body: &[u8], own: &str, from: &str) -> Result<Option<Release>, Fail> {
     let v: serde_json::Value = serde_json::from_slice(body).map_err(|_| Fail::Odd)?;
     let tag = v["tag_name"].as_str().ok_or(Fail::Odd)?;
-    if v["draft"] == true || v["prerelease"] == true || !newer(tag, own) {
+    let a = v["assets"].as_array().and_then(|l| l.iter().find(|a| a["name"] == SETUP)).unwrap_or(&serde_json::Value::Null);
+    let sha = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|d| is_sha(d)).unwrap_or("");
+    if v["draft"] == true || v["prerelease"] == true || !wanted(tag, sha, own, from) {
         return Ok(None);
     }
-    let a = v["assets"].as_array().and_then(|l| l.iter().find(|a| a["name"] == SETUP)).unwrap_or(&serde_json::Value::Null);
-    let sha = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit())).unwrap_or("");
     Ok(Some(Release {
         version: tag.strip_prefix('v').unwrap_or(tag).into(),
         tag: tag.into(),
@@ -151,7 +183,7 @@ fn load() -> Saved {
         return Saved { newest: true, ..Default::default() };
     }
     let mut s: Saved = std::fs::read_to_string(file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    if s.release.as_ref().is_some_and(|r| !newer(&r.version, VERSION)) {
+    if s.release.as_ref().is_some_and(|r| !wanted(&r.version, &r.sha, VERSION, origin())) {
         (s.release, s.newest) = (None, true); // it is this one now
     }
     s
@@ -193,6 +225,8 @@ pub struct View {
     /// unknown | newest | ready | looking | loading | installing | error
     pub state: &'static str,
     pub version: String,
+    /// "LaneKit 0.9.0 is ready"
+    pub title: String,
     pub percent: Option<u32>,
     pub error: Option<&'static str>,
 }
@@ -209,6 +243,7 @@ pub fn view() -> View {
     };
     View {
         state,
+        title: s.release.as_ref().map(|r| r.title()).unwrap_or_default(),
         version: s.release.map_or(VERSION.into(), |r| r.version),
         percent: if let Stage::Loading(n) = stage { Some(n) } else { None },
         error: if let Stage::Failed(f) = stage { Some(f.text()) } else { None },
@@ -279,7 +314,7 @@ fn run() {
         }
         if auto && can_install() {
             let s = saved();
-            let version = s.release.map(|r| r.version).unwrap_or_default();
+            let version = s.release.map(|r| r.key()).unwrap_or_default();
             if by_itself(&version, &s.tried, now(), alone(p::untouched(), busy())) {
                 keep(|s| s.tried = (version, now()));
                 install(true);
@@ -321,9 +356,9 @@ pub fn just_said() -> bool {
 }
 /// Announce a new version, once.
 fn tell() {
-    let Some(r) = saved().release.filter(|r| r.version != saved().told) else { return };
-    if shared::get().cfg.update_check && can_say() && keep(|s| std::mem::replace(&mut s.told, r.version.clone()) != r.version) {
-        say(format!("LaneKit {} {}", r.version, tr("sudah tersedia", "is ready")), tr("Klik untuk memperbarui", "Click to update"));
+    let Some(r) = saved().release.filter(|r| r.key() != saved().told) else { return };
+    if shared::get().cfg.update_check && can_say() && keep(|s| std::mem::replace(&mut s.told, r.key()) != r.key()) {
+        say(r.title(), tr("Klik untuk memperbarui", "Click to update"));
     }
 }
 
@@ -335,7 +370,7 @@ fn look(by_hand: bool) {
         body.extend_from_slice(b);
         if body.len() > 4 << 20 { Err(Fail::Odd) } else { Ok(()) }
     });
-    match answer.and_then(|_| read_answer(&body, VERSION)) {
+    match answer.and_then(|_| read_answer(&body, VERSION, origin())) {
         Ok(r) => {
             keep(|s| (s.newest, s.release) = (r.is_none(), r));
             set(Stage::Idle);
@@ -584,16 +619,22 @@ mod tests {
     #[test]
     fn answers() {
         let none = serde_json::json!({});
-        let r = read_answer(&answer("v0.9.0", none.clone()), "0.8.1").unwrap().unwrap();
+        let r = read_answer(&answer("v0.9.0", none.clone()), "0.8.1", "").unwrap().unwrap();
         assert_eq!((r.version.as_str(), r.tag.as_str(), r.size, r.sha.as_str()), ("0.9.0", "v0.9.0", 3, SHA));
         assert!(sound(&r, false));
-        assert_eq!(read_answer(&answer("v0.8.1", none), "0.8.1"), Ok(None));
-        assert_eq!(read_answer(&answer("v0.9.0", serde_json::json!({"draft": true})), "0.8.1"), Ok(None));
-        assert_eq!(read_answer(&answer("v0.9.0", serde_json::json!({"prerelease": true})), "0.8.1"), Ok(None));
-        assert_eq!(read_answer(b"<html>", "0.8.1"), Err(Fail::Odd));
-        assert_eq!(read_answer(b"{}", "0.8.1"), Err(Fail::Odd));
+        assert_eq!(read_answer(&answer("v0.8.1", none.clone()), "0.8.1", ""), Ok(None));
+        // rebuilt under the same number: only for a copy that came from another setup
+        assert_eq!(read_answer(&answer("v0.8.1", none.clone()), "0.8.1", SHA), Ok(None));
+        let other = "0".repeat(64);
+        assert!(read_answer(&answer("v0.8.1", none.clone()), "0.8.1", &other).unwrap().is_some_and(|r| r.sha == SHA));
+        assert_eq!(read_answer(&answer("v0.8.0", none), "0.8.1", &other), Ok(None));
+        assert_eq!(read_answer(&answer("v0.8.1", serde_json::json!({"assets": []})), "0.8.1", &other), Ok(None));
+        assert_eq!(read_answer(&answer("v0.9.0", serde_json::json!({"draft": true})), "0.8.1", ""), Ok(None));
+        assert_eq!(read_answer(&answer("v0.9.0", serde_json::json!({"prerelease": true})), "0.8.1", ""), Ok(None));
+        assert_eq!(read_answer(b"<html>", "0.8.1", ""), Err(Fail::Odd));
+        assert_eq!(read_answer(b"{}", "0.8.1", ""), Err(Fail::Odd));
         // without a setup, a checksum or a sensible size there is only the page to offer
-        let r = read_answer(&answer("v0.9.0", serde_json::json!({"assets": []})), "0.8.1").unwrap().unwrap();
+        let r = read_answer(&answer("v0.9.0", serde_json::json!({"assets": []})), "0.8.1", "").unwrap().unwrap();
         assert!(!sound(&r, false));
         let good = Release { url: format!("{RELEASES}/download/v0.9.0/{SETUP}"), size: 3, sha: SHA.into(), ..Default::default() };
         assert!(sound(&good, false));

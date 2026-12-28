@@ -296,6 +296,16 @@ fn click(i: &Item) {
     }
 }
 
+/// Close the list of running apps and give the focus back, so that the click that
+/// follows finds the app in front that was there before.
+fn close_list() {
+    if shared::get().ov == Some(shared::Ov::Tray) {
+        shared::dismiss(true);
+        let mut s = shared::get();
+        s.foreground = s.before;
+    }
+}
+
 /// Win+1…9
 pub fn activate_nth(n: usize) {
     let l = {
@@ -451,7 +461,9 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     });
     let depth_of = |q: egui::Pos2| if !side { scr.bottom() - q.y } else if right { scr.right() - q.x } else { q.x - scr.left() };
     let along = demo.map(|k| centers[0] + k * pitch).or(ptr.map(|q| if side { q.y } else { q.x }));
-    let near = demo.is_some() || out > 0.6 && ptr.is_some_and(|q| depth_of(q) < height + EDGE + (max - size)) && along.is_some_and(|a| a > start - pad && a < start - pad + base_len);
+    // the list of running apps begins right above the bar, so the big icons' room is not the Dock's then
+    let above = if running { 0.0 } else { max - size };
+    let near = demo.is_some() || out > 0.6 && ptr.is_some_and(|q| depth_of(q) < height + EDGE + above) && along.is_some_and(|a| a > start - pad && a < start - pad + base_len);
     let menu_open = an.menu.is_some();
     let goal = if near && !menu_open && cfg.magnification { 1.0 } else { 0.0 };
     if live {
@@ -564,6 +576,9 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
             }
             if res.clicked() {
                 an.menu = None;
+                if running && it.kind != Kind::Tray {
+                    close_list();
+                }
                 if it.wins.is_empty() && matches!(it.kind, Kind::Pin(_)) {
                     // a second click does not start it anew while it hops: the icon would jump
                     if an.bounce.get(&it.icon).is_none_or(|l| hop(now - l.at, l.seen).is_none()) {
@@ -585,6 +600,10 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
                 an.drag = Some(i);
             }
         }
+        // a press on the Dock closes the list of running apps, wherever it lands; the arrow does it itself
+        if live && running && ctx.input(|i| i.pointer.any_click()) && !hovered.is_some_and(|h| list[h.0].kind == Kind::Tray) {
+            close_list();
+        }
         if let (Some(from), Some(a)) = (an.drag, along) {
             let pins = cfg.pinned.len();
             let to = real.iter().map(|k| centers[*k]).enumerate().skip(1).take(pins).min_by(|x, y| (x.1 - a).abs().total_cmp(&(y.1 - a).abs())).map(|x| x.0).unwrap_or(from);
@@ -603,7 +622,8 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
                 }
             }
         }
-        if let Some((i, r)) = hovered.filter(|h| an.menu.is_none() && an.drag.is_none() && !(running && list[h.0].kind == Kind::Tray)) {
+        // no names over the list of running apps, which lies right there
+        if let Some((i, r)) = hovered.filter(|_| an.menu.is_none() && an.drag.is_none() && !running) {
             let g = pa.layout_no_wrap(list[i].name.chars().take(46).collect(), semi(12.0), c.text);
             let s = g.size() + vec2(20.0, 10.0);
             let q = if !side { pos2(r.center().x, r.top() - 10.0 - s.y / 2.0) } else if right { pos2(r.left() - 10.0 - s.x / 2.0, r.center().y) } else { pos2(r.right() + 10.0 + s.x / 2.0, r.center().y) };
@@ -627,7 +647,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     let rest = rect(start - pad, base_len, EDGE + hide, height);
     let mut hot = bar.expand(EDGE);
     if near {
-        hot = hot.union(rect(start - pad, base_len, 0.0, height + max - size + EDGE));
+        hot = hot.union(rect(start - pad, base_len, 0.0, height + above + EDGE));
     }
     if menu_open || an.menu.is_some() {
         hot = scr;

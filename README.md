@@ -50,6 +50,7 @@
 ### New in 0.8.2
 
 - **Updates**: LaneKit tells you about a new version and installs it in one press, or by itself if you allow it.
+- **A smooth Dock beside the list of running apps**: it stood still while that list was open. Fixed in the build of 28 December 2026.
 - **Alt+Tab with pictures**: each window as a card you can also click.
 - **Real app icons**: Store apps and apps that Windows shows without an icon now have theirs.
 - **More reliable swipes**: quick three-finger flicks count, and Windows' own gestures no longer open on top.
@@ -288,6 +289,8 @@ The live tests in `tools/tests` use the real keyboard and mouse. Close LaneKit f
 .\tools\tests\baru.ps1   -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
 .\tools\tests\atur.ps1   -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
 .\tools\tests\gerak.ps1  -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
+.\tools\tests\susur.ps1  -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
+.\tools\tests\klikdock.ps1 -Exe .\app\target\release\lanekit.exe -Out $env:TEMP\lk
 ```
 
 If LaneKit is useful to you, a star helps others find it.

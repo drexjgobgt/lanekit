@@ -143,6 +143,11 @@ fn come(ov: Ov) {
     if ov != Ov::Switcher {
         p::activate(me);
     }
+    if ov == Ov::Tray {
+        // the Dock stays in use beside its list, so it has to hear the mouse itself;
+        // after the focus, which puts the overlay on top again
+        p::raise(fx::DOCK.load(Ordering::Relaxed));
+    }
     crate::switch::note(format!("{} on screen", if ov == Ov::Switcher { "list" } else { "overlay" }));
     let (open, fading, front) = {
         let s = shared::get();

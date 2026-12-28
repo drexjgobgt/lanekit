@@ -1417,7 +1417,7 @@ fn update_rows(ui: &mut Ui, cfg: &mut Config) {
     let direct = ready && update::can_install();
     let (tile, title, sub) = match u.state {
         "newest" => ((GREEN, ic::CHECK), format!("LaneKit {own} {}", tr("sudah yang terbaru", "is the newest")), ""),
-        "ready" => ((BLUE, ic::ARROW_DOWN), format!("LaneKit {v} {}", tr("sudah tersedia", "is ready")), if direct {
+        "ready" => ((BLUE, ic::ARROW_DOWN), u.title.clone(), if direct {
             tr("LaneKit menutup sebentar, lalu terbuka lagi", "LaneKit closes for a moment and comes back")
         } else if update::installed() {
             tr("Tidak bisa dipasang dari sini. Unduh dari halamannya", "It cannot be installed from here. Download it from its page")
