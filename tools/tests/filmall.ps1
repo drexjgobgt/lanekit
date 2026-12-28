@@ -22,6 +22,7 @@ $list = @(
   @('snap', $A, 6.5, @(300, 1500, 2700, 3900), @('flip;snap_left', 'flip;snap_up', 'flip;snap_right', 'flip;snap_down')),
   @('snapexp', 0, 6.5, @(300, 1500, 2700, 3900), @('flip;snap_left', 'flip;snap_up', 'flip;snap_right', 'flip;snap_down')),
   @('snapweb', 0, 6.5, @(300, 1500, 2700, 3900), @('flip;snap_left', 'flip;snap_up', 'flip;snap_right', 'flip;snap_down')),
+  @('wall', $A, 6, @(300, 1500, 2000, 3400), @('flip;wall_picker', 'flip;+27;-27', 'flip;+27;-27', 'flip;escape')),
   @('settings', $A, 5, @(, 300), @(, 'flip;settings')),
   @('close', $C, 4, @(, 300), @(, "flip;close $([int64]$C)"))
 )

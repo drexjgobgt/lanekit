@@ -365,6 +365,44 @@ pub fn step(random: bool) {
 
 pub const STYLES: [(&str, &str); 4] = [("carousel", "Carousel"), ("slices", "Slices"), ("grid", "Grid"), ("hex", "Hex")];
 
+/// The chosen picture over the whole screen, the way it would look. Each new one comes
+/// up over the last, so quick steps stay smooth. False as long as there is none yet.
+fn preview(ctx: &egui::Context, pa: &egui::Painter, lib: &[Item], sel: usize, a: f32, fresh: bool) {
+    let id = egui::Id::new("wall-preview");
+    let (mut l, mut last): (Vec<(usize, motion::Spring)>, f64) = if fresh { Default::default() } else { ctx.data(|d| d.get_temp(id)).unwrap_or_default() };
+    let dt = motion::step(&mut last, ctx.input(|i| i.time));
+    if l.last().is_none_or(|x| x.0 != sel) && thumb(ctx, &lib[sel], 960).is_some() {
+        l.push((sel, motion::Spring::at(0.0)));
+    }
+    let scr = ctx.screen_rect();
+    for (i, s) in &mut l {
+        s.go(1.0, Feel::Normal, dt);
+        if let Some(t) = lib.get(*i).and_then(|it| thumb(ctx, it, 960)) {
+            pa.image(t.id(), scr, theme::cover_uv(t.size_vec2(), scr), Color32::WHITE.gamma_multiply(a * s.x));
+        }
+    }
+    if let Some(k) = l.iter().rposition(|x| x.1.still(1.0)) {
+        l.drain(..k);
+    }
+    if l.iter().any(|x| !x.1.still(1.0)) {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (l, last)));
+    // darker towards the row and the name
+    let mut m = egui::Mesh::default();
+    let mid = scr.top() + scr.height() * 0.45;
+    for (y, k) in [(scr.top(), 26.0), (mid, 26.0), (scr.bottom(), 215.0)] {
+        for x in [scr.left(), scr.right()] {
+            m.colored_vertex(pos2(x, y), Color32::from_black_alpha((k * a) as u8));
+        }
+    }
+    for k in [0, 2] {
+        m.add_triangle(k, k + 1, k + 2);
+        m.add_triangle(k + 1, k + 2, k + 3);
+    }
+    pa.add(m);
+}
+
 pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     let lib = library();
     let (mut sel, style) = {
@@ -374,9 +412,9 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     let scr = ctx.screen_rect();
     let pa = ui.painter().clone();
     let a = enter();
-    pa.rect_filled(scr, 0.0, Color32::from_black_alpha((205.0 * a) as u8));
     let n = lib.len() as i32;
     let cols = if style == "grid" { 5 } else if style == "hex" { 6 } else { 1 };
+    let first = age < 0.05;
     let (mut go, mut quit, mut new_style) = (false, false, None);
     ctx.input(|i| {
         use egui::Key::*;
@@ -394,35 +432,48 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
             new_style = Some(STYLES[(k + 1) % 4].0.to_string());
         }
     });
-    let smooth = motion::value(ctx, egui::Id::new("wall-pos"), sel as f32, Feel::Normal, age < 0.05);
+    // the row has no end: the place is counted on past the last picture, the short way round
+    let (id, m) = (egui::Id::new("wall-at"), n as f32);
+    let turn = |v: f32| (v + m / 2.0).rem_euclid(m) - m / 2.0;
+    let at = ctx.data(|d| d.get_temp::<f32>(id)).filter(|_| !first).unwrap_or(sel as f32);
+    let at = at + turn(sel as f32 - at);
+    ctx.data_mut(|d| d.insert_temp(id, at));
+    let smooth = motion::value(ctx, egui::Id::new("wall-pos"), at, Feel::Normal, first);
     let mut order: Vec<usize> = (0..lib.len()).collect();
     if cols == 1 {
-        order.sort_by(|x, y| (*y as f32 - smooth).abs().total_cmp(&(*x as f32 - smooth).abs()));
+        order.sort_by(|x, y| turn(*y as f32 - smooth).abs().total_cmp(&turn(*x as f32 - smooth).abs()));
+    }
+    // the picture that is looked at first is asked for first
+    let there = thumb(ctx, &lib[sel], if cols == 1 { 960 } else { 320 }).is_some();
+    if cols == 1 {
+        preview(ctx, &pa, &lib, sel, a, first);
+    } else {
+        pa.rect_filled(scr, 0.0, Color32::from_black_alpha((205.0 * a) as u8));
     }
     // grid and hex show a few rows and slide to the chosen one
     let (per, shown) = if style == "hex" { (6, 3.0) } else { (5, 4.0) };
     let rows = lib.len().div_ceil(per) as f32;
     let top = ((sel / per) as f32 - 1.0).clamp(0.0, (rows - shown).max(0.0));
-    let top = motion::value(ctx, egui::Id::new(("wall-top", per)), top, Feel::Normal, age < 0.05);
+    let top = motion::value(ctx, egui::Id::new(("wall-top", per)), top, Feel::Normal, first);
     let accent = pal().accent;
-    let c = scr.center() - vec2(0.0, if cols == 1 { 0.0 } else { 28.0 }); // room for the name
+    let c = if cols == 1 { pos2(scr.center().x, scr.bottom() - 288.0) } else { scr.center() - vec2(0.0, 28.0) }; // room for the name
     let mut hit = false;
     for i in order {
-        let d = i as f32 - smooth;
+        let d = if cols == 1 { turn(i as f32 - smooth) } else { i as f32 - smooth };
         let on = i == sel;
         // pictures far from the middle, or outside the rows shown, fade out
         let row = (i / per) as f32 - top;
-        let near = if cols == 1 { 8.0 - d.abs() } else { 1.0 - (-row).max(row - shown + 1.0).max(0.0) * 1.6 }.clamp(0.0, 1.0);
+        let near = if cols == 1 { (if there || age > 0.3 { 5.5 } else { 0.9 }) - d.abs() } else { 1.0 - (-row).max(row - shown + 1.0).max(0.0) * 1.6 }.clamp(0.0, 1.0);
         if near <= 0.0 {
             continue;
         }
         let a = a * near;
         let (r, poly): (Rect, Vec<egui::Pos2>) = match style.as_str() {
             "slices" => {
-                let w = if d.abs() < 1.0 { 90.0 + 560.0 * (1.0 - d.abs()) } else { 90.0 };
-                let x = if d.abs() < 1.0 { d * 385.0 } else { d.signum() * (385.0 + (d.abs() - 1.0) * 104.0) };
-                let r = Rect::from_center_size(c + vec2(x, 0.0), vec2(w, 420.0));
-                let k = 46.0;
+                let w = if d.abs() < 1.0 { 84.0 + 352.0 * (1.0 - d.abs()) } else { 84.0 };
+                let x = if d.abs() < 1.0 { d * 274.0 } else { d.signum() * (274.0 + (d.abs() - 1.0) * 98.0) };
+                let r = Rect::from_center_size(c + vec2(x, 0.0), vec2(w, 246.0));
+                let k = 27.0;
                 (r, vec![r.left_top() + vec2(k, 0.0), r.right_top() + vec2(k, 0.0), r.right_bottom() - vec2(k, 0.0), r.left_bottom() - vec2(k, 0.0)])
             }
             "grid" => {
@@ -439,9 +490,10 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
                 (Rect::from_center_size(q, vec2(s2 * 1.74, s2 * 2.0)), (0..6).map(|k| q + egui::Vec2::angled(std::f32::consts::FRAC_PI_3 * k as f32 + std::f32::consts::FRAC_PI_6) * s2).collect())
             }
             _ => {
-                let k = 0.82f32.powf(d.abs());
-                let x = d.signum() * (1.0 - 0.7f32.powf(d.abs())) * 760.0;
-                (Rect::from_center_size(c + vec2(x, 0.0), vec2(720.0, 405.0) * k), vec![])
+                // the chosen one is larger, the rest stand side by side
+                let k = 0.62 + 0.38 * (1.0 - d.abs()).max(0.0);
+                let x = d.signum() * (d.abs().min(1.0) * 362.0 + (d.abs() - 1.0).max(0.0) * 286.0);
+                (Rect::from_center_size(c + vec2(x, 0.0), vec2(432.0, 243.0) * k), vec![])
             }
         };
         if !scr.intersects(r) {
@@ -453,21 +505,23 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         let tint = Color32::WHITE.gamma_multiply(a * if on || !big { 1.0 } else { (1.0 - d.abs() * 0.16).max(0.25) });
         let t = thumb(ctx, &lib[i], if big { 960 } else { 320 });
         let ready = motion::value(ctx, egui::Id::new(("wall-ready", i, big)), t.is_some() as u8 as f32, Feel::Quick, false);
+        // an empty card is only shown when its picture takes long
+        let seen = if big { ready.max(((age - 0.25) * 6.0).clamp(0.0, 1.0)) } else { 1.0 };
         if poly.is_empty() {
             if big {
-                theme::shadow(&pa, r, 18, (130.0 * a) as u8);
+                theme::shadow(&pa, r, 18, (130.0 * a * seen) as u8);
             }
             match &t {
                 Some(t) if ready >= 1.0 => theme::image(&pa, r, t.id(), 14.0, tint, theme::cover_uv(t.size_vec2(), r)),
                 _ => {
-                    pa.rect_filled(r, 14.0, Color32::from_gray(28).gamma_multiply(a));
+                    pa.rect_filled(r, 14.0, Color32::from_gray(28).gamma_multiply(a * seen));
                     if let Some(t) = &t {
                         theme::image(&pa, r, t.id(), 14.0, tint.gamma_multiply(ready), theme::cover_uv(t.size_vec2(), r));
                     }
                 }
             }
             if on {
-                pa.rect_stroke(r.expand(4.0), CornerRadius::same(18), Stroke::new(2.5_f32, accent.gamma_multiply(a)), egui::StrokeKind::Inside);
+                pa.rect_stroke(r.expand(4.0), CornerRadius::same(18), Stroke::new(2.5_f32, accent.gamma_multiply(a * seen)), egui::StrokeKind::Inside);
             }
         } else {
             let b = Rect::from_points(&poly);
