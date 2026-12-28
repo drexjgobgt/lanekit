@@ -4,7 +4,7 @@ use crate::config::{Config, Launcher, PinnedApp, Remap, Rule};
 use crate::theme::{self, alpha, ic, icon, mix, pal, tr};
 use crate::widgets::{self as w, button, card, combo, field, heading, pill, reg, row, segmented, semi, slider, stepper, toggle, BLUE, GREEN, INDIGO, ORANGE, PINK, PURPLE, SLATE};
 use crate::wm::{self, Action};
-use crate::{hotkeys, notch, platform as p, shared, wallpaper};
+use crate::{hotkeys, notch, platform as p, shared, update, wallpaper};
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, Id, Key, Painter, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, ViewportCommand};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -35,7 +35,7 @@ const PAGES: [(&str, &str, &str, &str, &str); 12] = [
     (ic::TOUCHPAD, "Touchpad", "Touchpad", "Gestur 3 dan 4 jari di Precision Touchpad", "3 and 4 finger gestures on a Precision Touchpad"),
     (ic::KEYBOARD, "Pintasan & Cari", "Shortcuts & Search", "Pintasan keyboard, peluncur aplikasi, dan alias", "Keyboard shortcuts, app launchers and aliases"),
     (ic::PUZZLE, "Plugin", "Plugins", "Alat tambahan. Nyalakan yang kamu butuhkan", "Extra tools. Turn on what you need"),
-    (ic::GEAR, "Sistem", "System", "Bahasa, privasi rekam layar, dan pemulihan", "Language, screen capture privacy and recovery"),
+    (ic::GEAR, "Sistem", "System", "Bahasa, pembaruan, privasi rekam layar, dan pemulihan", "Language, updates, screen capture privacy and recovery"),
     (ic::PULSE, "Log", "Log", "Apa yang dilakukan LaneKit sejak dibuka", "What LaneKit has done since it started"),
     (ic::PERSON, "Akun & Lisensi", "Account & License", "Tidak ada akun, tidak ada lisensi", "No account and no license"),
 ];
@@ -49,7 +49,7 @@ const TOPICS: &[(usize, &str, &str)] = &[
     (6, "Gestur touchpad", "Touchpad gestures"),
     (7, "Tombol Win", "Win key"), (7, "Ubah pintasan", "Change shortcuts"), (7, "Alias pencarian", "Search aliases"), (7, "Peluncur aplikasi", "App launchers"),
     (8, "Remap keyboard", "Keyboard remap"), (8, "ZoomIt coret layar", "ZoomIt draw on screen"), (8, "Riwayat clipboard", "Clipboard history"),
-    (9, "Bahasa", "Language"), (9, "Mulai saat login", "Start at sign-in"), (9, "Sembunyikan dari rekam layar", "Hide from screen capture"), (9, "Kembalikan setelan awal", "Reset to defaults"),
+    (9, "Bahasa", "Language"), (9, "Mulai saat login", "Start at sign-in"), (9, "Pembaruan otomatis", "Automatic updates"), (9, "Versi LaneKit", "LaneKit version"), (9, "Sembunyikan dari rekam layar", "Hide from screen capture"), (9, "Kembalikan setelan awal", "Reset to defaults"),
     (10, "Log aktivitas", "Activity log"),
 ];
 
@@ -1119,6 +1119,8 @@ fn plugin_page(ui: &mut Ui, st: &mut St, cfg: &mut Config) {
 fn system_page(ui: &mut Ui, st: &mut St, cfg: &mut Config) {
     heading(ui, tr("Bahasa aplikasi", "Language"));
     card(ui, |ui| row(ui, (BLUE, ic::LANGUAGE), tr("Bahasa Aplikasi", "App language"), tr("Langsung berubah tanpa mulai ulang", "Changes at once, no restart"), "", |ui| segmented(ui, &mut cfg.language, &[("id", "Bahasa Indonesia"), ("en", "English")])));
+    heading(ui, tr("Pembaruan", "Updates"));
+    card(ui, |ui| update_rows(ui, cfg));
     heading(ui, tr("Sistem & privasi", "System & privacy"));
     card(ui, |ui| {
         let on = st.autostart.get_or_insert_with(p::autostart);
@@ -1141,6 +1143,46 @@ fn system_page(ui: &mut Ui, st: &mut St, cfg: &mut Config) {
                 ui.data_mut(|d| d.insert_temp(id, !sure));
             }
         });
+    });
+}
+
+fn update_rows(ui: &mut Ui, cfg: &mut Config) {
+    let u = update::view();
+    let (own, v) = (update::VERSION, &u.version);
+    let ready = u.state == "ready";
+    let direct = ready && update::can_install();
+    let (tile, title, sub) = match u.state {
+        "newest" => ((GREEN, ic::CHECK), format!("LaneKit {own} {}", tr("sudah yang terbaru", "is the newest")), ""),
+        "ready" => ((BLUE, ic::ARROW_DOWN), format!("LaneKit {v} {}", tr("sudah tersedia", "is ready")), if direct {
+            tr("LaneKit menutup sebentar, lalu terbuka lagi", "LaneKit closes for a moment and comes back")
+        } else if update::installed() {
+            tr("Tidak bisa dipasang dari sini. Unduh dari halamannya", "It cannot be installed from here. Download it from its page")
+        } else {
+            tr("Salinan ini tidak dipasang lewat setup. Unduh dari halamannya", "This copy did not come from the setup. Download it from its page")
+        }),
+        "looking" => ((BLUE, ic::RESET), tr("Mencari versi baru…", "Looking for a new version…").to_string(), ""),
+        "loading" => ((BLUE, ic::ARROW_DOWN), format!("{} {v}: {}%", tr("Mengunduh", "Downloading"), u.percent.unwrap_or(0)), ""),
+        "installing" => ((BLUE, ic::ARROW_DOWN), format!("{} {v}…", tr("Memasang", "Installing")), ""),
+        "error" => ((ORANGE, ic::WARN), format!("LaneKit {own}"), u.error.unwrap_or("")),
+        _ => ((SLATE, ic::INFO), format!("LaneKit {own}"), tr("Belum pernah dicek", "Not checked yet")),
+    };
+    row(ui, tile, &title, sub, "", |ui| {
+        if matches!(u.state, "looking" | "loading" | "installing") {
+            return;
+        }
+        let label = if direct { tr("Perbarui sekarang", "Update now") } else if ready { tr("Buka halamannya", "Open the page") } else { tr("Cek sekarang", "Check now") };
+        if button(ui, "", label, 124.0).clicked() {
+            update::press();
+        }
+    });
+    row(ui, (PURPLE, ic::BELL), tr("Kabari Kalau Ada Versi Baru", "Tell me about new versions"), tr("Bertanya ke GitHub sekali sehari, tanpa data tentang kamu atau PC ini", "Asks GitHub once a day, with nothing about you or this PC"), "", |ui| { toggle(ui, &mut cfg.update_check); });
+    if update::installed() {
+        row(ui, (GREEN, ic::LOOP), tr("Perbarui Sendiri", "Update by itself"), tr("Saat PC tidak disentuh selama 5 menit", "When nobody has touched the PC for 5 minutes"), tr("Tidak saat ada layar penuh, panel, atau timer. Juga bertanya ke GitHub sekali sehari.", "Not during a full screen, an open panel or a timer. It asks GitHub once a day too."), |ui| { toggle(ui, &mut cfg.update_auto); });
+    }
+    row(ui, (SLATE, ic::GLOBE), tr("Catatan Rilis", "Release notes"), "", "", |ui| {
+        if button(ui, "", tr("Buka", "Open"), 82.0).clicked() {
+            std::thread::spawn(|| p::launch_with(&update::page(), ""));
+        }
     });
 }
 
@@ -1186,7 +1228,7 @@ fn log_page(ui: &mut Ui, st: &mut St) {
 fn about_page(ui: &mut Ui) {
     let c = pal();
     heading(ui, tr("Status", "Status"));
-    card(ui, |ui| row(ui, (GREEN, ic::CHECK), tr("Semua fitur terbuka", "Every feature is open"), tr("Tanpa akun, tanpa lisensi, tanpa kirim data ke mana pun", "No account, no license, nothing is sent anywhere"), "", |ui| { pill(ui, tr("AKTIF", "ON"), theme::hex(0x0E4B38), theme::hex(0x6EE7B7)); }));
+    card(ui, |ui| row(ui, (GREEN, ic::CHECK), tr("Semua fitur terbuka", "Every feature is open"), tr("Tanpa akun, tanpa lisensi, tanpa pelacakan", "No account, no license, no tracking"), "", |ui| { pill(ui, tr("AKTIF", "ON"), theme::hex(0x0E4B38), theme::hex(0x6EE7B7)); }));
     heading(ui, tr("Yang kamu dapat", "What you get"));
     let cols = [
         (tr("Dasar", "Basics"), 0x3B4252, [tr("Notch dengan status PC", "Notch with PC status"), tr("Control Center", "Control Center"), tr("Musik, volume, kecerahan", "Music, volume, brightness"), tr("15 tema, gelap dan terang", "15 themes, dark and light"), tr("Dua bahasa", "Two languages")]),

@@ -30,6 +30,7 @@ mod sys;
 mod theme;
 mod touchpad;
 mod tray;
+mod update;
 mod wallpaper;
 mod widgets;
 mod wm;
@@ -401,6 +402,10 @@ fn main() -> eframe::Result<()> {
         guard::run(pid);
         return Ok(());
     }
+    if let Some(i) = args.iter().position(|a| a == "--install") {
+        update::helper(&args[i + 1..]);
+        return Ok(());
+    }
     if let Some(c) = after("--cmd") {
         std::process::exit(if hotkeys::send_command(&c) { 0 } else { 1 });
     }
@@ -464,6 +469,7 @@ fn main() -> eframe::Result<()> {
             touchpad::start();
             pulse::start(&cc.egui_ctx);
             pulse::configure(&cfg);
+            update::start();
             if !cfg.onboarded {
                 let mut s = shared::get();
                 s.settings_open = true;
@@ -474,10 +480,12 @@ fn main() -> eframe::Result<()> {
     }))
 }
 
+/// Held by the running shell; the setup looks for it too.
+pub const MUTEX: &str = "Local\\LaneKitShell";
 fn already_running() -> bool {
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::CreateMutexW;
-    let name = platform::wide("Local\\LaneKitShell");
+    let name = platform::wide(MUTEX);
     unsafe {
         let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         !h.is_null() && GetLastError() == ERROR_ALREADY_EXISTS
