@@ -703,7 +703,7 @@ pub fn genie_point(from: Rect, to: Rect, t: f32, u: f32, v: f32, fluid: bool) ->
     (lerp(lerp(fl, tl, k), lerp(fr, tr, k), u), y, row)
 }
 /// How much later than the lower edge the upper one sets out.
-const LAG: f32 = 0.4;
+const LAG: f32 = 0.22;
 
 /// Paint the running effect. Returns false when there is none.
 pub fn paint(ctx: &egui::Context, painter: &egui::Painter) -> bool {

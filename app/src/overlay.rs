@@ -154,15 +154,26 @@ fn come(ov: Ov) {
     SHOWN.store(true, Ordering::SeqCst);
     fx::ONLY_SHOWS.store(false, Ordering::SeqCst);
     fx::place(true);
-    if ov != Ov::Switcher {
-        p::activate(me);
-    }
-    if ov == Ov::Tray {
-        // the Dock stays in use beside its list, so it has to hear the mouse itself;
-        // after the focus, which puts the overlay on top again
-        p::raise(fx::DOCK.load(Ordering::Relaxed));
-    }
     crate::switch::note(format!("{} on screen", if ov == Ov::Switcher { "list" } else { "overlay" }));
+    if ov == Ov::Switcher {
+        return settle(me);
+    }
+    // Windows gives the focus only when the app that had it has let go, which took 35 ms
+    // here. Asked for by this thread, the way in would stand still for two pictures.
+    std::thread::spawn(move || {
+        if shared::get().ov.is_some() {
+            p::activate(me);
+        }
+        if ov == Ov::Tray {
+            // the Dock stays in use beside its list, so it has to hear the mouse itself;
+            // after the focus, which puts the overlay on top again
+            p::raise(fx::DOCK.load(Ordering::Relaxed));
+        }
+        settle(me);
+    });
+}
+/// The overlay may have been closed while it came on screen.
+fn settle(me: isize) {
     let (open, fading, front) = {
         let s = shared::get();
         (s.ov.is_some(), s.leaving.is_some(), s.front)
