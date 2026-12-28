@@ -71,6 +71,12 @@ pub fn prepare(o: Ov) {
     *SNAPS.lock().unwrap() = None;
 }
 
+/// The Dock is used beside the list of running apps. A press there can take the focus for
+/// a moment; were that another app, the list would close and the same click open it again.
+fn ours(w: isize) -> bool {
+    [&fx::OVERLAY, &fx::DOCK].iter().any(|h| h.load(Ordering::Relaxed) == w)
+}
+
 /// Everything the overlay window shows.
 pub fn paint(ctx: &egui::Context, live: bool) {
     crate::wallpaper::current(ctx); // from the very first picture, so Mission Control finds it ready
@@ -109,7 +115,7 @@ pub fn paint(ctx: &egui::Context, live: bool) {
                     ctx.request_repaint_after(wait);
                 }
             }
-            if n > 30 && ov != Ov::Switcher && ov != Ov::Capture && ctx.input(|i| i.viewport().focused == Some(false)) && p::foreground() != fx::OVERLAY.load(Ordering::Relaxed) && !crate::native::in_front() {
+            if n > 30 && ov != Ov::Switcher && ov != Ov::Capture && ctx.input(|i| i.viewport().focused == Some(false)) && !ours(p::foreground()) && !crate::native::in_front() {
                 shared::dismiss(false); // another app took the focus
                 return;
             }
