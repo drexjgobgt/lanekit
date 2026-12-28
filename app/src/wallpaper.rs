@@ -8,7 +8,7 @@ use crate::{fx, platform as p};
 use egui::{pos2, vec2, Align2, Color32, ColorImage, CornerRadius, Rect, Stroke, TextureHandle};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 struct Scene {
     name: &'static str,
@@ -213,7 +213,9 @@ pub fn drop_thumbs() {
     *THUMBS.lock().unwrap() = None;
 }
 
-static DESK: Mutex<Option<Option<TextureHandle>>> = Mutex::new(None);
+/// 1600 px wide: 5.8 MB at 16:9, kept for as long as LaneKit runs.
+static DESK: Mutex<Option<TextureHandle>> = Mutex::new(None);
+static CTX: OnceLock<egui::Context> = OnceLock::new();
 static SOFT: Mutex<Option<Option<TextureHandle>>> = Mutex::new(None);
 /// The desktop's picture out of focus, for behind the app list. Small: 0.5 MB.
 pub fn soft(ctx: &egui::Context) -> Option<TextureHandle> {
@@ -235,28 +237,42 @@ pub fn soft(ctx: &egui::Context) -> Option<TextureHandle> {
     });
     None
 }
+/// Something may have changed. Windows says so for every setting, so the pictures
+/// only go when the wallpaper really is another one, and the new one loads at once.
 pub fn forget() {
-    *SOFT.lock().unwrap() = None;
-    *DESK.lock().unwrap() = None;
+    if let Some(c) = CTX.get() {
+        look(c.clone());
+    }
 }
-/// The picture that is on the desktop now.
+fn look(ctx: egui::Context) {
+    static LAST: Mutex<Option<(String, Option<std::time::SystemTime>)>> = Mutex::new(None);
+    std::thread::spawn(move || {
+        let mut last = LAST.lock().unwrap();
+        let path = p::desktop_wallpaper();
+        let now = Some((path.clone(), std::fs::metadata(&path).and_then(|m| m.modified()).ok()));
+        if *last == now {
+            return;
+        }
+        *SOFT.lock().unwrap() = None;
+        *DESK.lock().unwrap() = None;
+        let img = load(std::path::Path::new(&path), 1600).unwrap_or_else(|| scene(0, 960, 540));
+        *DESK.lock().unwrap() = Some(ctx.load_texture("desktop", img, egui::TextureOptions::LINEAR));
+        *last = now;
+        // painting also hands the picture to the graphics card, long before it is needed
+        crate::pulse::repaint(crate::OVERLAY_ID);
+        crate::pulse::repaint(crate::NOTCH_ID);
+    });
+}
+/// The picture that is on the desktop now. Whoever asks first starts loading it.
 pub fn current(ctx: &egui::Context) -> Option<TextureHandle> {
     if crate::shared::is_demo() {
         return thumb(ctx, &Item::Anime(0), 1600);
     }
-    let mut g = DESK.lock().unwrap();
-    if let Some(t) = g.as_ref() {
-        return t.clone();
-    }
-    *g = Some(None);
-    let (ctx, vp) = (ctx.clone(), ctx.viewport_id());
-    std::thread::spawn(move || {
-        let img = load(std::path::Path::new(&p::desktop_wallpaper()), 1600).unwrap_or_else(|| scene(0, 960, 540));
-        let t = ctx.load_texture("desktop", img, egui::TextureOptions::LINEAR);
-        *DESK.lock().unwrap() = Some(Some(t));
-        crate::repaint_live(&ctx, vp);
+    CTX.get_or_init(|| {
+        look(ctx.clone());
+        ctx.clone()
     });
-    None
+    DESK.lock().unwrap().clone()
 }
 
 // ---------------------------------------------------------------- applying

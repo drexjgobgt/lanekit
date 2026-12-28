@@ -9,7 +9,7 @@ use crate::{fx, hotkeys, icons, platform as p};
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, Id, Key, Painter, Rect, Sense, Stroke, TextureHandle, Vec2};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, Weak};
 
 static FRAMES: AtomicU32 = AtomicU32::new(0);
 /// This overlay has been brought on screen.
@@ -49,16 +49,19 @@ pub fn prepare(o: Ov) {
         match o {
             Ov::Apps => crate::apps::reset(),
             Ov::Tray => crate::tray::reset(),
+            Ov::Mission { .. } => crate::wallpaper::forget(), // a slideshow changes it without a word
             _ => {}
         }
     }
     FRAMES.store(0, Ordering::SeqCst);
     SHOWN.store(false, Ordering::SeqCst);
     *MISSION.lock().unwrap() = Mission::default();
+    *SNAPS.lock().unwrap() = None;
 }
 
 /// Everything the overlay window shows.
 pub fn paint(ctx: &egui::Context, live: bool) {
+    crate::wallpaper::current(ctx); // from the very first picture, so Mission Control finds it ready
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
         let pa = ui.painter().clone();
         let (ov, age) = {
@@ -82,6 +85,11 @@ pub fn paint(ctx: &egui::Context, live: bool) {
                 if wait.is_zero() {
                     come(ov);
                     age = 0.0;
+                    if matches!(ov, Ov::Mission { .. }) {
+                        // Taking the focus costs a picture. This one still equals the
+                        // desktop, so the wait is not seen; the clock runs from here.
+                        WAY.lock().unwrap().1 = ctx.input(|i| i.time);
+                    }
                 } else {
                     ctx.request_repaint_after(wait);
                 }
@@ -105,7 +113,7 @@ pub fn paint(ctx: &egui::Context, live: bool) {
 fn page(ctx: &egui::Context, ui: &mut egui::Ui, ov: Ov, age: f32) {
     match ov {
         Ov::Mission { grid } => mission(ctx, ui, grid),
-        Ov::Switcher => switcher(ctx, ui, age),
+        Ov::Switcher => switcher(ctx, ui),
         Ov::Cheat => cheat(ctx, ui),
         Ov::Search | Ov::Run => crate::finder::search(ctx, ui, age, ov == Ov::Run),
         Ov::Apps => crate::apps::paint(ctx, ui, age),
@@ -154,6 +162,7 @@ fn leave(ctx: &egui::Context, ui: &mut egui::Ui) {
         let mut s = shared::get();
         let Some((ov, t, age)) = s.leaving else {
             drop(s);
+            *SNAPS.lock().unwrap() = None;
             if fx::placed() && !fx::active() {
                 fx::place(false); // nothing to show: never lie over the desktop
             }
@@ -167,9 +176,10 @@ fn leave(ctx: &egui::Context, ui: &mut egui::Ui) {
             // it may have been opened again just now
             if s.ov.is_none() {
                 s.leaving = None;
-                drop(s);
-                fx::place(false);
             }
+            // Parked by the next picture. This empty one has to be seen first, or
+            // Windows shows the rest of this overlay when the next one comes.
+            ctx.request_repaint();
             return;
         }
         (ov, age)
@@ -254,9 +264,8 @@ struct Mission {
 static MISSION: std::sync::LazyLock<Mutex<Mission>> = std::sync::LazyLock::new(Default::default);
 
 fn wallpaper(ctx: &egui::Context, pa: &Painter, r: Rect, radius: f32, a: f32) {
-    match crate::wallpaper::current(ctx) {
-        Some(t) => theme::image(pa, r, t.id(), radius, Color32::WHITE.gamma_multiply(a), theme::cover_uv(t.size_vec2(), r)),
-        None => { pa.rect_filled(r, radius, Color32::from_gray(30).gamma_multiply(a)); }
+    if let Some(t) = crate::wallpaper::current(ctx) {
+        theme::image(pa, r, t.id(), radius, Color32::WHITE.gamma_multiply(a), theme::cover_uv(t.size_vec2(), r));
     }
 }
 
@@ -271,7 +280,10 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, grid: bool) {
     let a = enter();
     let view = m.view.unwrap_or(cur).min(count - 1);
     let pal = pal();
-    pa.rect_filled(scr, 0.0, Color32::BLACK.gamma_multiply(a));
+    // without the wallpaper the real desktop stays in view, and the picture fades in over it
+    let there = crate::wallpaper::current(ctx).is_some() as u8 as f32;
+    let lit = motion::value(ctx, Id::new("wall-in"), there, Feel::Normal, !SHOWN.load(Ordering::SeqCst));
+    pa.rect_filled(scr, 0.0, Color32::BLACK.gamma_multiply(a * lit));
     let k = scr.width() / p::primary_monitor().0.w().max(1) as f32; // screen pixels to points
     for w in &wins {
         if let std::collections::hash_map::Entry::Vacant(e) = m.tex.entry(w.hwnd) {
@@ -313,7 +325,7 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, grid: bool) {
 
     // a desktop in small: wallpaper with its windows on it
     let mini = |pa: &Painter, r: Rect, d: usize, on: bool, m: &Mission, a: f32| {
-        wallpaper(ctx, pa, r, 9.0, a);
+        wallpaper(ctx, pa, r, 9.0, a * lit);
         let q = r.width() / scr.width();
         let clip = pa.with_clip_rect(r);
         for w in of(d).filter(|w| !w.minimized).collect::<Vec<_>>().into_iter().rev() {
@@ -417,8 +429,8 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, grid: bool) {
         let sw = (sh * scr.width() / scr.height()).min(scr.width() - 60.0);
         let rest = Rect::from_min_size(pos2(scr.center().x - sw / 2.0, top), vec2(sw, sh));
         let stage = Rect::from_min_max(scr.min.lerp(rest.min, a), scr.max.lerp(rest.max, a));
-        wallpaper(ctx, &pa, stage, 20.0 * a, 1.0);
-        pa.rect_filled(stage, 20.0 * a, Color32::from_black_alpha((48.0 * a) as u8));
+        wallpaper(ctx, &pa, stage, 20.0 * a, lit);
+        pa.rect_filled(stage, 20.0 * a, Color32::from_black_alpha((48.0 * a * lit) as u8));
         let here: Vec<&Win> = if cfg.mission_all_desktops { wins.iter().collect() } else { of(to).collect() };
         if here.is_empty() {
             pa.text(stage.center(), Align2::CENTER_CENTER, tr("Belum ada jendela di desktop ini", "No windows on this desktop"), semi(16.0), alpha(Color32::WHITE, a * 0.8));
@@ -521,32 +533,130 @@ fn refresh_soon(ctx: &egui::Context) {
 
 // ------------------------------------------------------------------ alt+tab
 
-fn switcher(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
+/// Around the picture in a card, the line below it for the title, between cards, around them all.
+const PAD: f32 = 8.0;
+const LINE: f32 = 22.0;
+const GAP: f32 = 8.0;
+const EDGE: f32 = 14.0;
+
+/// Where the cards of the Alt+Tab list go: the panel, and one card per window in
+/// the same order. All pictures are equally high. Fewer rows win over larger cards,
+/// until the cards would become much smaller.
+pub fn cards(shapes: &[Vec2], scr: Rect) -> (Rect, Vec<Rect>) {
+    let n = shapes.len().max(1);
+    // very wide and very narrow windows get a card one can still read
+    let wide: Vec<f32> = shapes.iter().map(|s| (s.x / s.y.max(1.0)).clamp(0.9, 1.9)).collect();
+    let room = scr.size() - Vec2::splat(48.0 + 2.0 * EDGE);
+    let row = |rows: usize, r: usize| r * wide.len() / rows..(r + 1) * wide.len() / rows;
+    let high = |rows: usize| {
+        let h = (room.y - GAP * (rows - 1) as f32) / rows as f32 - 2.0 * PAD - LINE;
+        (0..rows).map(|r| &wide[row(rows, r)]).map(|l| (room.x + GAP - l.len() as f32 * (2.0 * PAD + GAP)) / l.iter().sum::<f32>()).fold(h.min(scr.height() * 0.18), f32::min)
+    };
+    let best = (1..=n).map(high).fold(0.0, f32::max);
+    // below 60 points every bit of size counts
+    let rows = (1..=n).find(|r| high(*r) >= (best * 0.72).max(best.min(60.0))).unwrap_or(1);
+    let h = high(rows);
+    let step = h + 2.0 * PAD + LINE + GAP;
+    let long = |r: usize| wide[row(rows, r)].iter().map(|w| w * h + 2.0 * PAD + GAP).sum::<f32>() - GAP;
+    let size = vec2((0..rows).map(long).fold(0.0, f32::max), step * rows as f32 - GAP) + Vec2::splat(2.0 * EDGE);
+    // a little above the middle while there is room
+    let y = (scr.top() + scr.height() * 0.44).max(scr.top() + 24.0 + size.y / 2.0);
+    let panel = Rect::from_center_size(pos2(scr.center().x, y), size);
+    let mut v = vec![];
+    for r in 0..rows {
+        let mut x = scr.center().x - long(r) / 2.0;
+        for w in &wide[row(rows, r)] {
+            v.push(Rect::from_min_size(pos2(x, panel.top() + EDGE + step * r as f32), vec2(w * h + 2.0 * PAD, step - GAP)));
+            x += w * h + 2.0 * PAD + GAP;
+        }
+    }
+    (panel, v)
+}
+
+/// None: this window gives no picture.
+type Snaps = Arc<Mutex<HashMap<isize, Option<TextureHandle>>>>;
+/// Pictures of the windows in the Alt+Tab list. They go when the list goes.
+static SNAPS: Mutex<Option<Snaps>> = Mutex::new(None);
+
+/// Photograph the windows beside the drawing thread; each picture is shown once it is ready.
+fn photograph(ctx: &egui::Context, list: &[Win]) -> Snaps {
+    let snaps = Snaps::default();
+    let open: Vec<isize> = list.iter().filter(|w| !w.minimized).map(|w| w.hwnd).collect();
+    if shared::is_demo() {
+        let made = open.iter().filter_map(|h| Some((*h, Some(ctx.load_texture("snap", fx::shot(*h)?.0, theme::SMOOTH)))));
+        snaps.lock().unwrap().extend(made);
+        return snaps;
+    }
+    let most = p::primary_monitor().0.w().max(3) as usize / 3; // sharp enough for the widest card
+    for part in 0..open.len().min(4) {
+        let (ctx, vp, snaps): (_, _, Weak<_>) = (ctx.clone(), ctx.viewport_id(), Arc::downgrade(&snaps));
+        let mine: Vec<isize> = open.iter().copied().skip(part).step_by(4).collect();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30)); // the quickest taps cost nothing
+            for h in mine {
+                if snaps.strong_count() == 0 || shared::get().ov != Some(Ov::Switcher) {
+                    return;
+                }
+                // all black: the window does not let itself be photographed
+                let i = p::answers(h).then(|| p::snapshot(h)).flatten().filter(|i| i.pixels.iter().any(|c| *c != Color32::BLACK));
+                let t = i.map(|i| ctx.load_texture("snap", fx::shrink(&Arc::new(i), most), theme::SMOOTH));
+                let Some(s) = snaps.upgrade() else { return };
+                s.lock().unwrap().insert(h, t);
+                crate::repaint_live(&ctx, vp);
+            }
+        });
+    }
+    snaps
+}
+
+fn switcher(ctx: &egui::Context, ui: &mut egui::Ui) {
     let (list, sel) = {
         let s = shared::get();
         (s.switch.clone(), s.sel)
     };
-    let scr = ctx.screen_rect();
+    let snaps = SNAPS.lock().unwrap().get_or_insert_with(|| photograph(ctx, &list)).clone();
+    let snaps = snaps.lock().unwrap().clone();
     let pa = ui.painter().clone();
     let a = enter();
-    const CELL: f32 = 104.0;
-    let per = (((scr.width() - 160.0) / CELL) as usize).max(1);
-    let shown = list.len().min(per);
-    let first = sel.saturating_sub(per - 1).min(list.len() - shown);
-    let size = vec2((shown as f32 * CELL + 46.0).max(240.0), 163.0);
-    let r = Rect::from_center_size(pos2(scr.center().x, scr.height() * 0.44), size * (0.96 + 0.04 * a));
     let c = pal();
+    let fresh = !SHOWN.load(Ordering::SeqCst);
+    // a minimised window has no size worth showing
+    let shapes: Vec<Vec2> = list.iter().map(|w| if w.minimized { vec2(1.2, 1.0) } else { vec2(w.frame.w().max(1) as f32, w.frame.h().max(1) as f32) }).collect();
+    let (panel, cells) = cards(&shapes, ctx.screen_rect());
+    let k = 0.96 + 0.04 * a;
+    let grow = |r: Rect| Rect::from_center_size(panel.center() + (r.center() - panel.center()) * k, r.size() * k);
+    let r = grow(panel);
     theme::shadow(&pa, r, 18, (150.0 * a) as u8);
     pa.rect(r, CornerRadius::same(18), alpha(c.shell, a), Stroke::new(1.0_f32, alpha(c.border, a)), egui::StrokeKind::Inside);
-    let x0 = r.center().x - shown as f32 * CELL / 2.0;
-    let glide = motion::value(ctx, Id::new("sw"), (sel - first) as f32, Feel::Quick, age < 0.05);
-    let hl = Rect::from_min_size(pos2(x0 + glide * CELL + 4.0, r.top() + 20.0), vec2(CELL - 8.0, 92.0));
-    pa.rect(hl, CornerRadius::same(14), alpha(c.raised, a), Stroke::new(1.5_f32, alpha(c.accent, a)), egui::StrokeKind::Inside);
-    for (n, w) in list.iter().skip(first).take(shown).enumerate() {
-        let cell = Rect::from_min_size(pos2(x0 + n as f32 * CELL, r.top() + 20.0), vec2(CELL, 92.0));
-        win_icon(ctx, &pa, Rect::from_center_size(cell.center(), Vec2::splat(60.0)), &w.icon, &w.title, if w.minimized { a * 0.5 } else { a });
+    for q in &cells {
+        pa.rect_filled(grow(*q), CornerRadius::same(10), alpha(c.shell_card, a));
     }
-    theme::text(&pa, pos2(r.center().x, r.bottom() - 27.0), Align2::CENTER_CENTER, &list[sel].title, semi(14.0), alpha(c.text, a), size.x - 40.0);
+    let glide = |i: u8, to: f32| motion::value(ctx, Id::new(("sw", i)), to, Feel::Quick, fresh);
+    let on = cells[sel];
+    let on = Rect::from_min_max(pos2(glide(0, on.left()), glide(1, on.top())), pos2(glide(2, on.right()), glide(3, on.bottom())));
+    pa.rect(grow(on), CornerRadius::same(10), alpha(c.raised, a), Stroke::new(2.0_f32, alpha(c.accent, a)), egui::StrokeKind::Inside);
+    for ((w, cell), shape) in list.iter().zip(&cells).zip(&shapes) {
+        let q = grow(*cell);
+        let space = Rect::from_min_max(q.min + Vec2::splat(PAD), q.max - vec2(PAD, PAD + LINE));
+        let high = space.height();
+        let (t, none) = (snaps.get(&w.hwnd).and_then(Option::as_ref), w.minimized || matches!(snaps.get(&w.hwnd), Some(None)));
+        let seen = motion::value(ctx, Id::new(("snap", w.hwnd)), t.is_some() as u8 as f32, Feel::Quick, fresh);
+        let icon = motion::value(ctx, Id::new(("snap-none", w.hwnd)), none as u8 as f32, Feel::Quick, fresh);
+        if icon > 0.0 {
+            let a = a * icon * if w.minimized { 0.5 } else { 1.0 };
+            win_icon(ctx, &pa, Rect::from_center_size(space.center(), Vec2::splat((high * 0.5).min(72.0))), &w.icon, &w.title, a);
+        }
+        if let Some(t) = t {
+            let r = Rect::from_center_size(space.center(), *shape * (space.width() / shape.x).min(high / shape.y));
+            theme::image(&pa, r, t.id(), 6.0, Color32::WHITE.gamma_multiply(a * seen), UV);
+            let s = (high * 0.2).clamp(14.0, 34.0);
+            win_icon(ctx, &pa, Rect::from_min_size(space.left_bottom() + vec2(4.0, -4.0 - s), Vec2::splat(s)), &w.icon, &w.title, a * seen);
+        }
+        // the title lights up as the marker arrives, so the two always say the same
+        let near = on.intersect(*cell);
+        let near = if near.is_positive() { near.area() / cell.area() } else { 0.0 };
+        theme::text(&pa, pos2(q.center().x, q.bottom() - (PAD + LINE) / 2.0), Align2::CENTER_CENTER, &w.title, semi(12.0), alpha(theme::mix(c.sub, c.text, near), a), space.width());
+    }
 }
 
 // --------------------------------------------------------------- cheat sheet
@@ -643,6 +753,48 @@ mod tests {
                     assert!(!a.shrink(0.5).intersects(*b), "{n} windows overlap");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn cards_fit_every_screen_in_order() {
+        let odd = [vec2(1920.0, 1032.0), vec2(300.0, 1000.0), vec2(3800.0, 200.0), vec2(1.0, 1.0), vec2(900.0, 700.0), vec2(160.0, 28.0)];
+        for px in [vec2(1280.0, 720.0), vec2(1920.0, 1080.0), vec2(3440.0, 1440.0), vec2(1080.0, 1920.0), vec2(3840.0, 2160.0)] {
+            for zoom in [1.0, 1.25, 1.5, 2.0] {
+                let scr = Rect::from_min_size(pos2(0.0, 0.0), px / zoom);
+                for (n, same) in (1..=30).flat_map(|n| [(n, false), (n, true)]) {
+                    let shapes: Vec<Vec2> = (0..n).map(|i| odd[if same { 0 } else { i * 5 % 6 }]).collect();
+                    let (panel, v) = cards(&shapes, scr);
+                    let say = format!("{n} windows on {px:?} at {zoom}");
+                    assert_eq!(v.len(), n, "{say}");
+                    assert!(scr.shrink(23.0).contains_rect(panel), "{say}: {panel:?}");
+                    for (i, c) in v.iter().enumerate() {
+                        assert!(panel.shrink(EDGE - 0.5).contains_rect(*c), "{say}: {c:?} leaves {panel:?}");
+                        assert!(c.height() - 2.0 * PAD - LINE >= 24.0, "{say}: too small, {c:?}");
+                        assert!(v[..i].iter().all(|b| !c.shrink(0.5).intersects(*b)), "{say}: overlap");
+                        // like reading: to the right, or on a lower row
+                        assert!(i == 0 || c.top() > v[i - 1].bottom() || c.top() == v[i - 1].top() && c.left() > v[i - 1].right(), "{say}: order");
+                        let mut row = v.iter().filter(|b| b.top() == c.top());
+                        let l = row.next().unwrap();
+                        let r = row.last().unwrap_or(l);
+                        assert!((l.left() + r.right() - 2.0 * scr.center().x).abs() < 0.1, "{say}: not centred");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn up_to_six_windows_share_one_row() {
+        for scr in [vec2(1536.0, 864.0), vec2(3840.0, 2160.0), vec2(1280.0, 720.0)] {
+            let rows = |n: usize| {
+                let mut tops: Vec<f32> = cards(&vec![vec2(1920.0, 1032.0); n], Rect::from_min_size(pos2(0.0, 0.0), scr)).1.iter().map(|c| c.top()).collect();
+                tops.dedup();
+                tops.len()
+            };
+            assert_eq!((1..=6).map(rows).collect::<Vec<_>>(), [1; 6], "{scr:?}");
+            assert_eq!(rows(12), 2, "{scr:?}");
+            assert!(rows(30) > 2, "{scr:?}");
         }
     }
 }
