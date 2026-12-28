@@ -3,14 +3,14 @@
 //! notifications.
 
 use crate::config::Config;
-use crate::motion::{self, nth, Feel, Spring};
+use crate::motion::{self, Feel, Spring};
 use crate::shared::{self, Stats};
 use crate::sound::{self, Output, Voice};
 use crate::sys::{self, Media};
 use crate::theme::{self, alpha, ic, mix, pal, reg, semi, tr};
 use crate::wm::{self, Action};
 use crate::platform as p;
-use egui::{pos2, vec2, Align2, Color32, CornerRadius, Id, Painter, Rect, Response, Sense, Stroke, Vec2};
+use egui::{emath::TSTransform, pos2, vec2, Align2, Color32, CornerRadius, FontId, Id, Painter, Pos2, Rect, Response, Sense, Stroke, Vec2};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -174,11 +174,170 @@ struct Look {
     more: bool,
 }
 
+/// What the bar shows too: where it stands there (left end, middle). It travels from
+/// there to its place in the header.
+#[derive(Clone, Copy, Default)]
+pub struct Carried {
+    pub day: Option<Pos2>,
+    pub time: Option<Pos2>,
+    pub battery: Option<Pos2>,
+    /// how far these items are on their way to the header, and their strength
+    pub t: f32,
+    pub a: f32,
+}
+/// The share of its way a travelling item has made: quick out of the bar, soft into the header.
+fn way(t: f32) -> f32 {
+    1.0 - (1.0 - t) * (1.0 - t)
+}
+/// The time stands to the right of the date in the bar and above it in the header. It
+/// gives up that distance (`gap`) late, when the date is already below it.
+fn time_path(from: Pos2, to: Pos2, gap: f32, t: f32) -> Pos2 {
+    (from - vec2(gap, 0.0)).lerp(to, way(t)) + vec2(gap * (1.0 - t * t), 0.0)
+}
+/// The battery, as a box. With `dip` it passes below the time and the date.
+fn battery_path(from: Rect, to: Rect, dip: bool, t: f32) -> Rect {
+    let e = way(t);
+    let d = if dip { vec2(0.0, 104.0 * e * (1.0 - e)) } else { Vec2::ZERO };
+    Rect::from_min_max(from.min.lerp(to.min, e) + d, from.max.lerp(to.max, e) + d)
+}
+/// The letters of a line that is `e` of the way from the bar to the font `f`, and their scale.
+/// They are those of one end, scaled: a new size for every picture would fill the font texture.
+fn letters(f: &FontId, e: f32) -> (FontId, f32) {
+    let size = egui::lerp(crate::notch::TEXT..=f.size, e);
+    let f = if e < 0.15 { semi(crate::notch::TEXT) } else { f.clone() };
+    let k = size / f.size;
+    (f, k)
+}
+/// Draw such a line.
+fn grown(pa: &Painter, at: Pos2, a: Align2, s: &str, f: FontId, e: f32, c: Color32) {
+    if e >= 1.0 {
+        theme::text(pa, at, a, s, f, c, 110.0);
+        return;
+    }
+    let (f, k) = letters(&f, e);
+    let g = pa.layout_no_wrap(s.into(), f, c);
+    let r = a.anchor_size(at, g.size() * k);
+    let mut line = egui::Shape::from(egui::epaint::TextShape::new(r.min, g, c));
+    line.transform(TSTransform::new(r.min.to_vec2() * (1.0 - k), k));
+    pa.add(line);
+}
+
+/// Air between the battery and what it pushes out of the bar.
+const AIR: f32 = 4.0;
+/// Date, time and charge as the header writes them; no charge without a battery.
+pub type Say = [String; 3];
+pub fn say(cfg: &Config, st: &Stats) -> Say {
+    let (day, time) = crate::notch::when(cfg);
+    [day, time, st.battery.map_or(String::new(), |b| format!("{}%", b.0))]
+}
+/// Where date, time and battery are at one moment.
+pub struct Places {
+    pub day: Rect,
+    pub time: Rect,
+    pub battery: Rect,
+    /// left end of the battery in the bar
+    start: f32,
+    /// right end of what travels
+    end: f32,
+}
+impl Places {
+    /// How far to the right `q`, an item of the bar, may be seen. The battery pushes away
+    /// what it started to the right of.
+    pub fn sweep(&self, q: Rect) -> f32 {
+        if q.right() <= self.start - AIR { self.battery.left() - AIR } else { f32::INFINITY }
+    }
+    /// What the travelling items leave of the surface for the buttons.
+    fn room(&self, mut surface: Rect) -> Rect {
+        surface.min.x = surface.min.x.max(self.end + 6.0);
+        surface
+    }
+}
+impl Carried {
+    /// The one place that says where they are when they are `t` of the way into the panel `r`.
+    pub fn places(&self, pa: &Painter, [day, time, charge]: &Say, r: Rect, t: f32) -> Places {
+        use crate::notch::wide;
+        let (x0, y) = (r.left() + PAD + 2.0, r.top() + 33.0);
+        let mut end = f32::NEG_INFINITY;
+        let mut line = |from: Option<Pos2>, at: Pos2, s: &str, f: FontId| {
+            let (g, k) = letters(&f, if from.is_some() { way(t) } else { 1.0 });
+            let size = vec2((wide(pa, s, &g) * k).min(110.0), g.size * k);
+            if from.is_some() {
+                end = end.max(at.x + size.x);
+            }
+            Rect::from_min_size(at - vec2(0.0, size.y / 2.0), size)
+        };
+        // an item that is not in the bar is in its place at once
+        let to = pos2(x0, y + 11.0);
+        let day_at = line(self.day, self.day.map_or(to, |p| p.lerp(to, way(t))), day, reg(11.0));
+        let to = pos2(x0, y - 7.0);
+        let time_at = line(self.time, self.time.map_or(to, |p| time_path(p, to, p.x - self.day.unwrap_or(p).x, t)), time, semi(20.0));
+        let left = x0 + wide(pa, time, &semi(20.0)).max(wide(pa, day, &reg(11.0))).min(110.0) + 12.0;
+        let to = Rect::from_min_size(pos2(left, y - 11.0), vec2(56.0, 22.0));
+        let (mut battery, mut start) = (to, f32::NEG_INFINITY);
+        if let Some(b) = self.battery {
+            // the same box around the battery in the bar, so its parts keep their places in it
+            let from = Rect::from_min_max(b - vec2(3.0, 11.0), b + vec2(35.0 + wide(pa, charge, &semi(crate::notch::TEXT)), 11.0));
+            let dip = b.x < self.time.map_or(to.left(), |t| t.x.max(to.left()));
+            battery = battery_path(from, to, dip, t);
+            // it keeps clear of the time, which is wider on its way than at the end
+            if !dip {
+                battery = battery.translate(vec2((end + 8.0 - battery.left()).clamp(0.0, 40.0), 0.0));
+            }
+            start = from.left();
+            end = end.max(battery.right());
+        }
+        Places { day: day_at, time: time_at, battery, start, end }
+    }
+    /// Would `q`, an item of the bar, lie on something of the panel `r` when it is `o` open?
+    /// On the way `back` it is not clipped, and nothing may be left where it comes in.
+    #[allow(clippy::too_many_arguments)]
+    pub fn touches(&self, at: &Places, charge: bool, q: Rect, r: Rect, surface: Rect, bell: bool, o: f32, back: bool) -> bool {
+        use crate::notch::{travel, DARK, EARLY};
+        let q = if back { q } else { Rect::from_min_max(q.min, pos2(q.right().min(at.sweep(q)), q.bottom())) };
+        if q.width() <= 0.0 {
+            return false;
+        }
+        // a line that does not travel comes in where it stands: until then one fades into the other
+        let there = |from: Option<Pos2>| from.is_some() || if back { o > EARLY } else { o >= 0.12 };
+        let seen = |b: Rect, room: Rect| if back { o > DARK && strength(b, room, o) > 0.0 } else { strength(b, room, o) > 0.5 };
+        let room = at.room(surface);
+        there(self.day) && at.day.intersects(q)
+            || there(self.time) && at.time.intersects(q)
+            // the box of the battery is higher than what is seen of it in the bar
+            || charge && there(self.battery) && at.battery.shrink2(vec2(0.0, 3.0 * (1.0 - travel(o, back as u8 as f32)))).intersects(q)
+            || (0..3 + bell as usize).map(|i| button(knob(r, i))).any(|b| seen(b, room) && b.intersects(q))
+            || q.bottom() > r.top() + HEAD - 4.0
+    }
+}
+/// The middle of the `i`-th round button of the header, from the right.
+fn knob(r: Rect, i: usize) -> Pos2 {
+    pos2(r.right() - PAD - 14.0 - i as f32 * 34.4, r.top() + 33.0)
+}
+fn button(at: Pos2) -> Rect {
+    Rect::from_center_size(at, Vec2::splat(30.0))
+}
+/// How strong a round button is: it fades as a whole, before an edge of its room could cut it.
+fn strength(q: Rect, room: Rect, t: f32) -> f32 {
+    let low = (room.bottom() - q.bottom()) / 40.0;
+    let sides = ((q.left() - room.left()) / 24.0).min((room.right() - q.right()) / 8.0);
+    low.min(sides).min((t - 0.04) / 0.12).clamp(0.0, 1.0)
+}
+
 /// Everything the open Control Center needs to draw itself.
 #[derive(Clone, Copy)]
 pub struct Panel<'a> {
     pub ctx: &'a egui::Context,
     pub a: f32,
+    /// how far it is open
+    pub o: f32,
+    pub bar: Carried,
+    /// the strength of the lines in the header that the bar does not have
+    pub lines: f32,
+    pub say: &'a Say,
+    /// what there is of the panel by now
+    pub surface: Rect,
+    /// it has only just begun to open: everything starts in its place
+    pub fresh: bool,
     pub cfg: &'a Config,
     pub shelf: &'a [std::path::PathBuf],
     pub st: &'a Stats,
@@ -188,13 +347,6 @@ pub struct Panel<'a> {
 }
 
 impl Panel<'_> {
-    /// Painter and offset of the `i`-th row, which comes in a little after the one above.
-    fn row(&self, pa: &Painter, i: usize) -> (Painter, Vec2) {
-        let a = nth(self.a, i);
-        let mut p = pa.clone();
-        p.multiply_opacity(a);
-        (p, vec2(0.0, (1.0 - a) * -12.0))
-    }
     fn faded(&self, pa: &Painter, a: f32) -> Painter {
         let mut p = pa.clone();
         p.multiply_opacity(a);
@@ -208,11 +360,16 @@ impl Panel<'_> {
     fn ease(&self, id: Id, on: bool) -> f32 {
         motion::value(self.ctx, id, on as u8 as f32, Feel::Quick, false)
     }
+    /// The light of a button. While the panel opens the state behind it may still arrive:
+    /// that is no change to look at, unless the pointer is there and made it.
+    fn light(&self, res: &Response, key: &str, on: bool) -> f32 {
+        motion::value(self.ctx, res.id.with(key), on as u8 as f32, Feel::Quick, self.o < 1.0 && !res.hovered())
+    }
 
     /// The surface of a button. It lights up softly and gives way under the finger.
     fn surface(&self, pa: &Painter, q: Rect, radius: u8, lit: bool, res: &Response) -> (Rect, f32) {
         let c = pal();
-        let on = self.ease(res.id.with("lit"), lit);
+        let on = self.light(res, "lit", lit);
         let over = self.ease(res.id.with("over"), res.hovered());
         let down = self.ease(res.id.with("down"), res.is_pointer_button_down_on());
         let q = q.shrink(2.2 * down);
@@ -226,9 +383,12 @@ impl Panel<'_> {
     /// A round button in the header.
     fn round(&self, ui: &mut egui::Ui, pa: &Painter, at: egui::Pos2, glyph: &str, fill: Option<Color32>, key: &str, tip: &str) -> bool {
         let c = pal();
-        let r = Rect::from_center_size(at, Vec2::splat(30.0));
+        let r = button(at);
         self.spot(key, r);
-        let res = ui.interact(r, Id::new(("round", key)), Sense::click());
+        let k = strength(r, self.surface, self.o);
+        let res = ui.interact(r, Id::new(("round", key)), if k * self.a < 0.5 { Sense::hover() } else { Sense::click() });
+        // the clip of the panel is narrower than its surface while it grows
+        let pa = &self.faded(pa, k).with_clip_rect(self.surface);
         let (over, down) = (self.ease(res.id.with("over"), res.hovered()), self.ease(res.id.with("down"), res.is_pointer_button_down_on()));
         pa.circle(at, 14.0 - 1.4 * down, fill.unwrap_or(mix(c.shell_card, c.raised, over)), Stroke::new(1.0_f32, alpha(c.border, 0.8)));
         theme::icon(pa, at, glyph, 13.0, if fill.is_some() { Color32::WHITE } else { c.text });
@@ -389,7 +549,7 @@ impl Panel<'_> {
             s.clone()
         });
         self.header(ui, pa, r, side, &st, acts);
-        let t = motion::value(self.ctx, Id::new("cc-page"), st.page.is_some() as u8 as f32, Feel::Normal, self.a < 0.02);
+        let t = motion::value(self.ctx, Id::new("cc-page"), st.page.is_some() as u8 as f32, Feel::Normal, self.fresh);
         let body = Rect::from_min_max(pos2(r.left(), r.top() + HEAD), r.max);
         if t < 0.6 {
             let g = self.faded(pa, 1.0 - (t / 0.6).min(1.0)).with_clip_rect(body.expand2(vec2(0.0, 6.0)).intersect(pa.clip_rect()));
@@ -401,10 +561,10 @@ impl Panel<'_> {
             let full = Rect::from_min_max(body.min + vec2(PAD, 0.0), body.max - vec2(PAD, PAD));
             let from = st.from.unwrap_or(full);
             let q = Rect::from_min_max(from.min + (full.min - from.min) * t, from.max + (full.max - from.max) * t);
-            let k = (t * 4.0).min(1.0);
+            let k = (t * 4.0).min(1.0) * self.a;
             self.faded(pa, k).rect_filled(q, CornerRadius::same(14), c.shell_card);
             self.faded(pa, k).rect_stroke(q, CornerRadius::same(14), Stroke::new(1.0_f32, alpha(c.border, 0.8)), egui::StrokeKind::Inside);
-            let inner = self.faded(pa, ((t - 0.3) / 0.7).clamp(0.0, 1.0)).with_clip_rect(q.intersect(pa.clip_rect()));
+            let inner = self.faded(pa, ((t - 0.3) / 0.7).clamp(0.0, 1.0) * self.a).with_clip_rect(q.intersect(pa.clip_rect()));
             let me = Panel { live: self.live && st.page.is_some(), ..*self };
             ui.add_enabled_ui(me.live, |ui| me.page(ui, &inner, full, page, &st, acts));
         }
@@ -415,30 +575,41 @@ impl Panel<'_> {
 
     fn header(&self, ui: &mut egui::Ui, pa: &Painter, r: Rect, side: bool, st: &State, acts: &mut Acts) {
         let c = pal();
-        let (pa, d) = self.row(pa, 0);
-        let (x0, x1) = (r.left() + PAD + 2.0, r.right() - PAD);
-        let y = r.top() + 33.0 + d.y;
-        let (day, time) = crate::notch::when(self.cfg);
-        let w = theme::text(&pa, pos2(x0, y - 7.0), Align2::LEFT_CENTER, &time, semi(20.0), c.text, 110.0);
-        let w2 = theme::text(&pa, pos2(x0, y + 11.0), Align2::LEFT_CENTER, &day, reg(11.0), c.sub, 110.0);
+        let bar = self.bar;
+        let (pa, lines, carry) = (self.faded(pa, self.a), self.faded(pa, self.lines), self.faded(pa, bar.a));
+        let how = |from: Option<Pos2>| if from.is_some() { (&carry, way(bar.t)) } else { (&lines, 1.0) };
+        let [day, time, charge] = self.say;
+        let at = bar.places(&pa, self.say, r, bar.t);
+        let (p, e) = how(bar.day);
+        grown(p, at.day.left_center(), Align2::LEFT_CENTER, day, reg(11.0), e, mix(c.text, c.sub, e));
+        let (p, e) = how(bar.time);
+        grown(p, at.time.left_center(), Align2::LEFT_CENTER, time, semi(20.0), e, c.text);
         if let Some((v, plugged)) = self.st.battery {
             let low = !plugged && (v as u32) < self.cfg.low_battery_threshold;
-            let q = Rect::from_min_size(pos2(x0 + w.max(w2) + 12.0, y - 11.0), vec2(56.0, 22.0));
             let tint = if low { theme::RED } else { theme::GREEN };
-            pa.rect_filled(q, 11.0, alpha(tint, 0.16));
-            theme::icon(&pa, q.left_center() + vec2(13.0, 0.0), if plugged { ic::BOLT } else { ic::BATTERY }, if plugged { 11.0 } else { 15.0 }, tint);
-            pa.text(q.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, format!("{v}%"), semi(11.0), c.text);
+            let (p, e) = how(bar.battery);
+            let q = at.battery;
+            p.rect_filled(q, 11.0, alpha(tint, 0.16 * e));
+            // one battery turns into the other
+            let sign = q.left_center() + vec2(13.0, 0.0);
+            if e < 0.7 {
+                crate::notch::cell(&self.faded(p, ((0.7 - e) / 0.4).min(1.0)), Rect::from_center_size(sign, vec2(20.0, 10.0)), 1.0, v as f32, plugged, tint, c.text);
+            }
+            theme::icon(&self.faded(p, ((e - 0.2) / 0.4).clamp(0.0, 1.0)), sign, if plugged { ic::BOLT } else { ic::BATTERY }, if plugged { 11.0 } else { 15.0 }, tint);
+            grown(p, q.right_center() - vec2(8.0, 0.0), Align2::RIGHT_CENTER, charge, semi(11.0), e, c.text);
         }
-        let at = |i: f32| pos2(x1 - 14.0 - i * 34.4, y);
+        // the buttons keep clear of what travels past them
+        let me = Panel { surface: at.room(self.surface), ..*self };
+        let at = |i: usize| knob(r, i);
         let off = st.page == Some(Page::Off);
-        if self.round(ui, &pa, at(0.0), ic::POWER, Some(if off { theme::RED } else { theme::hex(if c.dark { 0x3A1214 } else { 0xC4322A }) }), "off", tr("Daya", "Power")) {
-            if off { self.back() } else { self.open(Page::Off, Rect::from_center_size(at(0.0), Vec2::splat(28.0))) }
+        if me.round(ui, &pa, at(0), ic::POWER, Some(if off { theme::RED } else { theme::hex(if c.dark { 0x3A1214 } else { 0xC4322A }) }), "off", tr("Daya", "Power")) {
+            if off { self.back() } else { self.open(Page::Off, Rect::from_center_size(at(0), Vec2::splat(28.0))) }
         }
-        if self.round(ui, &pa, at(1.0), ic::GEAR, None, "settings", tr("Pengaturan", "Settings")) {
+        if me.round(ui, &pa, at(1), ic::GEAR, None, "settings", tr("Pengaturan", "Settings")) {
             shared::get().panel = false;
             wm::send(Action::Settings);
         }
-        if self.round(ui, &pa, at(2.0), if st.edit { ic::CHECK } else { ic::EDIT }, st.edit.then_some(c.fill), "edit", if st.edit { tr("Selesai", "Done") } else { tr("Atur isi panel", "Arrange this panel") }) {
+        if me.round(ui, &pa, at(2), if st.edit { ic::CHECK } else { ic::EDIT }, st.edit.then_some(c.fill), "edit", if st.edit { tr("Selesai", "Done") } else { tr("Atur isi panel", "Arrange this panel") }) {
             let list = self.cfg.cc_items.clone();
             with(|s| {
                 s.edit = !s.edit;
@@ -448,7 +619,7 @@ impl Panel<'_> {
             });
             self.ctx.request_repaint();
         }
-        if self.cfg.notifications && self.round(ui, &pa, at(3.0), ic::BELL, side.then_some(c.fill), "bell", tr("Panel notifikasi", "Notification panel")) {
+        if self.cfg.notifications && me.round(ui, &pa, at(3), ic::BELL, side.then_some(c.fill), "bell", tr("Panel notifikasi", "Notification panel")) {
             show_side(!side, acts);
         }
     }
@@ -484,15 +655,14 @@ impl Panel<'_> {
             let (id, span) = items[i];
             let goal = cell(at[i], span);
             let key = Id::new(("cc-tile", id));
-            let still = self.a < 0.05 || !motion::small();
+            let still = self.fresh || !motion::small();
             let g = |k: &str, v: f32| motion::value(self.ctx, key.with(k), v, Feel::Quick, still);
             let mut q = Rect::from_min_size(pos2(g("x", goal.left()), g("y", goal.top())), vec2(g("w", goal.width()), CELL)).translate(o);
             let carried = st.drag.as_ref().filter(|d| d.0 == id);
             if let (Some(d), Some(h)) = (carried, hand) {
                 q = Rect::from_min_size(h - d.1, q.size());
             }
-            let (pa, d) = self.row(pa, 1 + at[i].0);
-            let q = q.translate(d);
+            let pa = self.faded(pa, self.a);
             if carried.is_some() {
                 theme::shadow(&pa, q, 15, 110);
             }
@@ -539,7 +709,7 @@ impl Panel<'_> {
             }
         }
         if st.edit {
-            self.shelf_of_tiles(ui, pa, body, o, rows, list, &mut change_list);
+            self.shelf_of_tiles(ui, &self.faded(pa, self.a), body, o, rows, list, &mut change_list);
         }
         if let Some(l) = change_list {
             with(|s| s.list = l.clone());
@@ -780,7 +950,7 @@ impl Panel<'_> {
             let res = ui.interact(q, Id::new(("cc-out", i)), Sense::click());
             self.spot(&format!("out{i}"), q);
             let (f, _) = self.surface(pa, q, 14, false, &res);
-            let lit = self.ease(res.id.with("on"), o.on);
+            let lit = self.light(&res, "on", o.on);
             theme::icon(pa, f.left_center() + vec2(18.0, 0.0), if o.name.to_lowercase().contains("head") || o.name.to_lowercase().contains("ear") { ic::HEADPHONES } else { ic::VOLUME }, 13.0, mix(c.sub, c.accent, lit));
             theme::text(pa, f.left_center() + vec2(36.0, 0.0), Align2::LEFT_CENTER, &o.name, if o.on { semi(11.0) } else { reg(11.0) }, c.text, w - 70.0);
             theme::icon(pa, f.right_center() - vec2(17.0, 0.0), ic::CHECK, 11.0, alpha(c.accent, lit));
@@ -1064,7 +1234,7 @@ impl Panel<'_> {
         let dt = self.ctx.input(|i| i.stable_dt).min(0.034);
         let mut away: Vec<u32> = vec![];
         for (i, n) in list.iter().enumerate() {
-            let top = motion::value(self.ctx, Id::new(("note-y", n.id)), i as f32 * step, Feel::Quick, self.a < 0.05);
+            let top = motion::value(self.ctx, Id::new(("note-y", n.id)), i as f32 * step, Feel::Quick, self.fresh);
             let rest = Rect::from_min_size(area.min + vec2(0.0, top - at), vec2(w, step - 7.6));
             if !rest.intersects(area) {
                 if pushed.get(&n.id).is_some_and(|p| p.1) {
@@ -1174,6 +1344,49 @@ fn show_side(on: bool, acts: &mut Acts) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn travelling_items_start_and_end_in_their_places() {
+        let (day, time) = (pos2(87.3, 15.5), pos2(149.1, 15.5));
+        let (to_day, to_time) = (pos2(17.0, 44.0), pos2(17.0, 26.0));
+        let gap = time.x - day.x;
+        assert!(time_path(time, to_time, gap, 0.0).distance(time) < 0.001);
+        assert_eq!(time_path(time, to_time, gap, 1.0), to_time);
+        let (a, b) = (Rect::from_min_size(pos2(20.7, 4.5), vec2(63.0, 22.0)), Rect::from_min_size(pos2(114.0, 22.0), vec2(56.0, 22.0)));
+        for dip in [false, true] {
+            assert_eq!((battery_path(a, b, dip, 0.0), battery_path(a, b, dip, 1.0)), (a, b));
+        }
+        let mut last = time;
+        for i in 1..=100 {
+            let t = i as f32 / 100.0;
+            let (d, q) = (day.lerp(to_day, way(t)), time_path(time, to_time, gap, t));
+            assert!(q.x - d.x > 55.0 || d.y - q.y > 9.0, "the time lies on the date at {t}");
+            assert!(q.distance(last) < 6.0, "no jump at {t}");
+            last = q;
+        }
+    }
+
+    #[test]
+    fn a_round_button_is_never_cut() {
+        let body = Rect::from_min_size(pos2(100.0, 0.0), vec2(W, 230.0));
+        for i in 0..4 {
+            let q = button(knob(body, i));
+            // the date and the time are 110 wide at most, then comes the battery
+            let mut room = body;
+            room.min.x += PAD + 2.0 + 110.0 + 12.0 + 56.0 + 6.0;
+            assert_eq!((strength(q, body, 1.0), strength(q, room, 1.0)), (1.0, 1.0), "at rest it is all there");
+            for d in 0..400 {
+                let d = d as f32;
+                let (mut low, mut left, mut right) = (body, body, body);
+                low.max.y -= d;
+                left.min.x += d;
+                right.max.x -= d;
+                for room in [low, left, right] {
+                    assert!(strength(q, room, 1.0) == 0.0 || room.contains_rect(q), "button {i} is cut by {room:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn items_fill_the_rows_like_text() {
