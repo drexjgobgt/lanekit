@@ -146,8 +146,8 @@ impl eframe::App for Host {
             };
             ctx.show_viewport_deferred(vid(DOCK_ID), bare("LaneKit Dock").with_position(pos).with_inner_size(s), |ctx, _| {
                 alive(ctx);
+                pace(ctx); // first, so the pointer it reads is not a picture old
                 dock::paint(ctx, None);
-                pace(ctx);
             });
         } else {
             gone(DOCK_ID);
