@@ -6,7 +6,7 @@ if (Get-Process snapylane, lanekit -ErrorAction SilentlyContinue) { 'STOP anothe
 . "$PSScriptRoot\..\win.ps1"; . "$PSScriptRoot\common.ps1"
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms -TypeDefinition (Get-Content "$PSScriptRoot\gerak.cs" -Raw)
-if (-not (Until { [G]::Quiet() -gt 15000 } 3000)) { 'STOP the PC is in use'; return }
+if (-not (Until { [G]::Quiet() -gt 5000 } 12000)) { 'STOP the PC is in use'; return }
 [G]::Listen()
 $c = @{ onboarded = $true; language = 'id'; color_mode = 'dark'; hide_taskbar = $true; touchpad_enabled = $false; auto_takeover_windows_gestures = $false; animations = 'on'; notch_visibility = 'always_show'; reveal_mode = 'edge_hover'; show_music = $false; notif_panel_open = $false; notifications = $false; show_clock = $false; show_badge = $false }
 ($Set | ConvertFrom-Json).PSObject.Properties | % { $c[$_.Name] = $_.Value }

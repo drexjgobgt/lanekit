@@ -22,8 +22,12 @@ public class G{
  public static void Listen(){var t=new Thread(()=>{var r=new Raw();r.Listen();Application.Run();});t.SetApartmentState(ApartmentState.STA);t.IsBackground=true;t.Start();}
  public static void K(int v,bool up){keybd_event((byte)v,(byte)MapVirtualKey((uint)v,0),(up?2u:0u)|(v==0x5B||(v>=0x25&&v<=0x28)?1u:0u),IntPtr.Zero);}
  public static void Cmd(string s){var h=FindWindow("LaneKitControl","LaneKitControl");var b=Encoding.UTF8.GetBytes(s);var p=Marshal.AllocHGlobal(b.Length+1);Marshal.Copy(b,0,p,b.Length);var c=new CD{d=(IntPtr)1,n=b.Length,p=p};IntPtr r;AllowSetForegroundWindow(0xFFFFFFFF);SendMessageTimeout(h,0x4A,IntPtr.Zero,ref c,2,3000,out r);Marshal.FreeHGlobal(p);}
- // "+18" key down, "-18" key up, "~120" pause, "tab" tap, anything else is a LaneKit command
- public static void Act(string a){foreach(var s in a.Split(';')){int n;if(s[0]=='~')Thread.Sleep(int.Parse(s.Substring(1)));else if((s[0]=='+'||s[0]=='-')&&int.TryParse(s.Substring(1),NumberStyles.HexNumber,null,out n))K(n,s[0]=='-');else Cmd(s);}}
+ [DllImport("user32")]static extern void mouse_event(uint f,int x,int y,int d,IntPtr e);
+ static void Mv(int x,int y){var b=Screen.PrimaryScreen.Bounds;mouse_event(0x8001,(x*65536+32768)/b.Width,(y*65536+32768)/b.Height,0,IntPtr.Zero);}
+ // when the picture last changed after time "from", and how many pictures changed
+ public static double[] Last(Rec r,double from){double z=from;int n=0;for(int i=1;i<r.t.Count;i++)if(r.t[i]>from&&Diff(r.f[i],r.f[i-1])>0.05){z=r.t[i];n++;}return new double[]{z-from,n};}
+ // "p:x0,y0,x1,y1,ms" glides the pointer, "flip" turns the corner dot (a mark in a film), "m:x,y" moves the pointer, "c:x,y" clicks, "+18" key down, "-18" key up, "~120" pause, "tab" tap, anything else is a LaneKit command
+ public static void Act(string a){foreach(var s in a.Split(';')){int n;if(s[0]=='~')Thread.Sleep(int.Parse(s.Substring(1)));else if(s.StartsWith("p:")){var q=Array.ConvertAll(s.Substring(2).Split(','),int.Parse);var w=Stopwatch.StartNew();double k;do{k=Math.Min(1,w.Elapsed.TotalMilliseconds/q[4]);var e=k*k*(3-2*k);Mv((int)(q[0]+(q[2]-q[0])*e),(int)(q[1]+(q[3]-q[1])*e));Thread.Sleep(4);}while(k<1);}else if(s=="flip")Flip(Mark);else if(s.StartsWith("m:")||s.StartsWith("c:")){var q=s.Substring(2).Split(',');Mv(int.Parse(q[0]),int.Parse(q[1]));if(s[0]=='c'){Thread.Sleep(20);mouse_event(2,0,0,0,IntPtr.Zero);Thread.Sleep(30);mouse_event(4,0,0,0,IntPtr.Zero);}}else if((s[0]=='+'||s[0]=='-')&&int.TryParse(s.Substring(1),NumberStyles.HexNumber,null,out n))K(n,s[0]=='-');else Cmd(s);}}
  static IntPtr sc,dc,bits,bm;
  public static void Line(int x,int y,int w,int h){X=x;Y=y;W=w;H=h;if(sc==IntPtr.Zero){timeBeginPeriod(1);sc=GetDC(IntPtr.Zero);dc=CreateCompatibleDC(sc);}var b=new BI{a=40,w=W,h=-H,p=1,b=32};bm=CreateDIBSection(dc,ref b,0,out bits,IntPtr.Zero,0);SelectObject(dc,bm);}
  public class Rec{public List<double> t=new List<double>();public List<byte[]> f=new List<byte[]>();public List<double> marks=new List<double>();}
@@ -42,6 +46,8 @@ public class G{
   return new double[]{r.t[a]-from,r.t[z]-from,Math.Abs(y[a]-y[i0])*100,step*100,kink*100,still,gap,over*100,z-a+1};}
  public static void Save(string f,Rec r,double[] y){using(var w=new StreamWriter(f)){foreach(var m in r.marks)w.WriteLine("m,"+m.ToString("F1",CultureInfo.InvariantCulture));for(int i=0;i<r.t.Count;i++)w.WriteLine(r.t[i].ToString("F1",CultureInfo.InvariantCulture)+","+(y==null?"":y[i].ToString("F4",CultureInfo.InvariantCulture)));}}
  static Form Show(string t,Color c,Rectangle b){Form f=null;var ev=new ManualResetEvent(false);var th=new Thread(()=>{f=new Form{Text=t,BackColor=c,StartPosition=FormStartPosition.Manual,FormBorderStyle=FormBorderStyle.None,ShowInTaskbar=false,Bounds=b};f.Shown+=(s,e)=>ev.Set();Application.Run(f);});th.SetApartmentState(ApartmentState.STA);th.IsBackground=true;th.Start();ev.WaitOne();return f;}
+ public static Form Mark;
+ public static Form Back(string pic){var f=Back();f.Invoke((Action)(()=>{f.BackgroundImage=Image.FromFile(pic);f.BackgroundImageLayout=ImageLayout.Stretch;}));return f;}
  public static Form Back(){return Show("LK backdrop",Color.FromArgb(38,70,120),new Rectangle(4,0,1912,1078));}
  public static Form Dot(){var f=Show("LK dot",Color.Black,new Rectangle(1900,1060,16,16));f.Invoke((Action)(()=>{f.TopMost=true;}));return f;}public static void Flip(Form f){f.Invoke((Action)(()=>{f.BackColor=f.BackColor==Color.Black?Color.White:Color.Black;f.Refresh();}));}
  public static void Drop(Form f){f.Invoke((Action)(()=>f.Dispose()));}

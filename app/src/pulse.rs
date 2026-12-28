@@ -397,6 +397,14 @@ fn inside(r: Rect, x: i32, y: i32) -> bool {
     x >= r.l && x < r.r && y >= r.t && y < r.b
 }
 
+/// How long the Dock stays once the pointer has left it. The whole delay is for a
+/// pointer that slips just off; one that is clearly away does not come right back.
+/// `scale` is 1 at 100 %.
+fn linger(hide: Duration, live: Rect, (x, y): (i32, i32), scale: f32) -> Duration {
+    let (dx, dy) = ((live.l - x).max(x - live.r).max(0), (live.t - y).max(y - live.b).max(0));
+    if (dx as f32).hypot(dy as f32) > 120.0 * scale { hide.min(Duration::from_millis(120)) } else { hide }
+}
+
 /// When a bar was last wanted and since when it is covered.
 #[derive(Default)]
 struct Timing {
@@ -533,6 +541,7 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
     let m = p::primary_monitor().0;
     let hide = Duration::from_millis(cfg.hide_delay_ms as u64);
     let dwell = Duration::from_millis(cfg.smart_dodge_dwell_ms as u64);
+    let scale = CTX.get().map_or(1.0, |c| c.pixels_per_point());
     let mut s = shared::get();
     let cur = s.desktops.0;
     let covers = |s: &shared::Shared, r: Rect| s.wins.iter().any(|w| !w.minimized && w.desktop == cur && w.frame.intersects(&r));
@@ -558,7 +567,9 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
         forced: s.summoned.is_some() || s.ov == Some(Ov::Tray),
         idle: cfg.smart_dodge_idle_hide && last_move.elapsed().as_secs() >= 5,
     };
-    let show = decide(&s.dock, td, &want, hide, dwell);
+    // an icon that is being dragged may wander further
+    let stay = if p::key_down(1) { hide } else { linger(hide, s.dock.live, (x, y), scale) };
+    let show = decide(&s.dock, td, &want, stay, dwell);
     dock_changed |= show != s.dock.show;
     s.dock.show = show;
     // ---- notch
@@ -909,5 +920,21 @@ mod tests {
         let mut t = Timing::default();
         assert!(decide(&bar(true, true), &mut t, &w("edge_hover", false, false, false), far, z));
         assert!(decide(&bar(true, false), &mut t, &w("edge_hover", false, false, false), far, z));
+    }
+
+    #[test]
+    fn the_dock_waits_only_for_a_pointer_that_is_near() {
+        let ms = Duration::from_millis;
+        let live = Rect { l: 500, t: 1000, r: 1400, b: 1080 };
+        let at = |x, y, scale| linger(ms(600), live, (x, y), scale);
+        assert_eq!(at(900, 1040, 1.0), ms(600)); // on it
+        assert_eq!(at(900, 880, 1.0), ms(600)); // just off
+        assert_eq!(at(900, 879, 1.0), ms(120));
+        assert_eq!(at(1521, 1040, 1.0), ms(120)); // sideways too
+        assert_eq!(at(400, 900, 1.0), ms(120)); // and across the corner
+        assert_eq!(at(900, 830, 1.5), ms(600)); // 170 px are near at 150 %
+        assert_eq!(at(900, 819, 1.5), ms(120));
+        // a shorter delay of the user's own is kept
+        assert_eq!(linger(ms(50), live, (900, 100), 1.0), ms(50));
     }
 }

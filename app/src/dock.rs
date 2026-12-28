@@ -46,6 +46,24 @@ pub fn zoom(d: f32) -> f32 {
     if d >= R { 0.0 } else { 1.0 - (d / R).powi(2) }
 }
 
+/// Height of a hopping icon `t` seconds after the click, as a share of the first
+/// hop. `seen` is when the app showed itself: that hop is finished and no other
+/// begins. None once it is over.
+fn hop(t: f64, seen: Option<f64>) -> Option<f32> {
+    let mut from = 0.0;
+    for (len, top) in [(0.40, 1.0), (0.36, 0.5), (0.32, 0.22)] {
+        if seen.is_some_and(|s| s <= from) {
+            return None;
+        }
+        if t < from + len {
+            let q = ((t - from) / len) as f32;
+            return Some(4.0 * q * (1.0 - q) * top);
+        }
+        from += len;
+    }
+    None
+}
+
 /// Tiles for well-known kinds of apps, so the Dock has one look.
 /// LaneKit's own picture for the common kinds of app.
 pub fn generic(key: &str) -> Option<&'static str> {
@@ -153,6 +171,17 @@ pub fn window_size(cfg: &Config, screen: Vec2) -> Vec2 {
     if cfg.dock_position == "bottom" { vec2(screen.x, depth) } else { vec2(depth + 180.0, screen.y) }
 }
 
+/// An app that was clicked and has not shown itself yet.
+#[derive(Clone)]
+struct Launch {
+    at: f64,
+    /// the windows there were, and the one in front
+    wins: Vec<isize>,
+    front: isize,
+    /// when something new came, in seconds after `at`
+    seen: Option<f64>,
+}
+
 #[derive(Clone, Default)]
 struct Anim {
     shown: Spring,
@@ -164,8 +193,8 @@ struct Anim {
     at: (i32, i32),
     pass: Option<bool>,
     menu: Option<usize>,
-    /// apps being opened: since when, and when the last hop ends once a window is there
-    bounce: HashMap<String, (f64, Option<f64>)>,
+    /// apps being opened, by icon
+    bounce: HashMap<String, Launch>,
     drag: Option<usize>,
 }
 static AN: Mutex<Option<Anim>> = Mutex::new(None);
@@ -268,19 +297,21 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
             let s = sizes[i];
             let tile = s * 0.9;
             let mut lift = 0.0;
-            if let Some((t, end)) = an.bounce.get_mut(&it.icon) {
-                // hop until the first window is there, then finish the hop
-                const HOP: f64 = 0.46;
-                let n = (now - *t) / HOP;
-                if end.is_none() && (!it.wins.is_empty() || n > 11.0) {
-                    *end = Some(*t + n.ceil() * HOP);
+            if let Some(l) = an.bounce.get_mut(&it.icon) {
+                let t = now - l.at;
+                // any new window counts: many apps show one that belongs to another exe
+                if l.seen.is_none() {
+                    let f = p::foreground(); // 0 while Windows changes from one to the next
+                    if f != 0 && f != l.front || wins.iter().any(|w| !l.wins.contains(&w.hwnd)) {
+                        l.seen = Some(t);
+                    }
                 }
-                if end.is_some_and(|e| now >= e) || !motion::small() {
-                    an.bounce.remove(&it.icon);
-                } else {
-                    let q = n.fract() as f32;
-                    lift = 4.0 * q * (1.0 - q) * size * 0.34;
-                    ctx.request_repaint();
+                match hop(t, l.seen).filter(|_| motion::small()) {
+                    Some(h) => {
+                        lift = h * size * 0.34;
+                        ctx.request_repaint();
+                    }
+                    None => { an.bounce.remove(&it.icon); }
                 }
             }
             if it.split {
@@ -339,7 +370,8 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
             if res.clicked() {
                 an.menu = None;
                 if it.wins.is_empty() && matches!(it.kind, Kind::Pin(_)) {
-                    an.bounce.insert(it.icon.clone(), (now, None));
+                    // a second click does not start it anew: the icon would jump
+                    an.bounce.entry(it.icon.clone()).or_insert_with(|| Launch { at: now, wins: wins.iter().map(|w| w.hwnd).collect(), front: p::foreground(), seen: None });
                 }
                 click(it);
             }
@@ -522,6 +554,22 @@ mod tests {
         assert_eq!(zoom(0.0), 1.0);
         assert_eq!(zoom(1.0), 0.0);
         assert!((zoom(0.465) - 0.75).abs() < 0.01);
+    }
+
+    #[test]
+    fn hops_get_lower_and_end_on_the_line() {
+        let path = |seen| (0..2000).map(|i| hop(i as f64 / 1000.0, seen)).collect::<Vec<_>>();
+        let top = |v: &[Option<f32>]| v.iter().flatten().fold(0.0_f32, |a, b| a.max(*b));
+        let all = path(None);
+        let (a, b, c) = (top(&all[..400]), top(&all[400..760]), top(&all[760..]));
+        assert!((a - 1.0).abs() < 0.01 && (b - 0.5).abs() < 0.01 && (c - 0.22).abs() < 0.01, "{a} {b} {c}");
+        // the app shows itself in the first, second or third hop, or never
+        for (seen, end) in [(Some(0.1), 400), (Some(0.5), 760), (Some(0.9), 1080), (None, 1080)] {
+            let v = path(seen);
+            assert!(v[end - 1].is_some() && v[end + 1..].iter().all(|h| h.is_none()), "{seen:?}");
+            // no jump anywhere, the start and the end included
+            assert!(v[0] == Some(0.0) && v.windows(2).all(|w| (w[0].unwrap_or(0.0) - w[1].unwrap_or(0.0)).abs() < 0.011), "{seen:?}");
+        }
     }
 
     fn win(h: isize, exe: &str, d: usize) -> Win {
