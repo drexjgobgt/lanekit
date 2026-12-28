@@ -95,6 +95,8 @@ Scroll on the Notch for the volume or the next desktop. Middle click plays or pa
 
 <sub>Three icon styles, drawn for LaneKit: Solid, Glass and Flat.</sub>
 
+Click **Personalise** in Settings for a guide in six steps, or read [Make LaneKit yours](docs/PERSONALISE.md) with three complete setups.
+
 ### 4K wallpapers
 
 <img src="docs/images/wallpapers.jpg" alt="The 20 paintings that come with LaneKit">

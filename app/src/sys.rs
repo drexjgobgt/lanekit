@@ -263,6 +263,36 @@ pub fn media_key(k: i32) {
     crate::platform::send_keys(&[(vk, false), (vk, true)]);
 }
 
+/// Windows' own window to choose a file, starting in Pictures. It waits for the answer,
+/// so call it on a thread of its own.
+pub fn choose_file(owner: isize, title: &str) -> Option<String> {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{FOLDERID_Pictures, FileOpenDialog, IFileOpenDialog, IShellItem, SHGetKnownFolderItem, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, KF_FLAG_DEFAULT, SIGDN_FILESYSPATH};
+    let ask = || -> windows::core::Result<String> {
+        unsafe {
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
+            d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST)?;
+            d.SetTitle(&HSTRING::from(title))?;
+            if let Ok(f) = SHGetKnownFolderItem::<IShellItem>(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None) {
+                d.SetDefaultFolder(&f)?;
+            }
+            d.Show(Some(HWND(owner as _)))?;
+            let name = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let s = name.to_string();
+            CoTaskMemFree(Some(name.0 as _));
+            Ok(s?)
+        }
+    };
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let r = ask();
+        CoUninitialize();
+        r.ok()
+    }
+}
+
 // ---- text recognition with the engine built into Windows
 
 pub fn ocr(img: &egui::ColorImage) -> Option<String> {

@@ -4,7 +4,7 @@ use crate::config::{Config, Launcher, PinnedApp, Remap, Rule};
 use crate::theme::{self, alpha, ic, icon, mix, pal, tr};
 use crate::widgets::{self as w, button, card, combo, field, heading, pill, reg, row, segmented, semi, slider, stepper, toggle, BLUE, GREEN, INDIGO, ORANGE, PINK, PURPLE, SLATE};
 use crate::wm::{self, Action};
-use crate::{hotkeys, notch, platform as p, shared, update, wallpaper};
+use crate::{hotkeys, notch, platform as p, shared, sys, update, wallpaper};
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, Id, Key, Painter, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, ViewportCommand};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,7 +14,7 @@ const SIDE: f32 = 204.5;
 /// Search asks for a page this way.
 pub static GOTO: AtomicI32 = AtomicI32::new(-1);
 
-/// Pages: theme, wallpaper, notch, dock, workspace, windows, touchpad, shortcuts, plugins, system, log, about
+/// Pages: theme, wallpaper, notch, dock, workspace, windows, touchpad, shortcuts, plugins, system, log, about, guide
 const NAV: [(&str, &str, &str, &[usize]); 8] = [
     (ic::PALETTE, "Tampilan & Wallpaper", "Appearance & Wallpaper", &[0, 1]),
     (ic::NOTCH, "Notch & Suara", "Notch & Sound", &[2]),
@@ -25,7 +25,7 @@ const NAV: [(&str, &str, &str, &[usize]); 8] = [
     (ic::GEAR, "Sistem & Log", "System & Log", &[9, 10]),
     (ic::PERSON, "Akun & Lisensi", "Account & License", &[11]),
 ];
-const PAGES: [(&str, &str, &str, &str, &str); 12] = [
+const PAGES: [(&str, &str, &str, &str, &str); 13] = [
     (ic::PALETTE, "Tema & Tampilan", "Theme & Look", "Tema, mode gelap/terang, warna aksen, dan lengkung sudut", "Theme, dark/light mode, accent colour and corners"),
     (ic::DOCK, "Wallpaper", "Wallpaper", "Koleksi wallpaper, transisi, dan ganti otomatis", "Wallpapers, transitions and automatic change"),
     (ic::NOTCH, "Notch & Suara", "Notch & Sound", "Kapsul status di tepi atas dan Control Center", "The status capsule at the top and the Control Center"),
@@ -38,6 +38,17 @@ const PAGES: [(&str, &str, &str, &str, &str); 12] = [
     (ic::GEAR, "Sistem", "System", "Bahasa, pembaruan, privasi rekam layar, dan pemulihan", "Language, updates, screen capture privacy and recovery"),
     (ic::PULSE, "Log", "Log", "Apa yang dilakukan LaneKit sejak dibuka", "What LaneKit has done since it started"),
     (ic::PERSON, "Akun & Lisensi", "Account & License", "Tidak ada akun, tidak ada lisensi", "No account and no license"),
+    (ic::PALETTE, "Personalisasi", "Personalise", "Enam langkah. Desktop berubah selagi kamu memilih", "Six steps. The desktop changes while you choose"),
+];
+const GUIDE: usize = 12;
+/// The steps of the guide: title, what it is good for, and the page with the rest.
+const STEPS: [(&str, &str, &str, &str, usize); 6] = [
+    ("Tampilan", "The look", "Warna ini dipakai Dock, Notch, dan semua panel. Pilih yang enak dilihat seharian.", "Dock, Notch and every panel use these colours. Pick what is easy on your eyes all day.", 0),
+    ("Wallpaper", "Wallpaper", "Gambar paling besar di layarmu, jadi paling terasa bedanya. Klik satu untuk memasangnya.", "The largest picture on your screen changes the mood the most. Click one to apply it.", 1),
+    ("Dock", "Dock", "Tempat aplikasi yang sering kamu buka. Di layar kecil, Dock yang menyingkir memberi ruang lebih.", "Home of the apps you open often. On a small screen, a Dock that steps aside leaves more room.", 3),
+    ("Notch", "Notch", "Jam dan keadaan PC dalam sekali lirik. Simpan hanya yang benar-benar kamu lihat.", "The time and the state of the PC at a glance. Keep only what you really look at.", 2),
+    ("Gerakan & Suara", "Motion & sound", "Gerakan menunjukkan ke mana sesuatu pergi. LaneKit sendiri diam, hanya timer yang berbunyi.", "Motion shows where things go. LaneKit itself is silent, only the timer rings.", 4),
+    ("Desktop & Pintasan", "Desktops & shortcuts", "Satu desktop untuk tiap kegiatan, dan empat pintasan yang paling berguna. Klik tombolnya untuk mengganti.", "One desktop for each activity, and the four shortcuts worth learning. Click the keys to change them.", 7),
 ];
 const TOPICS: &[(usize, &str, &str)] = &[
     (0, "Mode warna", "Colour mode"), (0, "Pilihan tema", "Theme choice"), (0, "Warna aksen", "Accent colour"), (0, "Gaya latar Notch", "Notch backdrop"), (0, "Gaya sudut UI", "Corner style"), (0, "Kecepatan animasi", "Animation speed"),
@@ -51,6 +62,7 @@ const TOPICS: &[(usize, &str, &str)] = &[
     (8, "Remap keyboard", "Keyboard remap"), (8, "ZoomIt coret layar", "ZoomIt draw on screen"), (8, "Riwayat clipboard", "Clipboard history"),
     (9, "Bahasa", "Language"), (9, "Mulai saat login", "Start at sign-in"), (9, "Pembaruan otomatis", "Automatic updates"), (9, "Versi LaneKit", "LaneKit version"), (9, "Sembunyikan dari rekam layar", "Hide from screen capture"), (9, "Kembalikan setelan awal", "Reset to defaults"),
     (10, "Log aktivitas", "Activity log"),
+    (GUIDE, "Personalisasi desktop", "Personalise the desktop"),
 ];
 
 /// Everything Settings can jump to: (page, name, other words).
@@ -70,28 +82,60 @@ struct St {
     remap: (String, String),
     log_filter: String,
     tour: Option<usize>,
+    guide: Option<Guide>,
     autostart: Option<bool>,
     plugin: usize,
     scroll_top: bool,
+}
+struct Guide {
+    step: usize,
+    /// the settings and the wallpaper from when it was opened
+    before: Config,
+    wall: String,
+}
+impl St {
+    /// Open a page. Only the guide's own buttons leave it open behind another page.
+    fn go(&mut self, page: usize, cfg: &Config) {
+        (self.page, self.scroll_top) = (page, true);
+        self.query.clear();
+        if self.record.take().is_some() {
+            hotkeys::RECORDING.store(false, Ordering::SeqCst);
+        }
+        let open = self.guide.take();
+        self.guide = (page == GUIDE).then(|| match open {
+            Some(g) => Guide { step: 0, ..g },
+            None => Guide { step: 0, before: cfg.clone(), wall: p::desktop_wallpaper() },
+        });
+    }
 }
 #[derive(Clone)]
 pub struct Settings(Arc<Mutex<St>>);
 
 impl Settings {
     pub fn new() -> Self {
-        let page = std::env::var("LANEKIT_TAB").ok().and_then(|v| v.parse::<usize>().ok()).filter(|p| *p < 12).unwrap_or(0);
-        Self(Arc::new(Mutex::new(St { page, log_filter: "all".into(), ..Default::default() })))
+        // 12 to 17 are the steps of the guide
+        let tab = std::env::var("LANEKIT_TAB").ok().and_then(|v| v.parse::<usize>().ok()).filter(|p| *p < GUIDE + STEPS.len()).unwrap_or(0);
+        let mut st = St { log_filter: "all".into(), ..Default::default() };
+        let cfg = shared::get().cfg.clone();
+        st.go(tab.min(GUIDE), &cfg);
+        if let Some(g) = &mut st.guide {
+            g.step = tab - GUIDE;
+        }
+        Self(Arc::new(Mutex::new(st)))
     }
 
     pub fn paint(&self, ctx: &egui::Context, live: bool) {
         let mut st = self.0.lock().unwrap();
         let st = &mut *st;
+        let before = shared::get().cfg.clone();
         let g = GOTO.swap(-1, Ordering::SeqCst);
         if g >= 0 {
-            st.page = g as usize;
-            st.scroll_top = true;
+            st.go(g as usize, &before);
         }
-        let before = shared::get().cfg.clone();
+        // a guide that was closed starts anew the next time
+        if st.guide.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+            st.go(0, &before);
+        }
         let mut cfg = before.clone();
         if live && !cfg.onboarded && st.tour.is_none() {
             st.tour = Some(0);
@@ -104,7 +148,11 @@ impl Settings {
             ui.painter().vline(r.left() + SIDE, r.top() + 1.0..=r.bottom() - 1.0, Stroke::new(1.0_f32, c.border));
             header(ctx, ui, r, st, &mut cfg);
             sidebar(ctx, ui, Rect::from_min_size(r.min, vec2(SIDE, r.height())), st, &mut cfg);
-            let body = Rect::from_min_max(pos2(r.left() + SIDE + 1.0, r.top() + 53.0), r.max - vec2(3.0, 9.0));
+            let mut body = Rect::from_min_max(pos2(r.left() + SIDE + 1.0, r.top() + 53.0), r.max - vec2(3.0, 9.0));
+            let foot = st.guide.is_some() && st.query.trim().is_empty();
+            if foot {
+                body.max.y -= FOOT;
+            }
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(egui::Align::Min)));
             child.set_clip_rect(body);
             let mut sa = egui::ScrollArea::vertical().id_salt(("page", st.page, st.query.is_empty())).auto_shrink([false, false]);
@@ -117,9 +165,12 @@ impl Settings {
             sa.show(&mut child, |ui| {
                 egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 18, top: 0, bottom: 26 }).show(ui, |ui| {
                     ui.set_width(SIZE.x - SIDE - 42.0);
-                    if st.query.trim().is_empty() { page(ctx, ui, st, &mut cfg) } else { results(ui, st) }
+                    if st.query.trim().is_empty() { page(ctx, ui, st, &mut cfg) } else { results(ui, st, &cfg) }
                 });
             });
+            if foot {
+                guide_foot(ctx, ui, Rect::from_min_size(body.left_bottom(), vec2(body.width(), FOOT + 8.0)), st, &cfg);
+            }
             if let Some(i) = st.tour {
                 tour(ctx, ui, r, st, i, &mut cfg);
             }
@@ -158,6 +209,9 @@ fn header(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Conf
     }
     if round(830.4, ic::CLOSE, tr("Tutup. LaneKit tetap jalan", "Close. LaneKit keeps running"), "close") {
         shared::get().settings_open = false;
+        if st.guide.is_some() {
+            st.go(0, cfg);
+        }
         ctx.request_repaint_of(egui::ViewportId::ROOT);
     }
 }
@@ -212,16 +266,17 @@ fn sidebar(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Con
         icon(ui.painter(), q.left_center() + vec2(20.0, 0.0), g, 14.5, if on { c.text } else { mix(c.sub, c.text, 0.4) });
         ui.painter().text(q.left_center() + vec2(38.4, -0.5), Align2::LEFT_CENTER, tr(a, b), if on { semi(12.0) } else { reg(12.0) }, if on { c.text } else { mix(c.sub, c.text, 0.55) });
         if res.clicked() {
-            st.page = pages[0];
-            st.query.clear();
-            st.scroll_top = true;
+            st.go(pages[0], cfg);
         }
     }
-    let y = r.bottom() - 126.0;
-    for (k, (g, t)) in [(ic::VIDEO, tr("Tutorial", "Tour")), (ic::KEYBOARD, tr("Pintasan", "Shortcuts"))].into_iter().enumerate() {
-        let mut u = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(r.left() + 10.4 + k as f32 * 95.2, y), vec2(88.4, 28.0))));
-        if button(&mut u, g, t, 88.4).clicked() {
-            if k == 0 { st.tour = Some(0) } else { wm::send(Action::Cheat) }
+    for (k, (x, up, bw, g, t)) in [(0.0, 160.0, 76.0, ic::VIDEO, tr("Tutorial", "Tour")), (82.0, 160.0, 101.6, ic::PALETTE, tr("Personalisasi", "Personalise")), (0.0, 126.0, 183.6, ic::KEYBOARD, tr("Pintasan", "Shortcuts"))].into_iter().enumerate() {
+        let mut u = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(r.left() + 10.4 + x, r.bottom() - up), vec2(bw, 28.0))));
+        if button(&mut u, g, t, bw).clicked() {
+            match k {
+                0 => st.tour = Some(0),
+                1 => st.go(GUIDE, cfg),
+                _ => wm::send(Action::Cheat),
+            }
         }
     }
     let q = Rect::from_min_size(pos2(r.left() + 10.4, r.bottom() - 91.0), vec2(183.6, 49.6));
@@ -231,7 +286,7 @@ fn sidebar(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Con
     ui.painter().text(q.min + vec2(45.0, 31.6), Align2::LEFT_CENTER, format!("v{}", env!("CARGO_PKG_VERSION")), reg(10.0), c.sub);
     let mut u = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(q.min, q.max - vec2(8.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
     if pill(&mut u, tr("Semua fitur", "All features"), theme::hex(0x12A575), Color32::WHITE).clicked() {
-        st.page = 11;
+        st.go(11, cfg);
     }
     let y = r.bottom() - 21.5;
     // the language is always one click away
@@ -266,7 +321,7 @@ fn sidebar(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Con
     }
 }
 
-fn results(ui: &mut Ui, st: &mut St) {
+fn results(ui: &mut Ui, st: &mut St, cfg: &Config) {
     let q = st.query.trim().to_lowercase();
     let mut hits: Vec<(f32, usize, String)> = index().into_iter().map(|(p, a, b)| (crate::finder::score(&a, &q).max(crate::finder::score(&b, &q) * 0.8), p, a)).filter(|h| h.0 > 0.0).collect();
     hits.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -279,9 +334,7 @@ fn results(ui: &mut Ui, st: &mut St) {
         for (_, p, t) in hits {
             row(ui, (BLUE, PAGES[p].0), &t, tr(PAGES[p].1, PAGES[p].2), "", |ui| {
                 if button(ui, ic::RIGHT, tr("Buka", "Open"), 82.0).clicked() {
-                    st.page = p;
-                    st.query.clear();
-                    st.scroll_top = true;
+                    st.go(p, cfg);
                 }
             });
         }
@@ -305,6 +358,7 @@ fn page(ctx: &egui::Context, ui: &mut Ui, st: &mut St, cfg: &mut Config) {
         8 => plugin_page(ui, st, cfg),
         9 => system_page(ui, st, cfg),
         10 => log_page(ui, st),
+        GUIDE => guide_page(ctx, ui, st, cfg),
         _ => about_page(ui),
     }
 }
@@ -467,6 +521,299 @@ fn choices(ui: &mut Ui, title: &str, info: &str, val: &mut String, opts: &[Choic
     }
 }
 
+// --------------------------------------------- rows the guide shows as well
+
+fn colour_row(ui: &mut Ui, cfg: &mut Config) {
+    row(ui, (ORANGE, ic::SUN), tr("Mode Warna", "Colour mode"), tr("Berlaku untuk Dock, Notch, dan semua panel", "For the Dock, Notch and every panel"), tr("\"Ikuti Windows\" berubah sendiri saat kamu ganti mode di Windows.", "\"Follow Windows\" changes by itself when you switch mode in Windows."), |ui| segmented(ui, &mut cfg.color_mode, &[("auto", tr("Ikuti Windows", "Follow Windows")), ("dark", tr("Gelap", "Dark")), ("light", tr("Terang", "Light"))]));
+}
+/// Every theme as a small card, `ch` high.
+fn themes(ui: &mut Ui, cfg: &mut Config, ch: f32) {
+    let c = pal();
+    w::line(ui);
+    let (h, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+    let tw = theme::text(ui.painter(), h.left_center(), Align2::LEFT_CENTER, tr("Pilihan Tema", "Themes"), semi(12.0), c.text, 200.0);
+    w::info(ui, pos2(h.left() + tw + 15.0, h.center().y), "themes", tr("Tema mengatur warna latar. Warna aksen bisa ikut tema atau Windows.", "A theme sets the background colours. The accent can follow the theme or Windows."));
+    let (gx, gy) = (10.6, 10.0);
+    let cw = (h.width() - 2.0 * gx) / 3.0;
+    let rows = theme::PRESETS.len().div_ceil(3) as f32;
+    let (r, _) = ui.allocate_exact_size(vec2(h.width(), rows * (ch + gy) + 2.0), Sense::hover());
+    for (i, t) in theme::PRESETS.iter().enumerate() {
+        let q = Rect::from_min_size(r.min + vec2((i % 3) as f32 * (cw + gx), (i / 3) as f32 * (ch + gy)), vec2(cw, ch));
+        let res = ui.interact(q, Id::new(("theme", i)), Sense::click());
+        let on = cfg.theme == t.0;
+        let (bg, ac) = (theme::hex(t.4), theme::hex(t.5));
+        ui.painter().rect(q, 10.0, mix(bg, ac, if t.0 == "pure" { 0.0 } else { 0.05 }), Stroke::new(if on { 1.8_f32 } else { 1.0 }, if on { ac } else { mix(bg, Color32::WHITE, if res.hovered() { 0.28 } else { 0.13 }) }), StrokeKind::Inside);
+        let s = Rect::from_center_size(q.left_center() + vec2(27.0, 0.0), vec2(33.0, 33.0));
+        ui.painter().rect(s, 6.0, mix(bg, Color32::BLACK, 0.35), Stroke::new(1.0_f32, mix(bg, Color32::WHITE, 0.12)), StrokeKind::Inside);
+        ui.painter().rect_filled(Rect::from_min_size(s.min + vec2(5.0, 5.4), vec2(23.0, 11.6)), 3.6, ac);
+        ui.painter().rect_filled(Rect::from_min_size(s.min + vec2(5.0, 21.0), vec2(23.0, 7.0)), 2.6, mix(bg, Color32::WHITE, 0.1));
+        theme::text(ui.painter(), q.left_center() + vec2(54.0, -8.6), Align2::LEFT_CENTER, t.3, semi(12.0), Color32::WHITE, cw - 82.0);
+        theme::text(ui.painter(), q.left_center() + vec2(54.0, 8.0), Align2::LEFT_CENTER, tr(t.1, t.2), reg(10.0), Color32::from_gray(172), cw - 62.0);
+        if on {
+            let b = Rect::from_min_size(q.right_top() + vec2(-22.0, 7.0), Vec2::splat(15.4));
+            ui.painter().rect_filled(b, 6.0, ac);
+            icon(ui.painter(), b.center(), ic::CHECK, 8.6, Color32::WHITE);
+        }
+        if res.clicked() {
+            cfg.theme = t.0.into();
+        }
+    }
+}
+fn accent_row(ui: &mut Ui, cfg: &mut Config) {
+    row(ui, (PURPLE, ic::PALETTE), tr("Warna Aksen", "Accent colour"), tr("Untuk tombol aktif, garis, dan sorotan", "For active buttons, lines and highlights"), "", |ui| {
+        segmented(ui, &mut cfg.accent_source, &[("system", "Windows"), ("theme", tr("Tema", "Theme")), ("custom", tr("Sendiri", "Custom"))]);
+        if cfg.accent_source == "custom" {
+            let mut col = crate::config::parse_hex(&cfg.custom_accent_hex).unwrap_or(theme::hex(0x0A84FF));
+            if ui.color_edit_button_srgba(&mut col).changed() {
+                cfg.custom_accent_hex = format!("#{:02X}{:02X}{:02X}", col.r(), col.g(), col.b());
+            }
+        }
+    });
+}
+fn speed_rows(ui: &mut Ui, cfg: &mut Config) {
+    row(ui, (BLUE, ic::BOLT), tr("Kecepatan Animasi", "Animation speed"), "", tr("Seimbang = sama dengan durasi asli yang diukur dari video resmi.", "Balanced = the durations measured from the official clips."), |ui| segmented(ui, &mut cfg.motion_speed, &[("snappy", tr("Cepat", "Fast")), ("balanced", tr("Seimbang", "Balanced")), ("relaxed", tr("Santai", "Calm"))]));
+    row(ui, (PURPLE, ic::PLAY), tr("Efek Animasi", "Animation effects"), match cfg.animations.as_str() {
+        "on" => tr("Semua efek jalan, apa pun setelan Windows", "All effects play, whatever Windows says"),
+        "off" => tr("Semua gerakan mati", "Nothing moves"),
+        _ if p::animations_enabled() => tr("Mengikuti Windows: nyala", "Follows Windows: on"),
+        _ => tr("Mengikuti Windows: efek layar penuh mati", "Follows Windows: full-screen effects are off"),
+    }, tr("Efek layar penuh = geser desktop, genie, dan jendela menutup.", "Full-screen effects = desktop slide, genie and closing windows."), |ui| segmented(ui, &mut cfg.animations, &[("auto", tr("Ikut Windows", "As Windows")), ("on", tr("Nyala", "On")), ("off", tr("Mati", "Off"))]));
+}
+/// The first `most` wallpapers of the collection.
+fn pictures(ctx: &egui::Context, ui: &mut Ui, cfg: &Config, most: usize) {
+    let lib = wallpaper::library();
+    let gap = 10.0;
+    let cw = (ui.available_width() - 3.0 * gap) / 4.0;
+    let ch = cw * 9.0 / 16.0;
+    let n = lib.len().min(most);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), n.div_ceil(4) as f32 * (ch + 26.0) + 12.0), Sense::hover());
+    for (i, it) in lib.iter().take(n).enumerate() {
+        let q = Rect::from_min_size(r.min + vec2((i % 4) as f32 * (cw + gap), 10.0 + (i / 4) as f32 * (ch + 26.0)), vec2(cw, ch));
+        let res = ui.interact(q, Id::new(("lib", i)), Sense::click());
+        let c = pal();
+        match wallpaper::thumb(ctx, it, 320) {
+            Some(t) => theme::image(ui.painter(), q, t.id(), 10.0, Color32::WHITE, theme::cover_uv(t.size_vec2(), q)),
+            None => { ui.painter().rect_filled(q, 10.0, c.raised); }
+        }
+        let on = cfg.current_wallpaper == it.key();
+        if on || res.hovered() {
+            ui.painter().rect_stroke(q.expand(3.0), CornerRadius::same(13), Stroke::new(1.8_f32, if on { c.accent } else { c.off }), StrokeKind::Inside);
+        }
+        theme::text(ui.painter(), pos2(q.center().x, q.bottom() + 12.0), Align2::CENTER_CENTER, &it.name(), reg(10.0), if on { c.text } else { c.sub }, cw);
+        let tip = tr("Klik untuk memasang", "Click to apply");
+        if res.on_hover_text(it.credit().map_or(tip.into(), |by| format!("{tip}\n{by}"))).clicked() {
+            wm::send(Action::WallSet(i));
+        }
+    }
+}
+fn transition_row(ui: &mut Ui, cfg: &mut Config) {
+    row(ui, (PURPLE, ic::PLAY), tr("Transisi", "Transition"), tr("Efek saat wallpaper berganti", "The effect when the wallpaper changes"), "", |ui| segmented(ui, &mut cfg.wallpaper_transition, &[("grow", tr("Mekar", "Grow")), ("fade", tr("Pudar", "Fade")), ("slices", tr("Bilah", "Slices")), ("random", tr("Acak", "Random"))]));
+}
+fn rotate_row(ui: &mut Ui, cfg: &mut Config) {
+    row(ui, (ORANGE, ic::CLOCK), tr("Ganti Otomatis", "Change by itself"), "", "", |ui| segmented(ui, &mut cfg.wallpaper_auto_rotate, &[("off", tr("Mati", "Off")), ("15m", tr("15 menit", "15 min")), ("1h", tr("1 jam", "1 hour")), ("workspace", tr("Pindah desktop", "Per desktop"))]));
+}
+fn notch_rows(ui: &mut Ui, cfg: &mut Config) {
+    row(ui, (GREEN, ic::RESIZE), tr("Gaya Bar", "Bar style"), "", "", |ui| segmented(ui, &mut cfg.notch_layout, &[("compact_notch", tr("Notch Saja", "Notch only")), ("full_width_bar", tr("Bar Penuh", "Full width"))]));
+    if cfg.notch_layout != "full_width_bar" {
+        row(ui, (PURPLE, ic::NOTCH), tr("Bentuk", "Shape"), if cfg.notch_shape == "island" { tr("Melayang sedikit di bawah tepi layar", "Floats a little below the edge") } else { tr("Menyatu dengan tepi layar", "Grows out of the edge") }, "", |ui| segmented(ui, &mut cfg.notch_shape, &[("notch", "Notch"), ("island", tr("Pulau", "Island"))]));
+        row(ui, (ORANGE, ic::RESIZE), tr("Lebar", "Width"), "", "", |ui| segmented(ui, &mut cfg.notch_size, &[("fit", tr("Sesuai Isi", "Fits its content")), ("wide", tr("Lebar", "Wide"))]));
+        row(ui, (BLUE, ic::MOVE), tr("Posisi Notch di Layar", "Notch position"), "", "", |ui| segmented(ui, &mut cfg.notch_position, &[("top_left", tr("Kiri Atas", "Top left")), ("top_center", tr("Tengah Atas", "Top centre")), ("top_right", tr("Kanan Atas", "Top right"))]));
+    }
+}
+fn scroll_row(ui: &mut Ui, cfg: &mut Config) {
+    row(ui, (BLUE, ic::VOLUME), tr("Gulir di Atas Notch", "Scrolling over the Notch"), tr("Klik tengah memutar atau menjeda lagu", "A middle click plays or pauses the song"), "", |ui| segmented(ui, &mut cfg.notch_scroll, &[("volume", tr("Volume", "Volume")), ("desktop", tr("Pindah Desktop", "Desktops")), ("off", tr("Mati", "Off"))]));
+}
+fn dock_places() -> [Choice<'static>; 3] {
+    [("bottom", tr("Bawah", "Bottom"), tr("Mendatar di bawah", "Along the bottom")), ("left", tr("Kiri", "Left"), tr("Tegak di kiri", "Upright on the left")), ("right", tr("Kanan", "Right"), tr("Tegak di kanan", "Upright on the right"))]
+}
+fn reveal(ui: &mut Ui, cfg: &mut Config) {
+    choices(ui, tr("Cara Munculkan Dock", "How the Dock appears"), tr("Smart Dodge: Dock terlihat di desktop kosong dan minggir saat ada jendela di atasnya.", "Smart Dodge: the Dock is visible on an empty desktop and steps aside for windows."), &mut cfg.reveal_mode, &[("smart_dodge", tr("Smart Dodge (Otomatis)", "Smart Dodge"), tr("Minggir saat tertutup", "Steps aside")), ("win_key", tr("Tombol Win", "Win key"), tr("Tekan Win sekali", "Tap Win")), ("edge_hover", tr("Hover Tepi", "Edge hover"), tr("Arahkan pointer ke tepi", "Point at the edge")), ("always", tr("Selalu Tampil", "Always shown"), tr("Tetap di atas jendela", "Stays above windows"))], |pa, r, k| {
+        if k == "always" {
+            mini_window(pa, Rect::from_min_max(r.min + vec2(20.0, 10.0), r.max - vec2(20.0, 6.0)));
+        }
+        mini_dock(pa, if k == "edge_hover" { r.translate(vec2(0.0, 11.0)) } else { r }, 10.7, "bottom", None, 10.7);
+    });
+}
+fn size_rows(ui: &mut Ui, cfg: &mut Config) {
+    slider(ui, (BLUE, ic::RESIZE), tr("Ukuran Ikon Dock", "Dock icon size"), "", &mut cfg.icon_size, 28, 64, 2, "px");
+    row(ui, (PURPLE, ic::ZOOM_IN), tr("Pembesaran Ikon Saat Disentuh", "Magnify icons on hover"), "", "", |ui| { toggle(ui, &mut cfg.magnification); });
+    if cfg.magnification {
+        slider(ui, (ORANGE, ic::SEARCH), tr("Ukuran Paling Besar", "Largest size"), "", &mut cfg.magnified_size, 40, 96, 2, "px");
+    }
+    cfg.magnified_size = cfg.magnified_size.max(cfg.icon_size);
+}
+fn count_row(ui: &mut Ui, cfg: &mut Config) {
+    row(ui, (GREEN, ic::DESKTOPS), tr("Jumlah Desktop Awal", "Desktops at start"), "", tr("Bisa ditambah kapan saja dengan Alt+Ctrl+` atau tombol + di Mission Control. Berlaku mulai LaneKit dibuka lagi.", "Add more any time with Alt+Ctrl+` or the + in Mission Control. Used the next time LaneKit starts."), |ui| stepper(ui, &mut cfg.initial_count, 1, 9, 1, ""));
+}
+fn window_row(ui: &mut Ui, cfg: &mut Config) {
+    row(ui, (GREEN, ic::PLAY), tr("Animasi Jendela", "Window animation"), tr("Untuk minimize dan tutup lewat Dock atau pintasan LaneKit", "For minimising and closing from the Dock or LaneKit shortcuts"), "", |ui| segmented(ui, &mut cfg.app_animation, &[("instant", tr("Instan", "Instant")), ("genie", "Genie"), ("fluid", "Fluid")]));
+}
+fn volume_row(ui: &mut Ui, cfg: &mut Config) {
+    row(ui, (ORANGE, ic::VOLUME), tr("Tampilkan Volume di Notch", "Show the volume in the Notch"), "", "", |ui| { toggle(ui, &mut cfg.volume_hud); });
+}
+fn shortcut_row(ui: &mut Ui, st: &mut St, cfg: &mut Config, d: &hotkeys::Def, tile: w::Tile) {
+    let mut now = hotkeys::key_of(cfg, d.id);
+    let was = now.clone();
+    let clash = hotkeys::DEFAULTS.iter().any(|o| o.id != d.id && now != "disabled" && !now.is_empty() && hotkeys::parse(&hotkeys::key_of(cfg, o.id)) == hotkeys::parse(&now));
+    row(ui, if clash { (ORANGE, ic::WARN) } else { tile }, tr(d.name_id, d.name_en), "", if clash { tr("Tombol ini juga dipakai pintasan lain. Hanya satu yang jalan.", "Another shortcut uses these keys too. Only one works.") } else { "" }, |ui| key_button(ui, st, d.id, &mut now));
+    if now != was {
+        if now == d.key { cfg.keys.remove(d.id); } else { cfg.keys.insert(d.id.into(), now); }
+    }
+}
+
+// ------------------------------------------------------------------- guide
+
+/// Height of the bar with the buttons of the guide.
+const FOOT: f32 = 48.0;
+
+fn turn(ctx: &egui::Context, st: &mut St, step: usize) {
+    if let Some(g) = &mut st.guide {
+        g.step = step;
+    }
+    st.scroll_top = true;
+    crate::motion::value(ctx, Id::new("guide-in"), 0.0, crate::motion::Feel::Normal, true);
+}
+
+fn guide_page(ctx: &egui::Context, ui: &mut Ui, st: &mut St, cfg: &mut Config) {
+    let Some(step) = st.guide.as_ref().map(|g| g.step) else { return };
+    let c = pal();
+    ui.multiply_opacity(crate::motion::value(ctx, Id::new("guide-in"), 1.0, crate::motion::Feel::Normal, false));
+    let (a, b, say_id, say_en, more) = STEPS[step];
+    ui.add_space(14.0);
+    let g = ui.painter().layout(tr(say_id, say_en).into(), reg(12.0), c.sub, ui.available_width() - 150.0);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0 + g.size().y), Sense::hover());
+    ui.painter().text(r.min + vec2(4.0, 10.0), Align2::LEFT_CENTER, tr(a, b), semi(16.0), c.text);
+    ui.painter().galley(r.min + vec2(4.0, 24.0), g, c.sub);
+    let mut u = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(r.right_top() - vec2(124.0, 0.0), vec2(124.0, 28.0))));
+    if button(&mut u, ic::RIGHT, tr("Selengkapnya", "More of this"), 124.0).clicked() {
+        (st.page, st.scroll_top) = (more, true);
+    }
+    // each step has its own switches, so none of them slides over from the last step
+    ui.push_id(("guide", step), |ui| match step {
+        0 => card(ui, |ui| {
+            colour_row(ui, cfg);
+            themes(ui, cfg, 42.0);
+            accent_row(ui, cfg);
+        }),
+        1 => card(ui, |ui| {
+            w::line(ui);
+            pictures(ctx, ui, cfg, 8);
+            row(ui, (GREEN, ic::FOLDER), tr("Gambar Sendiri", "Your own picture"), tr("JPG, PNG, atau WebP dari PC ini", "A JPG, PNG or WebP from this PC"), "", |ui| {
+                if button(ui, "", tr("Pilih file", "Choose a file"), 110.0).clicked() {
+                    std::thread::spawn(own_picture);
+                }
+            });
+            transition_row(ui, cfg);
+            rotate_row(ui, cfg);
+        }),
+        2 => card(ui, |ui| {
+            row(ui, (BLUE, ic::DOCK), tr("Posisi di Layar", "Position"), "", "", |ui| segmented(ui, &mut cfg.dock_position, &dock_places().map(|p| (p.0, p.1))));
+            reveal(ui, cfg);
+            size_rows(ui, cfg);
+            row(ui, (SLATE, ic::PIN), tr("Pasang Aplikasi", "Pin apps"), tr("Klik kanan di daftar aplikasi, lalu Pasang di Dock", "Right-click one in the app list, then Keep in Dock"), "", |ui| {
+                if button(ui, "", tr("Buka daftarnya", "Open the list"), 110.0).clicked() {
+                    wm::send(Action::AppGrid);
+                }
+            });
+        }),
+        3 => {
+            card(ui, |ui| notch_rows(ui, cfg));
+            heading(ui, tr("Isi Notch. Geser untuk memindahkan", "Inside the Notch. Drag to move"));
+            lanes(ui, cfg);
+        }
+        4 => card(ui, |ui| {
+            speed_rows(ui, cfg);
+            window_row(ui, cfg);
+            volume_row(ui, cfg);
+            scroll_row(ui, cfg);
+        }),
+        _ => {
+            card(ui, |ui| count_row(ui, cfg));
+            ui.add_space(10.0);
+            card(ui, |ui| {
+                for d in ["search", "mission", "ws_next", "cheat_sheet"].iter().filter_map(|id| hotkeys::DEFAULTS.iter().find(|d| d.id == *id)) {
+                    shortcut_row(ui, st, cfg, d, (PURPLE, ic::KEYBOARD));
+                }
+            });
+            ui.add_space(10.0);
+            card(ui, |ui| undo_row(ui, st, cfg));
+        }
+    });
+}
+
+fn undo_row(ui: &mut Ui, st: &St, cfg: &mut Config) {
+    let Some(g) = &st.guide else { return };
+    // the language is not part of the guide
+    let old = Config { language: cfg.language.clone(), onboarded: true, ..g.before.clone() };
+    let sub = if old == *cfg { tr("Setelan sama seperti saat panduan dibuka", "The settings are as they were when you opened it") } else { tr("Setelan dan wallpaper kembali seperti saat panduan dibuka", "Settings and wallpaper go back to when you opened it") };
+    row(ui, (ORANGE, ic::UNDO), tr("Batalkan Semua dari Panduan Ini", "Undo everything from this guide"), sub, "", |ui| {
+        if button(ui, "", tr("Batalkan", "Undo"), 96.0).clicked() {
+            *cfg = old;
+            let wall = g.wall.clone();
+            std::thread::spawn(move || {
+                if p::desktop_wallpaper() != wall {
+                    p::set_desktop_wallpaper(&wall);
+                    wallpaper::forget();
+                }
+            });
+        }
+    });
+}
+
+/// The bar under the guide, and the way back to it from a full page.
+fn guide_foot(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &Config) {
+    let Some(step) = st.guide.as_ref().map(|g| g.step) else { return };
+    let c = pal();
+    ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0_f32, c.border));
+    let press = |ui: &mut Ui, x: f32, w: f32, t: &str| {
+        let mut u = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(x, r.center().y - 13.5), vec2(w, 27.0))));
+        button(&mut u, "", t, w).clicked()
+    };
+    let (x0, x1) = (r.left() + 20.0, r.right() - 16.0);
+    if st.page != GUIDE {
+        if press(ui, x0, 160.0, tr("Kembali ke panduan", "Back to the guide")) {
+            st.page = GUIDE;
+            turn(ctx, st, step);
+        }
+        return;
+    }
+    for (i, s) in STEPS.iter().enumerate() {
+        let q = Rect::from_center_size(pos2(r.center().x + (i as f32 - 2.5) * 22.0, r.center().y), vec2(22.0, 24.0));
+        let res = ui.interact(q, Id::new(("guide-dot", i)), Sense::click());
+        let on = crate::motion::value(ctx, res.id.with("on"), (i == step) as u8 as f32, crate::motion::Feel::Quick, false);
+        let col = mix(if res.hovered() { c.sub } else { c.off }, c.accent, on);
+        ui.painter().rect_filled(Rect::from_center_size(q.center(), vec2(7.0 + 10.0 * on, 7.0)), 3.5, col);
+        if res.on_hover_text(tr(s.0, s.1)).clicked() && i != step {
+            turn(ctx, st, i);
+        }
+    }
+    if step > 0 && press(ui, x0, 104.0, tr("Kembali", "Back")) {
+        turn(ctx, st, step - 1);
+    }
+    let last = step + 1 == STEPS.len();
+    if press(ui, x1 - 104.0, 104.0, if last { tr("Selesai", "Done") } else { tr("Lanjut", "Next") }) {
+        if last { st.go(0, cfg) } else { turn(ctx, st, step + 1) }
+    }
+}
+
+/// Any picture on this PC as the wallpaper. The file stays where it is.
+fn own_picture() {
+    let Some(f) = sys::choose_file(p::own_window("LaneKit Settings"), tr("Pilih gambar", "Choose a picture")) else { return };
+    let path = std::path::Path::new(&f);
+    let first = Config::dir().join("original-wallpaper.txt"); // what Settings can bring back
+    if !first.exists() {
+        let _ = std::fs::write(first, p::desktop_wallpaper());
+    }
+    let good = path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "webp"].contains(&e.to_ascii_lowercase().as_str()));
+    if !good || !p::set_desktop_wallpaper(&f) {
+        return wm::push_ui(wm::UiEvent::Badge(tr("File ini tidak bisa jadi wallpaper", "This file cannot be a wallpaper").into()));
+    }
+    wallpaper::forget();
+    let mut c = shared::get().cfg.clone();
+    c.current_wallpaper = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    shared::apply(&c);
+}
+
 // ------------------------------------------------------------------- pages
 
 fn theme_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
@@ -479,57 +826,15 @@ fn theme_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
             mini_notch(pa, r, 0.625, cfg, false);
             theme_dock(pa, r);
         });
-        row(ui, (ORANGE, ic::SUN), tr("Mode Warna", "Colour mode"), tr("Berlaku untuk Dock, Notch, dan semua panel", "For the Dock, Notch and every panel"), tr("\"Ikuti Windows\" berubah sendiri saat kamu ganti mode di Windows.", "\"Follow Windows\" changes by itself when you switch mode in Windows."), |ui| segmented(ui, &mut cfg.color_mode, &[("auto", tr("Ikuti Windows", "Follow Windows")), ("dark", tr("Gelap", "Dark")), ("light", tr("Terang", "Light"))]));
-        w::line(ui);
-        let (h, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
-        let tw = theme::text(ui.painter(), h.left_center(), Align2::LEFT_CENTER, tr("Pilihan Tema", "Themes"), semi(12.0), c.text, 200.0);
-        w::info(ui, pos2(h.left() + tw + 15.0, h.center().y), "themes", tr("Tema mengatur warna latar. Warna aksen bisa ikut tema atau Windows.", "A theme sets the background colours. The accent can follow the theme or Windows."));
-        let (gx, gy) = (10.6, 10.0);
-        let (cw, ch) = ((h.width() - 2.0 * gx) / 3.0, 54.9);
-        let rows = theme::PRESETS.len().div_ceil(3) as f32;
-        let (r, _) = ui.allocate_exact_size(vec2(h.width(), rows * (ch + gy) + 2.0), Sense::hover());
-        for (i, t) in theme::PRESETS.iter().enumerate() {
-            let q = Rect::from_min_size(r.min + vec2((i % 3) as f32 * (cw + gx), (i / 3) as f32 * (ch + gy)), vec2(cw, ch));
-            let res = ui.interact(q, Id::new(("theme", i)), Sense::click());
-            let on = cfg.theme == t.0;
-            let (bg, ac) = (theme::hex(t.4), theme::hex(t.5));
-            ui.painter().rect(q, 10.0, mix(bg, ac, if t.0 == "pure" { 0.0 } else { 0.05 }), Stroke::new(if on { 1.8_f32 } else { 1.0 }, if on { ac } else { mix(bg, Color32::WHITE, if res.hovered() { 0.28 } else { 0.13 }) }), StrokeKind::Inside);
-            let s = Rect::from_center_size(q.left_center() + vec2(27.0, 0.0), vec2(33.0, 33.0));
-            ui.painter().rect(s, 6.0, mix(bg, Color32::BLACK, 0.35), Stroke::new(1.0_f32, mix(bg, Color32::WHITE, 0.12)), StrokeKind::Inside);
-            ui.painter().rect_filled(Rect::from_min_size(s.min + vec2(5.0, 5.4), vec2(23.0, 11.6)), 3.6, ac);
-            ui.painter().rect_filled(Rect::from_min_size(s.min + vec2(5.0, 21.0), vec2(23.0, 7.0)), 2.6, mix(bg, Color32::WHITE, 0.1));
-            theme::text(ui.painter(), q.left_center() + vec2(54.0, -8.6), Align2::LEFT_CENTER, t.3, semi(12.0), Color32::WHITE, cw - 82.0);
-            theme::text(ui.painter(), q.left_center() + vec2(54.0, 8.0), Align2::LEFT_CENTER, tr(t.1, t.2), reg(10.0), Color32::from_gray(172), cw - 62.0);
-            if on {
-                let b = Rect::from_min_size(q.right_top() + vec2(-22.0, 7.0), Vec2::splat(15.4));
-                ui.painter().rect_filled(b, 6.0, ac);
-                icon(ui.painter(), b.center(), ic::CHECK, 8.6, Color32::WHITE);
-            }
-            if res.clicked() {
-                cfg.theme = t.0.into();
-            }
-        }
+        colour_row(ui, cfg);
+        themes(ui, cfg, 54.9);
     });
     heading(ui, tr("Gaya tampilan", "Style"));
     card(ui, |ui| {
-        row(ui, (PURPLE, ic::PALETTE), tr("Warna Aksen", "Accent colour"), tr("Untuk tombol aktif, garis, dan sorotan", "For active buttons, lines and highlights"), "", |ui| {
-            segmented(ui, &mut cfg.accent_source, &[("system", "Windows"), ("theme", tr("Tema", "Theme")), ("custom", tr("Sendiri", "Custom"))]);
-            if cfg.accent_source == "custom" {
-                let mut col = crate::config::parse_hex(&cfg.custom_accent_hex).unwrap_or(theme::hex(0x0A84FF));
-                if ui.color_edit_button_srgba(&mut col).changed() {
-                    cfg.custom_accent_hex = format!("#{:02X}{:02X}{:02X}", col.r(), col.g(), col.b());
-                }
-            }
-        });
+        accent_row(ui, cfg);
         row(ui, (INDIGO, ic::NOTCH), tr("Gaya Latar Notch", "Notch backdrop"), match cfg.notch_backdrop.as_str() { "wallpaper" => tr("Notch tembus ke wallpaper", "The wallpaper shows through the Notch"), "frosted" => tr("Seperti kaca buram", "Like frosted glass"), _ => tr("Warna penuh, mengikuti tema", "Solid colour that follows the theme") }, "", |ui| segmented(ui, &mut cfg.notch_backdrop, &[("solid", "Solid"), ("wallpaper", "Wallpaper"), ("frosted", tr("Kaca Buram", "Frosted"))]));
         row(ui, (GREEN, ic::LAYERS), tr("Gaya Sudut UI", "Corner style"), tr("Lengkung Dock dan Notch", "How round the Dock and Notch are"), "", |ui| segmented(ui, &mut cfg.corner_style, &[("pill", "Pill"), ("rounded", tr("Bulat", "Round")), ("square", tr("Tegas", "Square"))]));
-        row(ui, (BLUE, ic::BOLT), tr("Kecepatan Animasi", "Animation speed"), "", tr("Seimbang = sama dengan durasi asli yang diukur dari video resmi.", "Balanced = the durations measured from the official clips."), |ui| segmented(ui, &mut cfg.motion_speed, &[("snappy", tr("Cepat", "Fast")), ("balanced", tr("Seimbang", "Balanced")), ("relaxed", tr("Santai", "Calm"))]));
-        row(ui, (PURPLE, ic::PLAY), tr("Efek Animasi", "Animation effects"), match cfg.animations.as_str() {
-            "on" => tr("Semua efek jalan, apa pun setelan Windows", "All effects play, whatever Windows says"),
-            "off" => tr("Semua gerakan mati", "Nothing moves"),
-            _ if p::animations_enabled() => tr("Mengikuti Windows: nyala", "Follows Windows: on"),
-            _ => tr("Mengikuti Windows: efek layar penuh mati", "Follows Windows: full-screen effects are off"),
-        }, tr("Efek layar penuh = geser desktop, genie, dan jendela menutup.", "Full-screen effects = desktop slide, genie and closing windows."), |ui| segmented(ui, &mut cfg.animations, &[("auto", tr("Ikut Windows", "As Windows")), ("on", tr("Nyala", "On")), ("off", tr("Mati", "Off"))]));
+        speed_rows(ui, cfg);
     });
     let _ = ctx;
 }
@@ -564,36 +869,13 @@ fn wall_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
             ui.data_mut(|d| d.insert_temp(Id::new("scan"), now));
             std::thread::spawn(wallpaper::rescan);
         }
-        let lib = wallpaper::library();
-        let gap = 10.0;
-        let cw = (ui.available_width() - 3.0 * gap) / 4.0;
-        let ch = cw * 9.0 / 16.0;
-        let n = lib.len().min(80);
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), n.div_ceil(4) as f32 * (ch + 26.0) + 12.0), Sense::hover());
-        for (i, it) in lib.iter().take(n).enumerate() {
-            let q = Rect::from_min_size(r.min + vec2((i % 4) as f32 * (cw + gap), 10.0 + (i / 4) as f32 * (ch + 26.0)), vec2(cw, ch));
-            let res = ui.interact(q, Id::new(("lib", i)), Sense::click());
-            let c = pal();
-            match wallpaper::thumb(ctx, it, 320) {
-                Some(t) => theme::image(ui.painter(), q, t.id(), 10.0, Color32::WHITE, theme::cover_uv(t.size_vec2(), q)),
-                None => { ui.painter().rect_filled(q, 10.0, c.raised); }
-            }
-            let on = cfg.current_wallpaper == it.key();
-            if on || res.hovered() {
-                ui.painter().rect_stroke(q.expand(3.0), CornerRadius::same(13), Stroke::new(1.8_f32, if on { c.accent } else { c.off }), StrokeKind::Inside);
-            }
-            theme::text(ui.painter(), pos2(q.center().x, q.bottom() + 12.0), Align2::CENTER_CENTER, &it.name(), reg(10.0), if on { c.text } else { c.sub }, cw);
-            let tip = tr("Klik untuk memasang", "Click to apply");
-            if res.on_hover_text(it.credit().map_or(tip.into(), |by| format!("{tip}\n{by}"))).clicked() {
-                wm::send(Action::WallSet(i));
-            }
-        }
+        pictures(ctx, ui, cfg, 80);
     });
     heading(ui, tr("Animasi & rotasi", "Animation & rotation"));
     card(ui, |ui| {
-        row(ui, (PURPLE, ic::PLAY), tr("Transisi", "Transition"), tr("Efek saat wallpaper berganti", "The effect when the wallpaper changes"), "", |ui| segmented(ui, &mut cfg.wallpaper_transition, &[("grow", tr("Mekar", "Grow")), ("fade", tr("Pudar", "Fade")), ("slices", tr("Bilah", "Slices")), ("random", tr("Acak", "Random"))]));
+        transition_row(ui, cfg);
         row(ui, (INDIGO, ic::GRID), tr("Gaya Pemilih", "Picker style"), "Shift+Win+W", "", |ui| segmented(ui, &mut cfg.wallpaper_picker, &wallpaper::STYLES));
-        row(ui, (ORANGE, ic::CLOCK), tr("Ganti Otomatis", "Change by itself"), "", "", |ui| segmented(ui, &mut cfg.wallpaper_auto_rotate, &[("off", tr("Mati", "Off")), ("15m", tr("15 menit", "15 min")), ("1h", tr("1 jam", "1 hour")), ("workspace", tr("Pindah desktop", "Per desktop"))]));
+        rotate_row(ui, cfg);
         w::line(ui);
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -636,12 +918,7 @@ fn notch_page(_ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
             }
         });
         slider(ui, (BLUE, ic::TIMER), tr("Jeda Sembunyi Notch & Dock", "Delay before Notch & Dock hide"), tr("Berapa lama menunggu setelah pointer pergi.", "How long to wait after the pointer leaves."), &mut cfg.hide_delay_ms, 0, 3000, 50, "ms");
-        row(ui, (GREEN, ic::RESIZE), tr("Gaya Bar", "Bar style"), "", "", |ui| segmented(ui, &mut cfg.notch_layout, &[("compact_notch", tr("Notch Saja", "Notch only")), ("full_width_bar", tr("Bar Penuh", "Full width"))]));
-        if cfg.notch_layout != "full_width_bar" {
-            row(ui, (PURPLE, ic::NOTCH), tr("Bentuk", "Shape"), if cfg.notch_shape == "island" { tr("Melayang sedikit di bawah tepi layar", "Floats a little below the edge") } else { tr("Menyatu dengan tepi layar", "Grows out of the edge") }, "", |ui| segmented(ui, &mut cfg.notch_shape, &[("notch", "Notch"), ("island", tr("Pulau", "Island"))]));
-            row(ui, (ORANGE, ic::RESIZE), tr("Lebar", "Width"), "", "", |ui| segmented(ui, &mut cfg.notch_size, &[("fit", tr("Sesuai Isi", "Fits its content")), ("wide", tr("Lebar", "Wide"))]));
-            row(ui, (BLUE, ic::MOVE), tr("Posisi Notch di Layar", "Notch position"), "", "", |ui| segmented(ui, &mut cfg.notch_position, &[("top_left", tr("Kiri Atas", "Top left")), ("top_center", tr("Tengah Atas", "Top centre")), ("top_right", tr("Kanan Atas", "Top right"))]));
-        }
+        notch_rows(ui, cfg);
     });
     heading(ui, tr("Isi Notch", "Inside the Notch"));
     lanes(ui, cfg);
@@ -651,7 +928,7 @@ fn notch_page(_ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
             segmented(ui, &mut cfg.clock_style, &[("auto", tr("Otomatis", "Automatic")), ("24", tr("24 jam", "24 h")), ("12", tr("12 jam", "12 h"))]);
         });
         row(ui, (INDIGO, ic::CLOCK), tr("Tanggal di Samping Jam", "Date next to the clock"), "", "", |ui| { toggle(ui, &mut cfg.clock_date); });
-        row(ui, (BLUE, ic::VOLUME), tr("Gulir di Atas Notch", "Scrolling over the Notch"), tr("Klik tengah memutar atau menjeda lagu", "A middle click plays or pauses the song"), "", |ui| segmented(ui, &mut cfg.notch_scroll, &[("volume", tr("Volume", "Volume")), ("desktop", tr("Pindah Desktop", "Desktops")), ("off", tr("Mati", "Off"))]));
+        scroll_row(ui, cfg);
     });
     heading(ui, "Control Center");
     card(ui, |ui| {
@@ -759,10 +1036,8 @@ fn dock_page(ctx: &egui::Context, ui: &mut Ui, st: &mut St, cfg: &mut Config) {
         });
         row(ui, (BLUE, ic::DOCK), tr("Aktifkan Dock", "Turn on the Dock"), "", "", |ui| { toggle(ui, &mut cfg.dock_enabled); });
         row(ui, (SLATE, ic::REMOVE), tr("Sembunyikan Taskbar Windows", "Hide the Windows taskbar"), "", tr("Taskbar kembali saat LaneKit ditutup, juga kalau LaneKit berhenti mendadak.", "The taskbar comes back when LaneKit closes, even if it stops suddenly."), |ui| { toggle(ui, &mut cfg.hide_taskbar); });
-        choices(ui, tr("Posisi di Layar", "Position"), "", &mut cfg.dock_position, &[("bottom", tr("Bawah", "Bottom"), tr("Mendatar di bawah", "Along the bottom")), ("left", tr("Kiri", "Left"), tr("Tegak di kiri", "Upright on the left")), ("right", tr("Kanan", "Right"), tr("Tegak di kanan", "Upright on the right"))], |pa, r, k| mini_dock(pa, r, 10.7, k, None, 10.7));
-        choices(ui, tr("Cara Munculkan Dock", "How the Dock appears"), tr("Smart Dodge: Dock terlihat di desktop kosong dan minggir saat ada jendela di atasnya.", "Smart Dodge: the Dock is visible on an empty desktop and steps aside for windows."), &mut cfg.reveal_mode, &[("smart_dodge", tr("Smart Dodge (Otomatis)", "Smart Dodge"), tr("Minggir saat tertutup", "Steps aside")), ("win_key", tr("Tombol Win", "Win key"), tr("Tekan Win sekali", "Tap Win")), ("edge_hover", tr("Hover Tepi", "Edge hover"), tr("Arahkan pointer ke tepi", "Point at the edge"))], |pa, r, k| {
-            mini_dock(pa, if k == "edge_hover" { r.translate(vec2(0.0, 11.0)) } else { r }, 10.7, "bottom", None, 10.7);
-        });
+        choices(ui, tr("Posisi di Layar", "Position"), "", &mut cfg.dock_position, &dock_places(), |pa, r, k| mini_dock(pa, r, 10.7, k, None, 10.7));
+        reveal(ui, cfg);
         slider(ui, (BLUE, ic::TIMER), tr("Jeda Sembunyi Dock", "Delay before the Dock hides"), "", &mut cfg.hide_delay_ms, 0, 3000, 50, "ms");
         let mut t = cfg.win_summon_timeout_secs.to_string();
         row(ui, (BLUE, ic::CLOCK), tr("Batas Waktu Setelah Tombol Win", "Time shown after the Win key"), "", tr("Dock yang dipanggil dengan tombol Win hilang sendiri setelah waktu ini.", "A Dock called with the Win key leaves by itself after this time."), |ui| segmented(ui, &mut t, &[("5", tr("5d", "5s")), ("8", tr("8d", "8s")), ("15", tr("15d", "15s")), ("30", tr("30d", "30s")), ("0", "Manual")]));
@@ -775,12 +1050,7 @@ fn dock_page(ctx: &egui::Context, ui: &mut Ui, st: &mut St, cfg: &mut Config) {
     });
     heading(ui, tr("Ukuran ikon & pembesaran", "Icon size & magnification"));
     card(ui, |ui| {
-        slider(ui, (BLUE, ic::RESIZE), tr("Ukuran Ikon Dock", "Dock icon size"), "", &mut cfg.icon_size, 28, 64, 2, "px");
-        row(ui, (PURPLE, ic::ZOOM_IN), tr("Pembesaran Ikon Saat Disentuh", "Magnify icons on hover"), "", "", |ui| { toggle(ui, &mut cfg.magnification); });
-        if cfg.magnification {
-            slider(ui, (ORANGE, ic::SEARCH), tr("Ukuran Paling Besar", "Largest size"), "", &mut cfg.magnified_size, 40, 96, 2, "px");
-        }
-        cfg.magnified_size = cfg.magnified_size.max(cfg.icon_size);
+        size_rows(ui, cfg);
     });
     heading(ui, tr("Aplikasi di Dock", "Apps in the Dock"));
     card(ui, |ui| {
@@ -834,7 +1104,7 @@ fn dock_page(ctx: &egui::Context, ui: &mut Ui, st: &mut St, cfg: &mut Config) {
 fn workspace_page(ui: &mut Ui, cfg: &mut Config) {
     heading(ui, "Workspace & Mission Control");
     card(ui, |ui| {
-        row(ui, (GREEN, ic::DESKTOPS), tr("Jumlah Desktop Awal", "Desktops at start"), "", tr("Bisa ditambah kapan saja dengan Alt+Ctrl+` atau tombol + di Mission Control. Berlaku mulai LaneKit dibuka lagi.", "Add more any time with Alt+Ctrl+` or the + in Mission Control. Used the next time LaneKit starts."), |ui| stepper(ui, &mut cfg.initial_count, 1, 9, 1, ""));
+        count_row(ui, cfg);
         row(ui, (BLUE, ic::GRID), tr("Gaya Mission Control", "Mission Control style"), tr("Tekan G di dalamnya untuk berpindah gaya", "Press G inside it to switch"), "", |ui| segmented(ui, &mut cfg.overview_style, &[("spaces", "Spaces"), ("grid", tr("Grid Desktop", "Desktop grid"))]));
         row(ui, (ORANGE, ic::LAYERS), tr("Tampilkan Jendela dari Semua Desktop", "Show windows from every desktop"), tr("Di panggung utama Mission Control", "On the main stage of Mission Control"), "", |ui| { toggle(ui, &mut cfg.mission_all_desktops); });
         row(ui, (INDIGO, ic::NOTCH), tr("Garis Desktop di Notch", "Desktop line in the Notch"), "", "", |ui| { toggle(ui, &mut cfg.show_badge); });
@@ -843,7 +1113,7 @@ fn workspace_page(ui: &mut Ui, cfg: &mut Config) {
     });
     heading(ui, tr("Animasi", "Animation"));
     card(ui, |ui| {
-        row(ui, (GREEN, ic::PLAY), tr("Animasi Jendela", "Window animation"), tr("Untuk minimize dan tutup lewat Dock atau pintasan LaneKit", "For minimising and closing from the Dock or LaneKit shortcuts"), "", |ui| segmented(ui, &mut cfg.app_animation, &[("instant", tr("Instan", "Instant")), ("genie", "Genie"), ("fluid", "Fluid")]));
+        window_row(ui, cfg);
         row(ui, (BLUE, ic::BOLT), tr("Animasi Pindah Desktop", "Desktop animation"), "", "", |ui| segmented(ui, &mut cfg.transition, &[("none", tr("Instan", "Instant")), ("slide", "Slide")]));
         if cfg.transition == "slide" {
             row(ui, (PURPLE, ic::KEYBOARD), tr("Pintasan Pindah Tanpa Animasi", "Shortcuts switch without animation"), tr("Geser touchpad tetap beranimasi", "Touchpad swipes keep the animation"), "", |ui| { toggle(ui, &mut cfg.shortcut_instant_switch); });
@@ -979,7 +1249,7 @@ fn shortcut_page(_ctx: &egui::Context, ui: &mut Ui, st: &mut St, cfg: &mut Confi
     card(ui, |ui| {
         row(ui, (BLUE, ic::KEYBOARD), tr("Aktifkan Pintasan LaneKit", "Turn on LaneKit shortcuts"), "", "", |ui| { toggle(ui, &mut cfg.shortcuts_enabled); });
         row(ui, (BLUE, ic::START), tr("Tombol Win Ditekan Sendirian", "Win key on its own"), "", "", |ui| segmented(ui, &mut cfg.solo_win, &[("dock", "Dock"), ("app_grid", tr("Daftar Aplikasi", "App list")), ("windows", "Start Windows")]));
-        row(ui, (ORANGE, ic::VOLUME), tr("Tampilkan Volume di Notch", "Show the volume in the Notch"), "", "", |ui| { toggle(ui, &mut cfg.volume_hud); });
+        volume_row(ui, cfg);
         row(ui, (PURPLE, ic::KEYBOARD), tr("Daftar Pintasan Aktif", "List of active shortcuts"), tr("Bisa dibuka kapan saja", "Open it any time"), "", |ui| {
             if button(ui, "", &hotkeys::key_of(cfg, "cheat_sheet"), 84.0).clicked() { wm::send(Action::Cheat) }
         });
@@ -1003,13 +1273,7 @@ fn shortcut_page(_ctx: &egui::Context, ui: &mut Ui, st: &mut St, cfg: &mut Confi
         heading(ui, tr(a, b));
         card(ui, |ui| {
             for d in hotkeys::DEFAULTS.iter().filter(|d| d.group == g) {
-                let mut now = hotkeys::key_of(cfg, d.id);
-                let was = now.clone();
-                let clash = hotkeys::DEFAULTS.iter().any(|o| o.id != d.id && now != "disabled" && !now.is_empty() && hotkeys::parse(&hotkeys::key_of(cfg, o.id)) == hotkeys::parse(&now));
-                row(ui, if clash { (ORANGE, ic::WARN) } else { tile }, tr(d.name_id, d.name_en), "", if clash { tr("Tombol ini juga dipakai pintasan lain. Hanya satu yang jalan.", "Another shortcut uses these keys too. Only one works.") } else { "" }, |ui| key_button(ui, st, d.id, &mut now));
-                if now != was {
-                    if now == d.key { cfg.keys.remove(d.id); } else { cfg.keys.insert(d.id.into(), now); }
-                }
+                shortcut_row(ui, st, cfg, d, tile);
             }
         });
     }
@@ -1290,11 +1554,65 @@ fn tour(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, i: usize, cfg: &
     let mut u = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(q.left_bottom() + vec2(100.0, -50.0), q.max - vec2(26.0, 18.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
     let last = i + 1 == steps.len();
     let next = button(&mut u, "", if last { tr("Mulai pakai", "Start") } else { tr("Lanjut", "Next") }, 104.0).clicked() || ctx.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::ArrowRight));
+    let own = last && button(&mut u, "", tr("Personalisasi", "Personalise"), 112.0).clicked();
     let skip = !last && button(&mut u, "", tr("Lewati", "Skip"), 74.0).clicked() || ctx.input(|i| i.key_pressed(Key::Escape));
-    if skip || next && last {
+    if skip || own || next && last {
         st.tour = None;
         cfg.onboarded = true;
+        if own {
+            st.go(GUIDE, cfg);
+        }
     } else if next {
         st.tour = Some(i + 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_step_of_the_guide_fits_without_scrolling() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        for language in ["id", "en"] {
+            let mut cfg = Config { language: language.into(), ..Default::default() };
+            theme::apply(&ctx, &cfg);
+            for step in 0..STEPS.len() {
+                let mut st = St::default();
+                st.go(GUIDE, &cfg);
+                st.guide.as_mut().unwrap().step = step;
+                let mut high = 0.0;
+                for _ in 0..2 {
+                    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), SIZE)), ..Default::default() };
+                    let _ = ctx.run(input, |ctx| {
+                        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
+                            ui.set_width(SIZE.x - SIDE - 42.0);
+                            let top = ui.cursor().top();
+                            guide_page(ctx, ui, &mut st, &mut cfg);
+                            high = ui.cursor().top() - top;
+                        });
+                    });
+                }
+                // the body of the window, without its lower margin and the bar with the buttons
+                assert!(high > 200.0 && high <= SIZE.y - 62.0 - FOOT - 26.0, "{language}, step {}: {high}", step + 1);
+            }
+            // the narrowest button that carries the name, with its sign
+            let name = ctx.fonts(|f| f.layout_no_wrap(tr("Personalisasi", "Personalise").into(), semi(11.0), Color32::WHITE).size().x);
+            assert!(name + 20.0 <= 101.6 - 6.0, "{language}: {name}");
+        }
+    }
+
+    #[test]
+    fn the_guide_keeps_its_first_settings_until_it_is_left() {
+        let (a, b) = (Config::default(), Config { theme: "frost".into(), ..Default::default() });
+        let mut st = St::default();
+        st.go(GUIDE, &a);
+        st.go(GUIDE, &b);
+        assert!(st.guide.as_ref().unwrap().before == a);
+        st.go(0, &b);
+        assert!(st.guide.is_none());
+        st.go(GUIDE, &b);
+        assert!(st.guide.as_ref().unwrap().before == b);
     }
 }

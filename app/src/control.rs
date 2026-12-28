@@ -429,7 +429,9 @@ impl Panel<'_> {
             (s.radios, s.ssid.clone(), s.power, s.mic, s.awake, s.timer)
         };
         let yes = |b: bool| if b { tr("Nyala", "On") } else { tr("Mati", "Off") };
-        let none = tr("Tidak ada", "Not available");
+        // radios, power mode and microphone arrive together, a moment after the first panel
+        // opens; until then a tile has only its name
+        let none = if power.is_none() { "" } else { tr("Tidak ada", "Not available") };
         let l = |glyph, name, sub: &str, on, can, more| Look { glyph, name, sub: sub.into(), on, can, more };
         let go = |glyph, name, sub: &str| Look { glyph, name, sub: sub.into(), on: false, can: true, more: false };
         let open = tr("Buka", "Open");
@@ -856,9 +858,13 @@ impl Panel<'_> {
     fn brightness(&self, ui: &mut egui::Ui, pa: &Painter, q: Rect, acts: &mut Acts) {
         let c = pal();
         let q = q.shrink2(vec2(0.0, 5.0));
-        let Some(mut b) = shared::get().brightness else {
+        let (now, known) = {
+            let s = shared::get();
+            (s.brightness, s.power.is_some())
+        };
+        let Some(mut b) = now else {
             pa.rect_stroke(q, CornerRadius::same(14), Stroke::new(1.0_f32, alpha(c.border, 0.8)), egui::StrokeKind::Inside);
-            theme::text(pa, q.center(), Align2::CENTER_CENTER, tr("Kecerahan layar ini tidak bisa diatur", "This screen's brightness cannot be set"), reg(11.0), c.sub, q.width() - 16.0);
+            theme::text(pa, q.center(), Align2::CENTER_CENTER, if known { tr("Kecerahan layar ini tidak bisa diatur", "This screen's brightness cannot be set") } else { tr("Kecerahan", "Brightness") }, reg(11.0), c.sub, q.width() - 16.0);
             return;
         };
         if self.level(ui, pa, q, ic::SUN, &mut b, "brightness", false, "") {
