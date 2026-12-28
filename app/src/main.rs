@@ -80,6 +80,7 @@ pub fn adopt(title: &str, slot: &AtomicIsize, no_activate: bool, cfg: &Config) {
     if h != 0 {
         platform::make_overlay(h, no_activate);
         platform::capture_exclude(h, !cfg.show_in_capture);
+        platform::take_turns(h);
         slot.store(h, Ordering::SeqCst);
     }
 }
@@ -87,6 +88,9 @@ pub fn adopt(title: &str, slot: &AtomicIsize, no_activate: bool, cfg: &Config) {
 /// Animated windows share one clock: the screen. A window that comes round for
 /// its second picture waits for the next refresh, and the others ride along.
 pub fn pace(ctx: &egui::Context) {
+    if overlay::hurries() {
+        return; // its first pictures are not on screen yet, so nobody waits for the screen
+    }
     static DRAWN: std::sync::Mutex<Vec<ViewportId>> = std::sync::Mutex::new(Vec::new());
     let v = ctx.viewport_id();
     let mut d = DRAWN.lock().unwrap();
@@ -193,7 +197,9 @@ impl eframe::App for Host {
                     ctx.request_repaint_of(ViewportId::ROOT);
                 }
                 if std::mem::take(&mut shared::get().settings_focus) {
-                    platform::see_through(platform::own_window("LaneKit Settings"));
+                    let h = platform::own_window("LaneKit Settings");
+                    platform::see_through(h);
+                    platform::take_turns(h);
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }

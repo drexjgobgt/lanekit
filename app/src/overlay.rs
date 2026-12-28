@@ -15,6 +15,13 @@ static FRAMES: AtomicU32 = AtomicU32::new(0);
 /// This overlay has been brought on screen.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 
+/// An overlay was asked for and paints the pictures it needs before it can show itself.
+/// Alt+Tab waits on purpose, so it does not count.
+static HURRY: AtomicBool = AtomicBool::new(false);
+pub fn hurries() -> bool {
+    HURRY.load(Ordering::SeqCst)
+}
+
 /// How far the overlay has come in, and the time of its last step.
 static WAY: Mutex<(Spring, f64)> = Mutex::new((Spring { x: 0.0, v: 0.0 }, 0.0));
 
@@ -55,6 +62,7 @@ pub fn prepare(o: Ov) {
     }
     FRAMES.store(0, Ordering::SeqCst);
     SHOWN.store(false, Ordering::SeqCst);
+    HURRY.store(o != Ov::Switcher, Ordering::SeqCst);
     *MISSION.lock().unwrap() = Mission::default();
     *SNAPS.lock().unwrap() = None;
 }
@@ -72,7 +80,10 @@ pub fn paint(ctx: &egui::Context, live: bool) {
         if fx::paint(ctx, &pa) {
             return;
         }
-        let Some(ov) = ov else { return leave(ctx, ui) };
+        let Some(ov) = ov else {
+            HURRY.store(false, Ordering::SeqCst); // closed before it was seen
+            return leave(ctx, ui);
+        };
         let mut age = if live { age } else { 9.0 };
         if live {
             let n = FRAMES.fetch_add(1, Ordering::SeqCst);
@@ -127,6 +138,7 @@ fn page(ctx: &egui::Context, ui: &mut egui::Ui, ov: Ov, age: f32) {
 /// Bring the overlay on screen. It may be closed at this very moment by another
 /// thread; then it goes back at once, together with the focus it took.
 fn come(ov: Ov) {
+    HURRY.store(false, Ordering::SeqCst);
     let me = fx::OVERLAY.load(Ordering::Relaxed);
     {
         let mut s = shared::get();

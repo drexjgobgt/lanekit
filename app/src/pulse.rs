@@ -564,14 +564,16 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
     let mut s = shared::get();
     let cur = s.desktops.0;
     let covers = |s: &shared::Shared, r: Rect| s.wins.iter().any(|w| !w.minimized && w.desktop == cur && w.frame.intersects(&r));
+    // the pointer belongs to whatever covers both
+    let free = !s.covered();
     // ---- dock
     let rest = s.dock.rest;
-    let edge = match cfg.dock_position.as_str() {
+    let edge = free && match cfg.dock_position.as_str() {
         "left" => x <= m.l + 1 && y >= rest.t && y <= rest.b,
         "right" => x >= m.r - 2 && y >= rest.t && y <= rest.b,
         _ => y >= m.b - 2 && x >= rest.l && x <= rest.r,
     };
-    let hover = s.dock.show && inside(s.dock.live, x, y) || (s.dock.show && edge);
+    let hover = free && s.dock.show && inside(s.dock.live, x, y) || (s.dock.show && edge);
     let timeout = cfg.win_summon_timeout_secs as u64;
     if s.summoned.is_some_and(|t| timeout > 0 && t.elapsed().as_secs() >= timeout && !hover) {
         s.summoned = None;
@@ -593,8 +595,8 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
     s.dock.show = show;
     // ---- notch
     let nr = s.notch.rest;
-    let edge = y <= m.t + 1 && x >= nr.l && x <= nr.r;
-    let hover = s.notch.show && inside(s.notch.live, x, y);
+    let edge = free && y <= m.t + 1 && x >= nr.l && x <= nr.r;
+    let hover = free && s.notch.show && inside(s.notch.live, x, y);
     let mut notch_changed = hover != s.notch.hover;
     s.notch.hover = hover;
     let hud = s.hud.as_ref().is_some_and(|(h, t)| t.elapsed() < h.time() && (h.urgent() || !fullscreen));

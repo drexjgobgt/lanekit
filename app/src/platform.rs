@@ -922,6 +922,43 @@ mod ext {
         assert_eq!(button_at(90.0 / 1.25, false), HTCAPTION);
     }
     /// Has the app captured the mouse, so that the release goes to it wherever it happens?
+    /// Windows paints the topmost window of a thread first, every time. All our windows
+    /// share one thread, so while the pointer runs over the Dock it would ask for picture
+    /// after picture and the ones below it would never get any. Here every window that
+    /// waits is painted before one that comes round again.
+    pub fn take_turns(hwnd: isize) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Mutex;
+        /// (window, its procedure before)
+        static OURS: Mutex<Vec<(isize, isize)>> = Mutex::new(Vec::new());
+        static INSIDE: AtomicBool = AtomicBool::new(false);
+        unsafe extern "system" fn hear(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            let before = OURS.lock().unwrap().iter().find(|o| o.0 == w as isize).map_or(0, |o| o.1);
+            if msg == WM_PAINT && !INSIDE.swap(true, Ordering::SeqCst) {
+                let others: Vec<isize> = OURS.lock().unwrap().iter().map(|o| o.0).filter(|o| *o != w as isize).collect();
+                for o in others {
+                    let mut m: MSG = std::mem::zeroed();
+                    if PeekMessageW(&mut m, h(o), WM_PAINT, WM_PAINT, PM_REMOVE | (QS_PAINT << 16)) != 0 {
+                        DispatchMessageW(&m);
+                    }
+                }
+                INSIDE.store(false, Ordering::SeqCst);
+            }
+            if msg == WM_NCDESTROY {
+                OURS.lock().unwrap().retain(|o| o.0 != w as isize);
+            }
+            if before == 0 { DefWindowProcW(w, msg, wp, lp) } else { CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(before), w, msg, wp, lp) }
+        }
+        let mut l = OURS.lock().unwrap();
+        if hwnd != 0 && !l.iter().any(|o| o.0 == hwnd) {
+            unsafe {
+                l.push((hwnd, GetWindowLongPtrW(h(hwnd), GWLP_WNDPROC)));
+                drop(l); // changing the procedure can already send a message
+                SetWindowLongPtrW(h(hwnd), GWLP_WNDPROC, hear as *const () as isize);
+            }
+        }
+    }
+
     /// Let the overlay step aside for a press that is not meant for it, then press
     /// again. Windows asks a window first whether a click may activate it; that is
     /// early enough to keep both the focus and the click out of the overlay.

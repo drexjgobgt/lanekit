@@ -248,6 +248,11 @@ impl Shared {
         OPEN.store(false, Ordering::SeqCst);
         crate::touchpad::set_mission_open(false);
     }
+    /// An overlay lies over the Dock and the Notch, so the pointer is not theirs.
+    /// The list of running apps is the only one that leaves the Dock in use.
+    pub fn covered(&self) -> bool {
+        !matches!(self.ov, None | Some(Ov::Tray))
+    }
     pub fn low_battery(&self) -> bool {
         matches!(self.stats.battery, Some((v, false)) if (v as u32) < self.cfg.low_battery_threshold)
     }

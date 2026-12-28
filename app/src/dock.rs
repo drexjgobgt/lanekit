@@ -366,9 +366,9 @@ static AN: Mutex<Option<Anim>> = Mutex::new(None);
 /// `demo` puts the pointer over an icon and skips everything that touches the desktop.
 pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     let live = demo.is_none();
-    let (cfg, wins, cur, fg, show, full, running) = {
+    let (cfg, wins, cur, fg, show, full, running, under_cover) = {
         let s = shared::get();
-        (s.cfg.clone(), s.wins.clone(), s.desktops.0, s.foreground, s.dock.show, s.trash, s.ov == Some(shared::Ov::Tray))
+        (s.cfg.clone(), s.wins.clone(), s.desktops.0, s.foreground, s.dock.show, s.trash, s.ov == Some(shared::Ov::Tray), s.covered())
     };
     let mut guard = AN.lock().unwrap();
     let an = guard.get_or_insert_with(Anim::default);
@@ -463,7 +463,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     let along = demo.map(|k| centers[0] + k * pitch).or(ptr.map(|q| if side { q.y } else { q.x }));
     // the list of running apps begins right above the bar, so the big icons' room is not the Dock's then
     let above = if running { 0.0 } else { max - size };
-    let near = demo.is_some() || out > 0.6 && ptr.is_some_and(|q| depth_of(q) < height + EDGE + above) && along.is_some_and(|a| a > start - pad && a < start - pad + base_len);
+    let near = demo.is_some() || !under_cover && out > 0.6 && ptr.is_some_and(|q| depth_of(q) < height + EDGE + above) && along.is_some_and(|a| a > start - pad && a < start - pad + base_len);
     let menu_open = an.menu.is_some();
     let goal = if near && !menu_open && cfg.magnification { 1.0 } else { 0.0 };
     if live {
