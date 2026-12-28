@@ -68,8 +68,36 @@ pub fn letter(name: &str) -> char {
 /// Where a tile is now. Tiles glide when the list changes.
 struct Spot { x: Spring, y: Spring, a: Spring, seen: u64 }
 
+/// How much of the dark ground, and of what lies on it, is there. On the way out icons and
+/// names go first: over the returning windows they would be a second picture.
+#[derive(Clone, Copy, Default)]
+struct Veil {
+    leaving: bool,
+    /// the way, the ground and the rest where it last turned round
+    from: (f32, f32, f32),
+    ground: f32,
+    rest: f32,
+}
+impl Veil {
+    fn go(&mut self, a: f32, leaving: bool) {
+        if leaving != self.leaving {
+            (self.leaving, self.from) = (leaving, (a, self.ground, self.rest));
+        }
+        let (was, ground, rest) = self.from;
+        (self.ground, self.rest) = if leaving {
+            let left = (a / was.max(0.001)).min(1.0);
+            let k = (left / 0.6).min(1.0);
+            (ground * k * k * (3.0 - 2.0 * k), rest * ((left - 0.6) / 0.4).max(0.0))
+        } else {
+            let k = if a >= 1.0 { 1.0 } else { ((a - was) / (1.0 - was)).max(0.0) };
+            (ground + (1.0 - ground) * k, rest + (1.0 - rest) * k)
+        };
+    }
+}
+
 #[derive(Default)]
 struct State {
+    veil: Veil,
     sort: Option<Sort>,
     scroll: Spring,
     goal: f32,
@@ -203,14 +231,15 @@ fn step(groups: &[Group], cols: usize, sel: usize, dx: i32, dy: i32) -> usize {
 }
 
 pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
-    let (mut q, mut sel, all, usage, cfg) = {
+    let (mut q, mut sel, all, usage, cfg, leaving) = {
         let s = shared::get();
-        (s.query.clone(), s.sel, s.apps.clone(), s.usage.clone(), s.cfg.clone())
+        (s.query.clone(), s.sel, s.apps.clone(), s.usage.clone(), s.cfg.clone(), s.ov.is_none())
     };
     let mut guard = ST.lock().unwrap();
     let st = guard.get_or_insert_with(State::default);
     let scr = ctx.screen_rect();
-    let a = enter();
+    st.veil.go(enter(), leaving);
+    let Veil { ground, rest: a, .. } = st.veil;
     let pa = ui.painter().clone();
     let w = |v: f32| Color32::WHITE.gamma_multiply(v * a);
     st.frame += 1;
@@ -225,10 +254,10 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
 
     // ---- the wallpaper, out of focus
     if let Some(t) = crate::wallpaper::soft(ctx) {
-        pa.image(t.id(), scr, theme::cover_uv(t.size_vec2(), scr), Color32::WHITE.gamma_multiply(a));
-        pa.rect_filled(scr, 0.0, Color32::from_black_alpha((132.0 * a) as u8));
+        pa.image(t.id(), scr, theme::cover_uv(t.size_vec2(), scr), Color32::WHITE.gamma_multiply(ground));
+        pa.rect_filled(scr, 0.0, Color32::from_black_alpha((132.0 * ground) as u8));
     } else {
-        pa.rect_filled(scr, 0.0, Color32::from_black_alpha((222.0 * a) as u8));
+        pa.rect_filled(scr, 0.0, Color32::from_black_alpha((222.0 * ground) as u8));
     }
 
     // ---- search field
@@ -236,9 +265,12 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     pa.rect(field, CornerRadius::same(22), w(0.13), Stroke::new(1.0_f32, w(0.2)), egui::StrokeKind::Inside); // pill
     theme::icon(&pa, field.left_center() + vec2(24.0, 0.0), ic::SEARCH, 15.0, w(0.75));
     let q_before = q.clone();
-    let e = egui::TextEdit::singleline(&mut q).id(Id::new("gq")).frame(false).font(reg(16.0)).text_color(Color32::WHITE.gamma_multiply(a)).hint_text(egui::RichText::new(tr("Cari aplikasi", "Search apps")).color(w(0.66)).font(reg(16.0))).vertical_align(egui::Align::Center);
+    let e = egui::TextEdit::singleline(&mut q).id(Id::new("gq")).frame(false).font(reg(16.0)).text_color(Color32::WHITE).hint_text(egui::RichText::new(tr("Cari aplikasi", "Search apps")).color(Color32::WHITE.gamma_multiply(0.66)).font(reg(16.0))).vertical_align(egui::Align::Center);
     let typed = q_before;
-    let res = ui.put(Rect::from_min_max(field.min + vec2(46.0, 5.0), field.max - vec2(44.0, 5.0)), e);
+    let res = ui.scope(|ui| {
+        ui.multiply_opacity(a); // the cursor too
+        ui.put(Rect::from_min_max(field.min + vec2(46.0, 5.0), field.max - vec2(44.0, 5.0)), e)
+    }).inner;
     res.request_focus();
     let asks = st.ask.is_some();
     if asks {
@@ -748,6 +780,29 @@ fn name(pa: &egui::Painter, at: egui::Pos2, s: &str, q: &str, a: f32, max: f32) 
 mod tests {
     use super::*;
 
+    #[test]
+    fn icons_leave_before_the_ground_and_nothing_jumps() {
+        let mut v = Veil::default();
+        let mut go = |a: f32, leaving| { v.go(a, leaving); (v.ground, v.rest) };
+        assert_eq!((go(0.0, false), go(0.5, false), go(1.0, false)), ((0.0, 0.0), (0.5, 0.5), (1.0, 1.0)));
+        assert!(go(1.0, true).1 > 0.999);
+        assert!(go(0.8, true).1 < 0.51);
+        let (g, r) = go(0.59, true);
+        assert!(g > 0.99 && r == 0.0);
+        // opened again half way: on from what is there, up to all of it
+        let (g, r) = go(0.3, true);
+        assert_eq!(go(0.3, false), (g, r));
+        let (g2, r2) = go(0.31, false);
+        assert!(g2 > g && g2 < g + 0.02 && r2 > r && r2 < 0.02);
+        assert_eq!(go(1.0, false), (1.0, 1.0));
+        // closed before it was all there
+        let mut v = Veil::default();
+        v.go(0.4, false);
+        v.go(0.4, true);
+        assert!((v.ground - 0.4).abs() < 0.001 && (v.rest - 0.4).abs() < 0.001);
+        v.go(0.0, true);
+        assert_eq!((v.ground, v.rest), (0.0, 0.0));
+    }
     fn app(n: &str) -> App {
         App { name: n.into(), target: n.into(), kind: "App" }
     }

@@ -194,21 +194,27 @@ fn leave(ctx: &egui::Context, ui: &mut egui::Ui) {
     ctx.request_repaint();
 }
 
-/// The icon of a window, or its first letter while the icon loads.
+/// The icon of an app: an empty tile while it is not known yet, a letter only if there is none.
 pub fn win_icon(ctx: &egui::Context, pa: &Painter, r: Rect, key: &str, name: &str, a: f32) {
     let generic = shared::get().cfg.generic_icons;
     if let Some(art) = (generic || key.starts_with('@')).then(|| crate::dock::generic(key)).flatten() {
         return theme::art(pa, r, art, a);
     }
-    match icons::get(ctx, key) {
-        Some(t) => { pa.image(t.id(), r, UV, Color32::WHITE.gamma_multiply(a)); }
-        None => {
+    let i = icons::look(ctx, key);
+    if i.shown < 1.0 {
+        let a = a * (1.0 - i.shown);
+        if i.none {
             // a quiet colour of its own, always the same for the same name
             const HUES: [(u32, u32); 6] = [(0x5B7FBF, 0x2E4570), (0x4F9C8C, 0x255A50), (0x9A77C2, 0x55397A), (0xB87A5E, 0x6E402B), (0xA8688A, 0x633650), (0x7D8AA3, 0x414C63)];
             let (t, b) = HUES[name.bytes().fold(7usize, |h, c| h.wrapping_mul(31).wrapping_add(c as usize)) % HUES.len()];
             pa.image(theme::tile(ctx, t, b).id(), r, UV, Color32::WHITE.gamma_multiply(a));
             pa.text(r.center(), Align2::CENTER_CENTER, name.chars().next().unwrap_or('?').to_uppercase(), semi(r.width() * 0.42), Color32::WHITE.gamma_multiply(a));
+        } else {
+            pa.rect_filled(r.shrink(r.width() * 0.03), r.width() * 0.24, alpha(pal().sub, 0.16 * a));
         }
+    }
+    if let Some(t) = i.tex {
+        pa.image(t.id(), r, UV, Color32::WHITE.gamma_multiply(a * i.shown));
     }
 }
 

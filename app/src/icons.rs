@@ -1,5 +1,6 @@
 //! App icons and the list of installed apps, both read from Windows itself.
-//! Loading happens on one background thread; drawing never waits.
+//! Windows is asked in the background; drawing never waits for it. Its answers are kept
+//! in a file, so the next start has every picture at once.
 
 use egui::{Color32, ColorImage, TextureHandle};
 use std::collections::HashMap;
@@ -16,6 +17,10 @@ use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, HICON, ICONINFO};
 
 struct Slot {
     tex: Option<TextureHandle>,
+    /// when Windows brought it; None: it was there from the first frame
+    came: Option<Instant>,
+    /// we asked long enough: this app has no picture
+    none: bool,
     /// last drawn
     used: Instant,
     /// Windows had no real picture: how often we asked, and when to ask again
@@ -51,24 +56,48 @@ fn asking<T>(f: impl FnOnce() -> T) -> T {
     }
 }
 
+/// What there is to draw for an app.
+#[derive(Default)]
+pub struct Pic {
+    pub tex: Option<TextureHandle>,
+    /// how far the picture has faded in; what lies under it still shows below 1
+    pub shown: f32,
+    /// it has no picture, so a letter may stand for it
+    pub none: bool,
+}
+/// Seconds a picture takes to fade in when it was not there at once.
+const FADE: f32 = 0.12;
+
 /// The icon for a program path or a `shell:AppsFolder\…` id, when it is ready.
 pub fn get(ctx: &egui::Context, key: &str) -> Option<TextureHandle> {
+    look(ctx, key).tex
+}
+pub fn look(ctx: &egui::Context, key: &str) -> Pic {
     if key.is_empty() || key.starts_with("demo:") {
-        return None;
+        return Pic { none: true, ..Default::default() };
     }
     let mut g = CACHE.lock().unwrap();
     let m = g.get_or_insert_with(HashMap::new);
     let now = Instant::now();
-    let s = m.entry(key.to_string()).or_insert(Slot { tex: None, used: now, tries: 0, again: Some(now) });
+    let s = m.entry(key.to_string()).or_insert_with(|| match (!of_a_window(key)).then(|| with(|p| p.take(key))).flatten() {
+        Some((i, true)) => Slot { none: i.is_none(), tex: i.map(|i| texture(ctx, key, i)), came: None, used: now, tries: 0, again: None },
+        // it had no picture of its own last time: show that, and ask again later
+        Some((i, false)) => Slot { none: i.is_none(), tex: i.map(|i| texture(ctx, key, i)), came: None, used: now, tries: 3, again: Some(now + Duration::from_secs(AGAIN[3])) },
+        None => Slot { tex: None, came: None, none: false, used: now, tries: 0, again: Some(now) },
+    });
     s.used = now;
-    let old = s.tex.clone();
+    let shown = if s.tex.is_none() { 0.0 } else { s.came.map_or(1.0, |t| ((now - t).as_secs_f32() / FADE).min(1.0)) };
+    if s.tex.is_some() && shown < 1.0 {
+        ctx.request_repaint();
+    }
+    let pic = Pic { tex: s.tex.clone(), shown, none: s.none };
     match s.again {
         Some(t) if t <= now => s.again = None, // on its way
         Some(t) => {
             ctx.request_repaint_after(t - now);
-            return old;
+            return pic;
         }
-        None => return old,
+        None => return pic,
     }
     drop(g);
     let tx = TX.get_or_init(|| {
@@ -76,30 +105,233 @@ pub fn get(ctx: &egui::Context, key: &str) -> Option<TextureHandle> {
         let rx = std::sync::Arc::new(Mutex::new(rx));
         for _ in 0..3 {
             let rx = rx.clone();
-            std::thread::Builder::new().name("icons".into()).spawn(move || {
-            loop {
+            std::thread::Builder::new().name("icons".into()).spawn(move || loop {
                 let Ok((ctx, key)) = rx.lock().unwrap().recv() else { break };
-                let (img, sure) = asking(|| picture(&key));
-                let t = img.map(|i| ctx.load_texture(format!("icon:{key}"), i, crate::theme::SMOOTH));
-                let mut g = CACHE.lock().unwrap();
-                if let Some(s) = g.as_mut().and_then(|m| m.get_mut(&key)) {
-                    s.tex = t.or(s.tex.take());
-                    if !sure && s.again.is_none() {
-                        s.again = AGAIN.get(s.tries).map(|n| Instant::now() + Duration::from_secs(*n));
-                        s.tries += 1;
-                    }
-                }
-                drop(g);
-                for v in crate::surfaces() {
-                    ctx.request_repaint_of(v);
-                }
-            }
+                fetch(&ctx, &key);
             }).unwrap();
         }
         Mutex::new(tx)
     });
     let _ = tx.lock().unwrap().send((ctx.clone(), key.to_string()));
-    old
+    pic
+}
+fn texture(ctx: &egui::Context, key: &str, i: ColorImage) -> TextureHandle {
+    ctx.load_texture(format!("icon:{key}"), i, crate::theme::SMOOTH)
+}
+
+/// Ask Windows for a picture, keep it, and show it where it is wanted.
+fn fetch(ctx: &egui::Context, key: &str) {
+    let ((img, sure), stamp) = asking(|| (picture(key), stamp(key)));
+    let kept = (!of_a_window(key)).then(|| Kept { stamp, sure, used: today(), png: img.as_ref().map(pack).unwrap_or_default() });
+    let mut g = CACHE.lock().unwrap();
+    let slot = g.as_mut().and_then(|m| m.get_mut(key));
+    let wanted = slot.is_some();
+    let mut end = true;
+    if let Some(s) = slot {
+        // a poor answer counts only when the quick second and third try brought nothing better
+        end = sure || s.none || s.tex.is_some() || s.tries >= 2;
+        match img {
+            Some(i) if end => {
+                if s.tex.is_none() {
+                    s.came = Some(Instant::now());
+                }
+                s.tex = Some(texture(ctx, key, i));
+            }
+            _ => s.none = end && s.tex.is_none(),
+        }
+        if !sure && s.again.is_none() {
+            s.again = AGAIN.get(s.tries).map(|n| Instant::now() + Duration::from_secs(*n));
+            s.tries += 1;
+        }
+    }
+    drop(g);
+    if let Some(k) = kept.filter(|_| end) {
+        with(|p| p.put(key, k));
+    }
+    if wanted {
+        for v in crate::surfaces() {
+            ctx.request_repaint_of(v);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- what is kept
+
+/// The answer of Windows for one app.
+struct Kept {
+    /// of the app's file when Windows was asked
+    stamp: u64,
+    /// its own picture, not the plain sheet of Windows
+    sure: bool,
+    /// day of the last use
+    used: u32,
+    /// empty: it has none
+    png: Vec<u8>,
+}
+#[derive(Default)]
+struct Store {
+    all: HashMap<String, Kept>,
+    /// not yet in the file
+    dirty: bool,
+}
+static STORE: Mutex<Option<Store>> = Mutex::new(None);
+/// The first bytes of the file. A new number when the pictures are made differently.
+const MAGIC: &[u8; 8] = b"LKICONS1";
+/// Bytes of all pictures together, in memory and in the file.
+const LIMIT: usize = 6 << 20;
+
+/// Its picture is that of one window, only good while the window is there: not to be kept.
+fn of_a_window(key: &str) -> bool {
+    key.starts_with("window:") || host(key) && WINDOWS.lock().unwrap().as_ref().is_some_and(|m| m.contains_key(key))
+}
+/// Use the store; the first use reads the file.
+fn with<T>(f: impl FnOnce(&mut Store) -> T) -> T {
+    f(STORE.lock().unwrap().get_or_insert_with(|| std::fs::read(file()).ok().and_then(|b| Store::read(&b)).unwrap_or_default()))
+}
+fn file() -> std::path::PathBuf {
+    std::env::var_os("LANEKIT_HOME").or_else(|| std::env::var_os("LOCALAPPDATA")).map_or_else(|| ".".into(), std::path::PathBuf::from).join("LaneKit").join("icons.bin")
+}
+fn today() -> u32 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| (d.as_secs() / 86400) as u32)
+}
+/// The same number for the same bytes, also after the next start (FNV-1a).
+fn sum(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf2_9ce4_8422_2325, |h, c| (h ^ *c as u64).wrapping_mul(0x0100_0000_01b3))
+}
+/// Changes when the app does: where its file is, how large and how old. The folder of a
+/// Store app has the version in its name.
+fn stamp(key: &str) -> u64 {
+    let key = place(key);
+    let file = if key.starts_with("shell:") {
+        property(&key, "System.Link.TargetParsingPath").or_else(|| property(&key, "System.AppUserModel.PackageInstallPath")).unwrap_or_default()
+    } else {
+        crate::platform::expand_env(&key)
+    };
+    let m = std::fs::metadata(&file).ok().map(|m| (m.len(), m.modified().ok()));
+    sum(format!("{file}|{m:?}").as_bytes())
+}
+/// The colours stay multiplied with their cover, so nothing is lost on the way back.
+fn pack(i: &ColorImage) -> Vec<u8> {
+    use image::{codecs::png::*, ImageEncoder};
+    let raw: Vec<u8> = i.pixels.iter().flat_map(|p| p.to_array()).collect();
+    let mut out = vec![];
+    let e = PngEncoder::new_with_quality(&mut out, CompressionType::Default, FilterType::Adaptive);
+    let _ = e.write_image(&raw, i.size[0] as u32, i.size[1] as u32, image::ExtendedColorType::Rgba8);
+    out.shrink_to_fit();
+    out
+}
+fn unpack(b: &[u8]) -> Option<ColorImage> {
+    let i = image::load_from_memory_with_format(b, image::ImageFormat::Png).ok()?.into_rgba8();
+    let size = [i.width() as usize, i.height() as usize];
+    Some(ColorImage { size, pixels: i.pixels().map(|p| Color32::from_rgba_premultiplied(p.0[0], p.0[1], p.0[2], p.0[3])).collect() })
+}
+
+impl Store {
+    /// The kept answer: a picture or the word that there is none, and whether it is sure.
+    fn take(&mut self, key: &str) -> Option<(Option<ColorImage>, bool)> {
+        let k = self.all.get_mut(key)?;
+        k.used = today();
+        if k.png.is_empty() {
+            return Some((None, k.sure));
+        }
+        Some((Some(unpack(&k.png)?), k.sure))
+    }
+    fn put(&mut self, key: &str, k: Kept) {
+        // while an app updates itself Windows may have no picture; the last good one stays
+        if !k.sure && self.all.get(key).is_some_and(|o| o.sure) {
+            return;
+        }
+        self.all.insert(key.into(), k);
+        self.dirty = true;
+        while self.all.values().map(|k| k.png.len()).sum::<usize>() > LIMIT {
+            let Some(old) = self.all.iter().filter(|x| x.0 != key).min_by_key(|x| x.1.used).map(|x| x.0.clone()) else { break };
+            self.all.remove(&old);
+        }
+    }
+    /// Has Windows to be asked (again)?
+    fn old(&self, key: &str, stamp: u64) -> bool {
+        self.all.get(key).is_none_or(|k| !k.sure || k.stamp != stamp)
+    }
+    /// The file: magic, checksum of the rest, then every entry.
+    fn bytes(&self) -> Vec<u8> {
+        let mut b = vec![];
+        for (key, k) in &self.all {
+            b.extend((key.len() as u32).to_le_bytes());
+            b.extend(key.as_bytes());
+            b.extend(k.stamp.to_le_bytes());
+            b.extend(k.used.to_le_bytes());
+            b.push(k.sure as u8);
+            b.extend((k.png.len() as u32).to_le_bytes());
+            b.extend(&k.png);
+        }
+        [&MAGIC[..], &sum(&b).to_le_bytes(), &b].concat()
+    }
+    fn read(b: &[u8]) -> Option<Self> {
+        fn cut<'a>(b: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+            let (a, rest) = b.split_at_checked(n)?;
+            *b = rest;
+            Some(a)
+        }
+        fn num(b: &mut &[u8]) -> Option<u32> {
+            Some(u32::from_le_bytes(cut(b, 4)?.try_into().ok()?))
+        }
+        fn long(b: &mut &[u8]) -> Option<u64> {
+            Some(u64::from_le_bytes(cut(b, 8)?.try_into().ok()?))
+        }
+        let mut b = b.strip_prefix(MAGIC)?;
+        if long(&mut b)? != sum(b) {
+            return None;
+        }
+        let mut all = HashMap::new();
+        while !b.is_empty() {
+            let n = num(&mut b)? as usize;
+            let key = std::str::from_utf8(cut(&mut b, n)?).ok()?.to_string();
+            let (stamp, used, sure) = (long(&mut b)?, num(&mut b)?, cut(&mut b, 1)?[0] != 0);
+            let n = num(&mut b)? as usize;
+            all.insert(key, Kept { stamp, sure, used, png: cut(&mut b, n)?.to_vec() });
+        }
+        Some(Self { all, dirty: false })
+    }
+}
+/// Write to `path` what is new, by way of a second file: a crash leaves the old one whole.
+fn save(path: &std::path::Path) {
+    let Some(b) = with(|s| std::mem::take(&mut s.dirty).then(|| s.bytes())) else { return };
+    let tmp = path.with_extension("tmp");
+    let _ = path.parent().map(std::fs::create_dir_all);
+    if std::fs::write(&tmp, b).is_ok() {
+        let _ = std::fs::rename(tmp, path);
+    }
+}
+
+/// Get the pictures of all apps before anybody wants to see them, one at a time and only
+/// those that are missing or whose app has changed. Again every six hours.
+pub fn start(ctx: &egui::Context) {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+    let ctx = ctx.clone();
+    std::thread::Builder::new().name("icon store".into()).spawn(move || {
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+        std::thread::sleep(Duration::from_secs(20)); // the start itself comes first
+        loop {
+            let apps = crate::shared::get().apps.clone();
+            for (i, a) in apps.iter().enumerate() {
+                if i % 40 == 39 {
+                    save(&file()); // the first round takes minutes; an early end loses little
+                }
+                let now = asking(|| stamp(&a.target));
+                let ask = with(|s| s.old(&a.target, now));
+                if ask {
+                    fetch(&ctx, &a.target);
+                }
+                // one picture is 25 to 85 ms of work
+                std::thread::sleep(Duration::from_millis(if ask { 1000 } else { 20 }));
+            }
+            // what was asked for in between is written once a minute
+            for _ in 0..360 {
+                save(&file());
+                std::thread::sleep(Duration::from_secs(60));
+            }
+        }
+    }).unwrap();
 }
 
 /// A new window of the program `key`. Its own picture may help where the file has none.
@@ -372,6 +604,103 @@ mod tests {
     fn width(i: &ColorImage) -> usize {
         let w = i.size[0];
         i.pixels[w * (w / 2)..w * (w / 2 + 1)].iter().filter(|c| c.a() > 127).count()
+    }
+    fn kept(stamp: u64, sure: bool, used: u32, png: Vec<u8>) -> Kept {
+        Kept { stamp, sure, used, png }
+    }
+    #[test]
+    fn kept_pictures_come_back_the_same() {
+        let mut i = even(drawn(256, 0, 256, true));
+        i.pixels[64 * SIDE + 64] = Color32::from_rgba_premultiplied(9, 1, 0, 77);
+        let mut s = Store::default();
+        s.put("shell:AppsFolder\\Ä!App", kept(7, true, 1, pack(&i)));
+        s.put("none", kept(8, false, 1, vec![]));
+        assert!(s.dirty);
+        let mut s = Store::read(&s.bytes()).unwrap();
+        assert!(!s.dirty && s.take("other").is_none());
+        let (p, sure) = s.take("shell:AppsFolder\\Ä!App").unwrap();
+        assert!(sure && p.unwrap() == i);
+        assert!(matches!(s.take("none"), Some((None, false))));
+        assert_eq!(s.all["none"].used, today());
+    }
+    #[test]
+    fn a_changed_app_is_asked_again() {
+        let f = std::env::temp_dir().join("lanekit-stamp.exe");
+        let key = f.to_string_lossy().into_owned();
+        std::fs::write(&f, "one").unwrap();
+        let mut s = Store::default();
+        assert!(s.old(&key, stamp(&key)));
+        s.put(&key, kept(stamp(&key), true, 1, vec![1]));
+        assert!(!s.old(&key, stamp(&key)));
+        std::fs::write(&f, "three").unwrap();
+        assert!(s.old(&key, stamp(&key)));
+        // a poor answer never takes the place of a good one, a good one does
+        s.put(&key, kept(stamp(&key), false, 1, vec![2]));
+        assert_eq!(s.all[&key].png, [1]);
+        s.put(&key, kept(stamp(&key), true, 1, vec![3]));
+        assert!(s.all[&key].png == [3] && !s.old(&key, stamp(&key)));
+        let _ = std::fs::remove_file(f);
+        assert!(s.old(&key, stamp(&key)));
+    }
+    #[test]
+    fn a_damaged_file_is_ignored() {
+        let mut s = Store::default();
+        s.put("a", kept(1, true, 1, vec![5; 300]));
+        let b = s.bytes();
+        assert!(Store::read(&b).is_some());
+        for n in 0..b.len() {
+            assert!(Store::read(&b[..n]).is_none(), "cut at {n}");
+            let mut c = b.clone();
+            c[n] ^= 4;
+            assert!(Store::read(&c).is_none(), "changed at {n}");
+        }
+        // lengths that lie, under a right checksum
+        let lie = u32::MAX.to_le_bytes();
+        assert!(Store::read(&[&MAGIC[..], &sum(&lie).to_le_bytes(), &lie].concat()).is_none());
+        // a picture that cannot be read is asked for again
+        assert!(s.take("a").is_none());
+    }
+    #[test]
+    fn the_store_stays_small() {
+        let mut s = Store::default();
+        for i in 0..10 {
+            s.put(&i.to_string(), kept(1, true, 100 - i, vec![0; LIMIT / 8]));
+        }
+        assert!(s.all.values().map(|k| k.png.len()).sum::<usize>() <= LIMIT);
+        assert!(s.all.contains_key("0") && s.all.contains_key("9") && !s.all.contains_key("7"), "the longest unused goes");
+    }
+    /// cargo test --release store_cost -- --ignored --nocapture: size and speed with the apps of this PC; writes only to the temp folder
+    #[test]
+    #[ignore]
+    fn store_cost() {
+        com();
+        crate::shared::init(crate::config::Config::default());
+        shared_apps();
+        *STORE.lock().unwrap() = Some(Store::default());
+        let (ctx, apps) = (egui::Context::default(), crate::shared::get().apps.clone());
+        let ms = |t: Instant| t.elapsed().as_secs_f32() * 1000.0;
+        let ask = |a: &App| std::thread::scope(|s| s.spawn(|| asking(|| stamp(&a.target))).join().unwrap());
+        let t = Instant::now();
+        std::thread::scope(|s| { s.spawn(|| apps.iter().for_each(|a| fetch(&ctx, &a.target))); });
+        println!("ask Windows: {} apps in {:.0} ms", apps.len(), ms(t));
+        let t = Instant::now();
+        let old: Vec<_> = apps.iter().filter(|a| { let n = ask(a); with(|s| s.old(&a.target, n)) }).map(|a| &a.name).collect();
+        println!("look for changes: {:.0} ms, would ask again {old:?}", ms(t));
+        println!("no file known: {:?}", apps.iter().filter(|a| ask(a) == sum(b"|None")).map(|a| &a.name).collect::<Vec<_>>());
+        let path = std::env::temp_dir().join("lanekit-icons.bin");
+        let t = Instant::now();
+        save(&path);
+        println!("save: {:.1} ms, {} KB", ms(t), path.metadata().unwrap().len() / 1024);
+        let t = Instant::now();
+        *STORE.lock().unwrap() = Store::read(&std::fs::read(&path).unwrap());
+        println!("read: {:.1} ms, {} entries", ms(t), with(|s| s.all.len()));
+        for n in [7, 40, 56] {
+            *CACHE.lock().unwrap() = None;
+            let t = Instant::now();
+            let got = apps.iter().take(n).filter(|a| look(&ctx, &a.target).tex.is_some()).count();
+            println!("first frame: {got} of {n} pictures in {:.1} ms", ms(t));
+        }
+        let _ = std::fs::remove_file(path);
     }
     #[test]
     fn icons_get_one_size() {
