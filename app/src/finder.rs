@@ -327,10 +327,14 @@ fn run_hit(h: &Hit, run: bool) {
     }
 }
 
-fn field(ui: &mut egui::Ui, r: Rect, id: &str, text: &mut String, hint: &str, size: f32) -> bool {
+fn field(ui: &mut egui::Ui, r: Rect, id: &str, text: &mut String, hint: &str, size: f32, a: f32) -> bool {
     let c = pal();
     let e = egui::TextEdit::singleline(text).id(Id::new(id)).frame(false).font(reg(size)).text_color(c.text).hint_text(egui::RichText::new(hint).color(c.sub).font(reg(size))).margin(Vec2::ZERO).vertical_align(egui::Align::Center);
-    let res = ui.put(r, e);
+    // the cursor and the selection fade too
+    let res = ui.scope(|ui| {
+        ui.multiply_opacity(a);
+        ui.put(r, e)
+    }).inner;
     if !res.has_focus() {
         res.request_focus();
     }
@@ -338,12 +342,14 @@ fn field(ui: &mut egui::Ui, r: Rect, id: &str, text: &mut String, hint: &str, si
 }
 fn hints(pa: &egui::Painter, mut x: f32, y: f32, list: &[(&str, &str)], a: f32) {
     let c = pal();
+    let mut pa = pa.clone();
+    pa.multiply_opacity(a);
     for (k, t) in list {
         let g = pa.layout_no_wrap(k.to_string(), semi(11.0), c.text);
         let w = (g.size().x + 12.0).max(22.0);
-        theme::keycap(pa, pos2(x + w, y), k, c.dark);
+        theme::keycap(&pa, pos2(x + w, y), k, c.dark);
         x += w + 6.0;
-        x += theme::text(pa, pos2(x, y), Align2::LEFT_CENTER, t, reg(12.0), alpha(c.sub, a), 300.0) + 16.0;
+        x += theme::text(&pa, pos2(x, y), Align2::LEFT_CENTER, t, reg(12.0), c.sub, 300.0) + 16.0;
     }
 }
 
@@ -380,7 +386,7 @@ pub fn search(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, run: bool) {
     pa.rect(r, CornerRadius::same(18), alpha(c.shell, a), Stroke::new(1.0_f32, alpha(c.border, a)), egui::StrokeKind::Inside);
     theme::icon(&pa, pos2(r.left() + 30.0, r.top() + head / 2.0), if run { ic::RUN } else { ic::SEARCH }, 17.0, alpha(c.sub, a));
     let hint = if run { tr("Jalankan: nama program, folder, atau alamat", "Run: a program, folder or address") } else { tr("Cari aplikasi, jendela, setelan, atau hitung…", "Search apps, windows, settings, or a sum…") };
-    if field(ui, Rect::from_min_max(pos2(r.left() + 54.0, r.top() + 8.0), pos2(r.right() - 24.0, r.top() + head - 8.0)), "q", &mut q, hint, 18.0) {
+    if field(ui, Rect::from_min_max(pos2(r.left() + 54.0, r.top() + 8.0), pos2(r.right() - 24.0, r.top() + head - 8.0)), "q", &mut q, hint, 18.0, a) {
         sel = 0;
         ctx.request_repaint();
     }
@@ -476,7 +482,7 @@ pub fn clips(ctx: &egui::Context, ui: &mut egui::Ui) {
     theme::shadow(&pa, r, 18, (170.0 * a) as u8);
     pa.rect(r, CornerRadius::same(18), alpha(c.shell, a), Stroke::new(1.0_f32, alpha(c.border, a)), egui::StrokeKind::Inside);
     theme::icon(&pa, pos2(r.left() + 28.0, r.top() + 28.0), ic::CLIPBOARD, 16.0, alpha(c.sub, a));
-    if field(ui, Rect::from_min_max(pos2(r.left() + 50.0, r.top() + 8.0), pos2(r.right() - 24.0, r.top() + 48.0)), "cq", &mut q, tr("Cari di riwayat clipboard", "Search clipboard history"), 16.0) {
+    if field(ui, Rect::from_min_max(pos2(r.left() + 50.0, r.top() + 8.0), pos2(r.right() - 24.0, r.top() + 48.0)), "cq", &mut q, tr("Cari di riwayat clipboard", "Search clipboard history"), 16.0, a) {
         sel = 0;
     }
     pa.hline(r.x_range(), r.top() + 56.0, Stroke::new(1.0_f32, alpha(c.border, a)));

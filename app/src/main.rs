@@ -468,6 +468,7 @@ fn main() -> eframe::Result<()> {
             hotkeys::install();
             touchpad::start();
             pulse::start(&cc.egui_ctx);
+            icons::start(&cc.egui_ctx);
             pulse::configure(&cfg);
             update::start();
             if !cfg.onboarded {

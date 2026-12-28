@@ -353,7 +353,9 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     }
     theme::icon(&clip, b.left_center() + vec2(18.0, 0.0), ic::PULSE, 13.0, alpha(c.sub, a));
     clip.galley(b.left_center() + vec2(34.0, -g.size().y / 2.0), g, c.text);
-    theme::keycap(&clip, pos2(r.right() - 16.0, b.center().y), "Esc", c.dark);
+    let mut key = clip.clone();
+    key.multiply_opacity(a);
+    theme::keycap(&key, pos2(r.right() - 16.0, b.center().y), "Esc", c.dark);
     if res.clicked() {
         shared::dismiss(false);
         std::thread::spawn(|| p::launch_with("taskmgr.exe", ""));
