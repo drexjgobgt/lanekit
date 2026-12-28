@@ -94,7 +94,7 @@ pub fn paint(ctx: &egui::Context, live: bool) {
                     ctx.request_repaint_after(wait);
                 }
             }
-            if n > 30 && ov != Ov::Switcher && ov != Ov::Capture && ctx.input(|i| i.viewport().focused == Some(false)) && p::foreground() != fx::OVERLAY.load(Ordering::Relaxed) {
+            if n > 30 && ov != Ov::Switcher && ov != Ov::Capture && ctx.input(|i| i.viewport().focused == Some(false)) && p::foreground() != fx::OVERLAY.load(Ordering::Relaxed) && !crate::native::in_front() {
                 shared::dismiss(false); // another app took the focus
                 return;
             }
@@ -135,6 +135,8 @@ fn come(ov: Ov) {
         }
         s.ov_at = std::time::Instant::now();
     }
+    *REST.lock().unwrap() = Some(p::cursor_pos());
+    *HELD.lock().unwrap() = None;
     SHOWN.store(true, Ordering::SeqCst);
     fx::ONLY_SHOWS.store(false, Ordering::SeqCst);
     fx::place(true);
@@ -615,6 +617,48 @@ fn photograph(ctx: &egui::Context, list: &[Win]) -> Snaps {
     snaps
 }
 
+/// The mouse in the Alt+Tab list: moving onto a card marks it, a click goes there,
+/// a click beside the list closes it. A pointer that only rests there changes nothing.
+fn pick(ctx: &egui::Context, panel: Rect, cells: &[Rect]) {
+    if !SHOWN.load(Ordering::SeqCst) || shared::get().ov != Some(Ov::Switcher) {
+        return;
+    }
+    let (at, press, release) = ctx.input(|i| (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.primary_released()));
+    let Some(at) = at else { return };
+    let (x, y) = p::cursor_pos();
+    let rest = REST.lock().unwrap().unwrap_or((x, y));
+    let on = cells.iter().position(|c| c.contains(at));
+    if press {
+        *REST.lock().unwrap() = Some((i32::MIN / 2, 0)); // from now on it is in use
+        *HELD.lock().unwrap() = Some(on);
+    }
+    if press || (x - rest.0).abs() + (y - rest.1).abs() > 4 {
+        *REST.lock().unwrap() = Some((i32::MIN / 2, 0));
+        if let Some(i) = on {
+            let mut s = shared::get();
+            if s.sel != i {
+                s.sel = i;
+                drop(s);
+                ctx.request_repaint();
+            }
+        }
+    }
+    if release {
+        let held = HELD.lock().unwrap().take();
+        let act = match held {
+            Some(Some(i)) if on == Some(i) => crate::wm::Action::SwitchCommit,
+            Some(None) if !panel.contains(at) => crate::wm::Action::SwitchCancel,
+            _ => return,
+        };
+        crate::switch::note(format!("mouse in the list -> {act:?}"));
+        crate::wm::push_ui(crate::wm::UiEvent::Act(act));
+    }
+}
+/// Where the pointer was when the list came on screen.
+static REST: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+/// The left button went down on this card (Some(None): beside them all).
+static HELD: Mutex<Option<Option<usize>>> = Mutex::new(None);
+
 fn switcher(ctx: &egui::Context, ui: &mut egui::Ui) {
     let (list, sel) = {
         let s = shared::get();
@@ -630,6 +674,7 @@ fn switcher(ctx: &egui::Context, ui: &mut egui::Ui) {
     let shapes: Vec<Vec2> = list.iter().map(|w| if w.minimized { vec2(1.2, 1.0) } else { vec2(w.frame.w().max(1) as f32, w.frame.h().max(1) as f32) }).collect();
     let (panel, cells) = cards(&shapes, ctx.screen_rect());
     let k = 0.96 + 0.04 * a;
+    pick(ctx, panel, &cells);
     let grow = |r: Rect| Rect::from_center_size(panel.center() + (r.center() - panel.center()) * k, r.size() * k);
     let r = grow(panel);
     theme::shadow(&pa, r, 18, (150.0 * a) as u8);

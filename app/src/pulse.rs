@@ -536,6 +536,7 @@ fn beat() {
                 repaint(crate::NOTCH_ID);
             }
             keep_taskbar_hidden();
+            touchpad::keep_taken_over();
             crate::border::update(&cfg);
         }
         if slow % 25 == 0 && cfg.anticheat_guard {
@@ -704,7 +705,7 @@ static LATER: Mutex<Option<(Ov, Instant)>> = Mutex::new(None);
 
 /// The window Windows would call active if no overlay were there.
 fn front() -> isize {
-    let fg = p::foreground();
+    let fg = crate::native::under(p::foreground());
     let s = shared::get();
     if fg != 0 && fg != fx::OVERLAY.load(Ordering::Relaxed) {
         fg
@@ -822,7 +823,8 @@ fn act(a: Action) {
     match a {
         Action::MissionControl => open(Ov::Mission { grid }),
         Action::MissionOpen => {
-            if shared::get().ov.is_none() {
+            let waiting = matches!(LATER.lock().unwrap().as_ref(), Some((Ov::Mission { .. }, _)));
+            if shared::get().ov.is_none() && !waiting {
                 open(Ov::Mission { grid });
             }
         }

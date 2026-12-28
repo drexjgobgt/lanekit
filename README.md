@@ -28,7 +28,7 @@
     <td width="33%" valign="top"><img src="docs/icons/control.svg" width="44" alt=""><br><b>Control Center</b><br><sub>23 tiles and sliders you arrange yourself, with sound per app, power modes and timers.</sub></td>
   </tr>
   <tr>
-    <td width="33%" valign="top"><img src="docs/icons/switcher.svg" width="44" alt=""><br><b>Alt+Tab</b><br><sub>A switcher of its own that shows up in 135 ms. The Windows one returns when you quit.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/switcher.svg" width="44" alt=""><br><b>Alt+Tab</b><br><sub>A switcher of its own with live pictures of your windows. Hold and tap, or point and click.</sub></td>
     <td width="33%" valign="top"><img src="docs/icons/mission.svg" width="44" alt=""><br><b>Mission Control</b><br><sub>Every window and desktop at a glance, on <kbd>Win</kbd> + <kbd>Tab</kbd>. Up to nine desktops.</sub></td>
     <td width="33%" valign="top"><img src="docs/icons/snap.svg" width="44" alt=""><br><b>Window snapping</b><br><sub>Halves, quarters and centre with <kbd>Win</kbd> + arrows. Windows glide to their place.</sub></td>
   </tr>
@@ -46,6 +46,14 @@
 
 > [!TIP]
 > LaneKit speaks **English** and **Indonesian**. Switch in Settings, no restart needed.
+
+### New in 0.8.2
+
+- **Updates**: LaneKit tells you about a new version and installs it in one press, or by itself if you allow it.
+- **Alt+Tab with pictures**: each window as a card you can also click.
+- **Real app icons**: Store apps and apps that Windows shows without an icon now have theirs.
+- **More reliable swipes**: quick three-finger flicks count, and Windows' own gestures no longer open on top.
+- **Calmer Notch and Dock**, and [a guide to make LaneKit yours](docs/PERSONALISE.md).
 
 ### New in 0.8
 
@@ -223,7 +231,7 @@ Shortcuts pause while an exclusive full-screen game runs. You can turn that off 
 
 <br>
 
-Those windows run as administrator. Windows keeps keys pressed there away from normal programs, and LaneKit does not ask for admin rights.
+Those windows run as administrator. Windows keeps keys and touchpad swipes there away from normal programs, and LaneKit does not ask for admin rights. When Windows then opens its own Start or Task View, LaneKit closes it and shows the Dock or Mission Control instead, so you may see a short flash.
 
 </details>
 
@@ -239,7 +247,7 @@ Yes. Set **Animations** to *Off* and nothing moves.
 ## Limitations
 
 - Tested on one PC only: Windows 11, a single 1920×1080 monitor at 125 % scale.
-- Windows that run as administrator keep the normal Windows shortcuts.
+- Windows that run as administrator keep the normal Windows shortcuts. Only <kbd>Win</kbd> and <kbd>Win</kbd> + <kbd>Tab</kbd> still lead to LaneKit, after a short flash.
 - Shortcuts pause while an exclusive full-screen game runs. You can turn this off.
 - The arrow in the Dock opens or ends a background app. An app's own tray menu is not available there, because LaneKit does not reach into Explorer.
 - Choosing a speaker uses a Windows interface that Microsoft has not documented. A Windows update could break it.
@@ -257,6 +265,7 @@ Yes. Set **Animations** to *Off* and nothing moves.
 | `dock.rs`, `notch.rs`, `control.rs` | Dock, Notch, Control Center |
 | `sound.rs` | Speakers, microphone and volume per app |
 | `motion.rs`, `fx.rs` | The three springs behind every animation, and the full-screen effects |
+| `touchpad.rs`, `native.rs` | Swipes, and taking the place of Windows' own Task View and Start |
 | `guard.rs` | The guardian that restores Windows |
 | `update.rs` | Looks for new versions and installs them |
 

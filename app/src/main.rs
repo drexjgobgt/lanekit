@@ -17,6 +17,7 @@ mod macros;
 mod notify;
 mod icons;
 mod motion;
+mod native;
 mod notch;
 mod overlay;
 mod platform;

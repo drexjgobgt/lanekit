@@ -136,6 +136,23 @@ mod imp {
         hr == 0 && cloaked != 0
     }
 
+    /// Is this the title of Windows' Task View, in the language Windows speaks?
+    pub fn is_task_view(title: &str) -> bool {
+        use windows_sys::Win32::System::LibraryLoader::*;
+        static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let name = NAME.get_or_init(|| unsafe {
+            let m = LoadLibraryExW(wide("twinui.pcshell.dll").as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE | LOAD_LIBRARY_SEARCH_SYSTEM32);
+            if m.is_null() {
+                return String::new();
+            }
+            let mut b = [0u16; 128];
+            let n = LoadStringW(m, 1512, b.as_mut_ptr(), b.len() as i32);
+            FreeLibrary(m);
+            String::from_utf16_lossy(&b[..n.max(0) as usize])
+        });
+        !title.is_empty() && (title == name || matches!(title, "Task View" | "Tampilan Tugas"))
+    }
+
     /// In automated tests, only windows whose title starts with this are touched.
     pub fn test_title() -> Option<&'static str> {
         static T: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();

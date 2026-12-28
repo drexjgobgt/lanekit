@@ -338,6 +338,7 @@ mod imp {
             } else if !WIN_USED.get() {
                 if let Some(a) = t.solo {
                     p::tap_dummy_key();
+                    crate::native::solo_heard();
                     wm::send(a);
                 }
             }
@@ -367,6 +368,9 @@ mod imp {
             }
             wm::send(*a);
             return true;
+        }
+        if c.win || (c.ctrl && vk == switch::ESC) {
+            crate::native::left_to_windows();
         }
         false
     }
@@ -425,9 +429,12 @@ mod imp {
         CallNextHookEx(null_mut(), code, wp, lp)
     }
 
-    unsafe extern "system" fn event_proc(_: HWINEVENTHOOK, _ev: u32, hwnd: HWND, obj: i32, _: i32, _: u32, _: u32) {
+    unsafe extern "system" fn event_proc(_: HWINEVENTHOOK, ev: u32, hwnd: HWND, obj: i32, _: i32, _: u32, _: u32) {
         if obj == OBJID_WINDOW && !hwnd.is_null() {
             crate::pulse::DIRTY.store(true, Ordering::Relaxed);
+            if ev == EVENT_SYSTEM_FOREGROUND {
+                crate::native::front_changed(hwnd as isize);
+            }
         }
     }
 
