@@ -4,7 +4,7 @@ use crate::icons::com;
 use crate::theme::tr;
 use windows::core::{Interface, GUID, HSTRING, PCWSTR};
 use windows::Win32::Foundation::PROPERTYKEY;
-use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
@@ -141,6 +141,26 @@ pub fn set_voice(path: &str, volume: Option<u32>, mute: Option<bool>) {
             let _ = v.SetMute(m, std::ptr::null());
         }
     });
+}
+
+/// How loud the speakers are at this moment, 0 to 1, against the loudest of the last seconds:
+/// quiet music counts as much as loud music. Only the level is read, never the sound.
+pub fn level() -> f32 {
+    use std::{cell::RefCell, time::Instant};
+    thread_local!(static METER: RefCell<Option<(Instant, Option<IAudioMeterInformation>, f32)>> = const { RefCell::new(None) });
+    METER.with(|m| {
+        let mut m = m.borrow_mut();
+        // the speaker may have changed
+        if m.as_ref().is_none_or(|x| x.0.elapsed().as_secs() >= 3) {
+            let top = m.as_ref().map_or(0.0, |x| x.2);
+            let new = unsafe { devices().and_then(|d| d.GetDefaultAudioEndpoint(eRender, eMultimedia).ok()?.Activate(CLSCTX_ALL, None).ok()) };
+            *m = Some((Instant::now(), new, top));
+        }
+        let Some((_, Some(i), top)) = m.as_mut() else { return 0.0 };
+        let v = unsafe { i.GetPeakValue() }.unwrap_or(0.0).clamp(0.0, 1.0);
+        *top = (*top * 0.997).max(v);
+        if *top < 0.004 { 0.0 } else { (v / *top).powf(1.6) }
+    })
 }
 
 fn mic() -> Option<IAudioEndpointVolume> {

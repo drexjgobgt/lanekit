@@ -221,9 +221,9 @@ fn header(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Conf
 fn reset_page(page: usize, cfg: &mut Config) {
     let keys: &[&str] = match page {
         0 => &["theme", "color_mode", "accent_source", "custom_accent_hex", "corner_style", "motion_speed", "animations", "notch_backdrop", "search_pic", "notch_pic"],
-        1 => &["wallpaper_transition", "wallpaper_picker", "wallpaper_auto_rotate"],
+        1 => &["wallpaper_transition", "wallpaper_picker", "wallpaper_auto_rotate", "wallpaper_daylight", "daylight_shell"],
         2 => &["notch_enabled", "notch_visibility", "notch_position", "notch_layout", "low_battery_always_show", "low_battery_threshold", "show_battery", "show_network", "show_clock", "show_cpu", "show_ram", "show_music", "notch_size", "notch_shape", "notch_left", "notch_right", "clock_style", "clock_date", "notch_scroll", "live_song", "live_charge", "cc_items", "hover_expand", "file_shelf", "notifications", "notif_panel_open", "notif_quiet"],
-        3 => &["dock_enabled", "hide_taskbar", "dock_position", "reveal_mode", "smart_dodge_dwell_ms", "hide_delay_ms", "win_summon_timeout_secs", "smart_dodge_idle_hide", "generic_icons", "icon_style", "icon_size", "magnification", "magnified_size", "show_indicators", "show_trash", "show_running", "pinned"],
+        3 => &["dock_enabled", "hide_taskbar", "dock_position", "reveal_mode", "smart_dodge_dwell_ms", "hide_delay_ms", "win_summon_timeout_secs", "smart_dodge_idle_hide", "generic_icons", "icon_style", "icon_size", "magnification", "magnified_size", "show_indicators", "show_trash", "show_running", "dock_previews", "dock_badges", "pinned"],
         4 => &["initial_count", "remember_focus", "wrap_around", "show_badge", "transition", "overview_style", "dock_all_desktops", "dock_bring", "app_animation", "shortcut_instant_switch", "mission_all_desktops"],
         5 => &["smart_snap", "snap_layout_mode", "snap_down_action", "snap_center_size", "snap_gap_px", "fullscreen_padding", "padding_top_px", "padding_bottom_px", "padding_left_px", "padding_right_px", "focus_border", "alt_drag", "default_placement"],
         6 => &["touchpad_enabled", "three_finger_horizontal", "four_finger_horizontal", "natural_desktop_swipe", "vertical_mission_control", "auto_takeover_windows_gestures", "three_finger_down", "four_finger_down"],
@@ -614,6 +614,8 @@ fn transition_row(ui: &mut Ui, cfg: &mut Config) {
 }
 fn rotate_row(ui: &mut Ui, cfg: &mut Config) {
     row(ui, (ORANGE, ic::CLOCK), tr("Ganti Otomatis", "Change by itself"), "", "", |ui| segmented(ui, &mut cfg.wallpaper_auto_rotate, &[("off", tr("Mati", "Off")), ("15m", tr("15 menit", "15 min")), ("1h", tr("1 jam", "1 hour")), ("workspace", tr("Pindah desktop", "Per desktop"))]));
+    row(ui, (ORANGE, ic::SUN), tr("Pemandangan Ikut Jam Asli", "Landscapes follow the hour"), tr("14 pemandangan buatan LaneKit berubah pelan dari pagi sampai malam", "The 14 landscapes LaneKit paints change slowly from morning to night"), tr("Letak matahari dihitung dari jam, negara di Windows, dan zona waktumu. Tidak ada yang ditanya ke internet dan lokasimu tidak dibaca. Wallpaper foto dan lukisan tidak diubah.", "The sun is worked out from the clock, the country set in Windows and your time zone. Nothing is asked from the internet and your location is never read. Photos and paintings stay as they are."), |ui| { toggle(ui, &mut cfg.wallpaper_daylight); });
+    row(ui, (INDIGO, ic::MOON), tr("Cahaya di Dock & Notch", "Light on the Dock & Notch"), tr("Tepinya kena cahaya jam ini. Di Notch cahaya itu senar yang bergetar", "Their edges catch the light of the hour. On the Notch it is a string that moves"), tr("Titik terang di tepi Notch menunjukkan sudah sejauh mana hari berjalan. Saat volume diubah, titik itu jadi penunjuk volume.", "The bright spot on the edge of the Notch tells how far the day has gone. While you change the volume it shows the volume."), |ui| { toggle(ui, &mut cfg.daylight_shell); });
 }
 fn notch_rows(ui: &mut Ui, cfg: &mut Config) {
     row(ui, (GREEN, ic::RESIZE), tr("Gaya Bar", "Bar style"), "", "", |ui| segmented(ui, &mut cfg.notch_layout, &[("compact_notch", tr("Notch Saja", "Notch only")), ("full_width_bar", tr("Bar Penuh", "Full width"))]));
@@ -938,6 +940,9 @@ fn picture_list(ctx: &egui::Context, ui: &mut Ui, p: &mut crate::pic::Pic, searc
     // what everybody has, the desktop's own, the one that was picked, and the wallpaper folder
     let mut all: Vec<(crate::pic::Pic, String, String)> = crate::pic::BUILT_IN.iter().enumerate().map(|(i, b)| (crate::pic::Pic::default().with(i), b.1.to_string(), format!("{}\n{}", b.1, wallpaper::ART_CREDIT))).collect();
     let own = |f: String| crate::pic::Pic { file: f, ..Default::default() };
+    if !search {
+        all.insert(0, (crate::pic::Pic::notch(), tr("Jam Ini", "This Hour").into(), tr("Digambar LaneKit. Cahayanya ikut matahari dan bulan di jam ini", "Painted by LaneKit. Its light follows the sun and the moon of this hour").into()));
+    }
     if wallpaper::file_now().is_some() {
         all.push((own(crate::pic::DESKTOP.into()), "Wallpaper".into(), tr("Selalu sama dengan wallpaper yang sedang dipakai", "Always the same as the wallpaper on the desktop").into()));
     }
@@ -959,7 +964,7 @@ fn picture_list(ctx: &egui::Context, ui: &mut Ui, p: &mut crate::pic::Pic, searc
     let tile = |i: usize, one: &crate::pic::Pic, name: &str, tip: &str| -> bool {
         let q = spot(i);
         let res = ui.interact(q.expand2(vec2(2.0, 8.0)), Id::new(("pic", i)), Sense::click());
-        let t = one.path().and_then(|f| wallpaper::thumb(ctx, &wallpaper::Item::File(f), 320));
+        let t = if one.file == crate::pic::HOUR { wallpaper::thumb(ctx, &wallpaper::Item::Anime(crate::pic::HOUR_SCENE), 320) } else { one.path().and_then(|f| wallpaper::thumb(ctx, &wallpaper::Item::File(f), 320)) };
         match t {
             Some(t) => theme::image(ui.painter(), q, t.id(), 9.0, Color32::WHITE, crate::pic::part(t.size_vec2(), q, q.size(), one, pos2(0.5, 0.45))),
             None => { ui.painter().rect_filled(q, 9.0, c.raised); }
@@ -1258,6 +1263,8 @@ fn dock_page(ctx: &egui::Context, ui: &mut Ui, st: &mut St, cfg: &mut Config) {
         row(ui, (BLUE, ic::APPS), tr("Ikon Seragam untuk Files, Browser & Terminal", "Matching icons for Files, Browser & Terminal"), "", "", |ui| { toggle(ui, &mut cfg.generic_icons); });
         row(ui, (PURPLE, ic::PALETTE), tr("Gaya Ikon LaneKit", "LaneKit icon style"), tr("Untuk ikon yang digambar LaneKit sendiri", "For the icons LaneKit draws itself"), "", |ui| segmented(ui, &mut cfg.icon_style, &[("solid", tr("Padat", "Solid")), ("glass", tr("Kaca", "Glass")), ("flat", tr("Datar", "Flat"))]));
         row(ui, (SLATE, ic::DELETE), tr("Tempat Sampah di Dock", "Recycle Bin in the Dock"), "", "", |ui| { toggle(ui, &mut cfg.show_trash); });
+        row(ui, (PURPLE, ic::WINDOW), tr("Gambar Jendela di Atas Ikon", "Window previews"), tr("Arahkan mouse ke ikon untuk melihat, membuka, atau menutup jendelanya", "Rest the pointer on an icon to see its windows, go to one, or close it"), tr("Gambarnya hidup: video di dalamnya tetap berjalan. Klik tengah pada gambar juga menutup jendela.", "The pictures are live: a video in them keeps playing. A middle click on one closes its window."), |ui| { toggle(ui, &mut cfg.dock_previews); });
+        row(ui, (PINK, ic::BELL), tr("Angka Notifikasi di Ikon", "Notification count on icons"), tr("Hilang setelah app-nya kamu buka", "Gone once you have opened the app"), tr("Dihitung dari daftar notifikasi Windows. App yang tidak mengirim notifikasi ke Windows tidak punya angka.", "Counted from the list of notifications in Windows. An app that sends none there has no number."), |ui| { toggle(ui, &mut cfg.dock_badges); });
         row(ui, (GREEN, ic::ARROW_UP), tr("Panah Aplikasi Latar", "Arrow for background apps"), tr("Membuka daftar semua yang sedang berjalan, termasuk yang tanpa jendela", "Opens a list of everything that runs, also without a window"), "", |ui| { toggle(ui, &mut cfg.show_running); });
     });
     heading(ui, tr("Ukuran ikon & pembesaran", "Icon size & magnification"));

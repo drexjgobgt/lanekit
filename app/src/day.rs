@@ -16,11 +16,24 @@ pub struct Place {
 }
 /// Countries wider than their time zone: there the zone says more than the middle of the country.
 const WIDE: [&str; 11] = ["US", "CA", "RU", "BR", "AU", "ID", "KZ", "MN", "MX", "CD", "GL"];
-fn place_of(country: Option<(&str, f32, f32)>, offset_h: f32) -> Place {
+/// How far north the people of a time zone live. Asked when the country set in Windows says too
+/// little: it is very wide, or it lies elsewhere, because many PCs are set to the United States.
+const ZONES: [(&str, f32); 35] = [
+    ("Hawaiian", 21.0), ("Alaskan", 61.0), ("Pacific SA", -33.0), ("Pacific", 37.0), ("US Mountain", 33.0), ("Mountain", 40.0), ("Central America", 14.0), ("Central Standard", 36.0), ("Eastern Standard", 40.0),
+    ("SA Pacific", 2.0), ("Atlantic", 45.0), ("SA Western", 5.0), ("Argentina", -34.0), ("E. South America", -22.0), ("GMT", 52.0), ("W. Europe", 50.0), ("Romance", 45.0), ("W. Central Africa", 6.0),
+    ("Egypt", 30.0), ("South Africa", -28.0), ("Israel", 32.0), ("Turkey", 40.0), ("Arab", 24.0), ("E. Africa", -1.0), ("Russian", 56.0), ("Iran", 34.0), ("Pakistan", 30.0), ("India", 22.0), ("Bangladesh", 24.0),
+    ("SE Asia", 1.0), ("Singapore", 3.0), ("China", 32.0), ("Tokyo", 35.5), ("Korea", 37.0), ("AUS Eastern", -34.0),
+];
+/// `offset_h` is the time zone without summer time, `name` what Windows calls it.
+fn place_of(country: Option<(&str, f32, f32)>, offset_h: f32, name: &str) -> Place {
     let zone = offset_h * 15.0;
+    let people = ZONES.iter().find(|z| name.starts_with(z.0)).map(|z| z.1);
     match country {
+        // this far from its own time lies no country but the widest
+        Some((iso, lat, lon)) if ((lon - zone + 540.0).rem_euclid(360.0) - 180.0).abs() > 40.0 => Place { lat: people.unwrap_or(if iso == "RU" { lat } else { 30.0 }), lon: zone },
+        Some((iso, lat, _)) if ["US", "CA", "RU", "AU", "BR"].contains(&iso) => Place { lat: people.unwrap_or(lat), lon: zone },
         Some((iso, lat, lon)) => Place { lat, lon: if WIDE.contains(&iso) { zone } else { lon } },
-        None => Place { lat: 30.0, lon: zone },
+        None => Place { lat: people.unwrap_or(30.0), lon: zone },
     }
 }
 
@@ -97,7 +110,8 @@ fn place() -> Place {
         Some((o, p)) if o == off => p,
         _ => {
             let c = crate::platform::country();
-            let p = place_of(c.as_ref().map(|c| (c.0.as_str(), c.1, c.2)), off as f32 / 3600.0);
+            let (name, zone) = crate::platform::time_zone();
+            let p = place_of(c.as_ref().map(|c| (c.0.as_str(), c.1, c.2)), zone, &name);
             *g = Some((off, p));
             p
         }
@@ -219,9 +233,14 @@ mod tests {
 
     #[test]
     fn wide_countries_use_their_zone() {
-        assert_eq!(place_of(Some(("ID", -5.0, 120.0)), 7.0).lon, 105.0);
-        assert_eq!(place_of(Some(("ES", 40.0, -4.0)), 1.0).lon, -4.0);
-        assert_eq!(place_of(None, -5.0).lon, -75.0);
+        let at = |c, z, n| { let p = place_of(c, z, n); (p.lat, p.lon) };
+        assert_eq!(at(Some(("ID", -5.0, 120.0)), 7.0, "SE Asia Standard Time"), (-5.0, 105.0));
+        assert_eq!(at(Some(("ES", 40.0, -4.0)), 1.0, "Romance Standard Time"), (40.0, -4.0));
+        assert_eq!(at(None, -5.0, "?"), (30.0, -75.0));
+        // set to the United States, used in Jakarta
+        assert_eq!(at(Some(("US", 39.0, -98.0)), 7.0, "SE Asia Standard Time"), (1.0, 105.0));
+        assert_eq!(at(Some(("US", 39.0, -98.0)), -10.0, "Hawaiian Standard Time"), (21.0, -150.0));
+        assert_eq!(at(Some(("CL", -30.0, -71.0)), -4.0, "Pacific SA Standard Time"), (-30.0, -71.0));
     }
 
     #[test]

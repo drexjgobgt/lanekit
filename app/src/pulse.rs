@@ -174,10 +174,11 @@ fn write_state(path: &str) {
     let r = |r: Rect| serde_json::json!([r.l, r.t, r.r, r.b]);
     let icons: Vec<_> = icons.iter().map(|i| r(i.1)).collect();
     let ask = crate::apps::asking();
+    let (peek, badges) = (crate::dock::PEEKS.lock().unwrap().iter().map(|x| serde_json::json!([x.0, x.1.l, x.1.t, x.1.r, x.1.b])).collect::<Vec<_>>(), crate::badge::all());
     let j = serde_json::json!({
         "desktop": desk.0 + 1, "count": desk.1,
         "overlay": s.ov.map(|o| format!("{o:?}")), "placed": placed,
-        "dock": {"show": s.dock.show, "rest": r(s.dock.rest), "live": r(s.dock.live), "hover": s.dock.hover, "icons": icons},
+        "dock": {"show": s.dock.show, "rest": r(s.dock.rest), "live": r(s.dock.live), "hover": s.dock.hover, "icons": icons, "peek": peek, "badges": badges},
         "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "cc": cc, "page": page, "edit": edit, "hud": s.hud.as_ref().map(|h| format!("{:?}", h.0).split(['(', ' ']).next().unwrap_or("").to_string()), "timer": s.timer.map(|t| t.0.saturating_duration_since(Instant::now()).as_secs()), "awake": s.awake, "mic": s.mic, "notes_page": s.notes_page}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
         "settings": s.settings_open, "clips": s.clips.len(), "apps": s.apps.len(), "stats": format!("{:?}", s.stats),
         "windows": s.wins.iter().map(|w| serde_json::json!({"hwnd": w.hwnd, "title": w.title, "desktop": w.desktop + 1, "minimized": w.minimized, "frame": r(w.frame)})).collect::<Vec<_>>(),
@@ -296,6 +297,9 @@ fn status() {
                 notes();
             }
         }
+        if crate::badge::update() {
+            repaint(crate::DOCK_ID);
+        }
         let ask = {
             let s = shared::get();
             s.cfg.dock_enabled && s.cfg.show_trash && (n < 2 || s.dock.show && n % 15 == 0)
@@ -353,6 +357,7 @@ fn daylight() {
     };
     if !busy && !fx::playing() {
         crate::wallpaper::relight();
+        crate::pic::relight(if shared::get().stats.battery.is_some_and(|b| !b.1) { 600 } else { 180 });
     }
 }
 

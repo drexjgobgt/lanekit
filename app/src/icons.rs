@@ -199,6 +199,11 @@ fn today() -> u32 {
 fn sum(b: &[u8]) -> u64 {
     b.iter().fold(0xcbf2_9ce4_8422_2325, |h, c| (h ^ *c as u64).wrapping_mul(0x0100_0000_01b3))
 }
+/// The program behind an entry of the apps folder; none for a Store app.
+pub fn program_of(key: &str) -> Option<String> {
+    com();
+    property(key, "System.Link.TargetParsingPath").filter(|f| !f.is_empty())
+}
 /// Changes when the app does: where its file is, how large and how old. The folder of a
 /// Store app has the version in its name.
 fn stamp(key: &str) -> u64 {

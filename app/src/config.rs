@@ -115,6 +115,8 @@ config! {
     magnified_size: u32 = 64;
     show_indicators: bool = true;
     show_trash: bool = true;
+    dock_previews: bool = true;                     // the windows of an app above its icon
+    dock_badges: bool = true;                       // how many notifications an app has
     show_running: bool = true;                      // the arrow with everything that runs
     pinned: Vec<PinnedApp> = vec![pin("Files", "@files"), pin("Browser", "@browser"), pin("Terminal", "@terminal")];
 
@@ -208,7 +210,13 @@ impl Config {
     }
 
     pub fn load() -> Self {
-        std::fs::read_to_string(Self::dir().join("config.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| {
+        std::fs::read_to_string(Self::dir().join("config.json")).ok().and_then(|s| serde_json::from_str::<Self>(&s).ok()).map(|mut c| {
+            // the picture nobody chose becomes the new one that nobody chose
+            if c.notch_pic == (crate::pic::Pic { layout: "cover".into(), ..Default::default() }).with(0) {
+                c.notch_pic = crate::pic::Pic::notch();
+            }
+            c
+        }).unwrap_or_else(|| {
             // the first start speaks the language of Windows
             Self { language: if crate::platform::speaks_indonesian() { "id" } else { "en" }.into(), ..Self::default() }
         })

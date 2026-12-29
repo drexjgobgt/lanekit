@@ -315,6 +315,10 @@ struct Anim {
     dot: Spring,
     vol: Spring,
     lift: Spring,
+    /// the edge of light, and what it has answered already
+    cord: crate::glow::Cord,
+    said: Option<std::time::Instant>,
+    was: [bool; 2],
     last: f64,
     pass: Option<bool>,
 }
@@ -334,6 +338,14 @@ pub fn when(cfg: &Config) -> (String, String) {
     };
     (day, time)
 }
+/// An hour like 18.15 (as a number), written the way the user likes.
+pub fn hour(cfg: &Config, h: f32) -> String {
+    let m = (h.rem_euclid(24.0) * 60.0).round() as u32 % 1440;
+    let en = tr("a", "b") == "b";
+    let half = match cfg.clock_style.as_str() { "24" => false, "12" => true, _ => en };
+    let (h, m) = (m / 60, m % 60);
+    if half { format!("{}:{m:02} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" }) } else { format!("{h:02}{}{m:02}", if en { ':' } else { '.' }) }
+}
 fn clock(cfg: &Config) -> String {
     let (d, t) = when(cfg);
     if cfg.clock_date { format!("{d}  {t}") } else { t }
@@ -351,9 +363,9 @@ fn size_of(pa: &Painter, h: &Hud) -> Vec2 {
     }
 }
 
-/// Draw a message inside `r`.
+/// Draw a message inside `r`. When the edge of light shows the level (`lit`), it needs no bar.
 #[allow(clippy::too_many_arguments)]
-fn message(ctx: &egui::Context, pa: &Painter, r: Rect, h: &Hud, dot: f32, vol: f32, st: &Stats, media: Option<&Media>, art: Option<egui::TextureId>) {
+fn message(ctx: &egui::Context, pa: &Painter, r: Rect, h: &Hud, dot: f32, vol: f32, st: &Stats, media: Option<&Media>, art: Option<egui::TextureId>, lit: bool) {
     let c = pal();
     let (y, cx) = (r.center().y, r.center().x);
     match h {
@@ -371,6 +383,11 @@ fn message(ctx: &egui::Context, pa: &Painter, r: Rect, h: &Hud, dot: f32, vol: f
         }
         Hud::Volume(v, m) => {
             theme::icon(pa, pos2(r.left() + 24.0, y), if *m || *v == 0 { ic::MUTE } else { ic::VOLUME }, 14.0, c.text);
+            if lit {
+                pa.text(pos2(r.left() + 42.0, y), Align2::LEFT_CENTER, if *m { tr("Bisu", "Muted") } else { "Volume" }, semi(12.0), c.text);
+                pa.text(pos2(r.right() - 18.0, y), Align2::RIGHT_CENTER, format!("{v}%"), semi(12.0), c.text);
+                return;
+            }
             let b = Rect::from_min_max(pos2(r.left() + 42.0, y - 3.0), pos2(r.right() - 54.0, y + 3.0));
             pa.rect_filled(b, 3.0, alpha(c.text, 0.2));
             pa.rect_filled(Rect::from_min_size(b.min, vec2(b.width() * vol.clamp(0.0, 1.0), 6.0)), 3.0, if *m { c.off } else { c.text });
@@ -407,12 +424,12 @@ fn message(ctx: &egui::Context, pa: &Painter, r: Rect, h: &Hud, dot: f32, vol: f
 }
 
 pub fn paint(ctx: &egui::Context, demo: bool) {
-    let (cfg, st, media, hud, show, hover, panel, desk, bt, low, shelf, side, timer, unseen) = {
+    let (cfg, st, media, hud, since, show, hover, panel, desk, bt, low, shelf, side, timer, unseen) = {
         let s = shared::get();
         if !demo {
             crate::hotkeys::watch_panel(s.panel); // a button in the panel may have closed it
         }
-        (s.cfg.clone(), s.stats.clone(), s.media.clone(), s.hud.clone().map(|h| h.0), s.notch.show, s.notch.hover, s.panel, s.desktops, s.radios.bluetooth == Some(true), s.low_battery(), s.shelf.clone(), s.notes_page && s.cfg.notifications, s.timer, s.unseen)
+        (s.cfg.clone(), s.stats.clone(), s.media.clone(), s.hud.clone().map(|h| h.0), s.hud.as_ref().map(|h| h.1), s.notch.show, s.notch.hover, s.panel, s.desktops, s.radios.bluetooth == Some(true), s.low_battery(), s.shelf.clone(), s.notes_page && s.cfg.notifications, s.timer, s.unseen)
     };
     let art = cover(ctx, media.as_ref());
     let mut g = AN.lock().unwrap();
@@ -474,6 +491,40 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
         }
         moving |= !s.still(goal);
     }
+    // ---- the edge of light answers what happens
+    let lit = cfg.daylight_shell;
+    let here = p::cursor_pos().0 as f32 / ctx.pixels_per_point() - ctx.input(|i| i.viewport().inner_rect).map_or(0.0, |r| r.left()) - scr.left();
+    if since != an.said && !demo {
+        an.said = since;
+        if let (Some(h), true, true) = (&hud, lit, !panel) {
+            let (p, amp) = match h {
+                Hud::Note(_) => (0.09, 7.0),
+                Hud::Volume(..) => (vol, 1.8),
+                Hud::Desktop(..) => (0.5, 2.0),
+                Hud::Song => (0.12, 5.0),
+                Hud::Charge(v, _) => (*v as f32 / 100.0, 5.0),
+                Hud::Badge(_) => (0.5, 3.0),
+            };
+            an.cord.pluck(now, p, amp);
+        }
+    }
+    let was = std::mem::replace(&mut an.was, [panel, lift]);
+    if was != an.was && lit && !demo {
+        if was[0] != panel {
+            an.cord.pluck(now, 0.5, if panel { 5.0 } else { -6.0 });
+        } else if lift && !panel {
+            // the pointer touches the string where it comes in
+            an.cord.pluck(now, 0.5 + (here - scr.width() / 2.0) / (an.w.x * 100.0).max(1.0), 1.6);
+        }
+    }
+    let sings = lit && song && !panel && !demo && motion::small() && (hover && !talk || matches!(hud, Some(Hud::Song)));
+    let loud = if sings { crate::sound::level() } else { 0.0 };
+    // up at once, down softly, like the string it moves
+    an.cord.loud = if loud > an.cord.loud { an.cord.loud + (loud - an.cord.loud) * 0.6 } else { (an.cord.loud - dt * 4.5).max(loud) };
+    if demo && matches!(hud, Some(Hud::Song)) {
+        an.cord.loud = 0.9;
+    }
+    let waves = an.cord.moves(now);
     if o < 0.01 {
         an.tall = Spring::at(tall / 100.0);
     }
@@ -528,10 +579,17 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
                 }
                 pa.rect_filled(r, corners, alpha(c.shell, if cfg.notch_backdrop == "frosted" { 0.62 } else { 0.42 }));
                 pa.rect_stroke(r, corners, Stroke::new(1.0_f32, alpha(c.text, 0.10)), egui::StrokeKind::Inside);
-            } else if island {
-                pa.rect_filled(r, corners, c.shell);
             } else {
-                capsule(&pa, r, radius, c.shell);
+                let plain = |pa: &Painter| if island { pa.rect_filled(r, corners, c.shell); } else { capsule(pa, r, radius, c.shell) };
+                if lit && waves && r.width() > 4.0 * radius {
+                    // the corners stay, the part between them follows the string
+                    for (a, b) in [(scr.left(), r.left() + radius + 1.0), (r.right() - radius - 1.0, scr.right())] {
+                        plain(&pa.with_clip_rect(Rect::from_x_y_ranges(a..=b, scr.y_range())));
+                    }
+                    crate::glow::body(&pa, r, radius, c.shell, &an.cord, now);
+                } else {
+                    plain(&pa);
+                }
             }
         };
         if full && o < 0.999 {
@@ -547,6 +605,17 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
                 if flip { (round.ne, round.se) = (0, 0) } else { (round.nw, round.sw) = (0, 0) }
             }
             crate::pic::notch(&pa, s, &cfg.notch_pic, main, body, control::head(&cfg), round, o, s.there(ctx), 1.0);
+            // the view of this hour says when the sun goes, or comes back
+            if let (true, Some((up, down))) = (cfg.notch_pic.file == crate::pic::HOUR && cfg.notch_pic.layout == "cover", crate::day::now().1) {
+                let (sun, h) = (crate::day::now().0, |h: f32| crate::notch::hour(&cfg, h));
+                let t = if sun.up() { format!("{} {}", tr("Terbenam", "Sunset"), h(down)) } else { format!("{} {}", tr("Terbit", "Sunrise"), h(up)) };
+                let mut p = pa.with_clip_rect(r);
+                p.set_opacity(lines(o, away));
+                let g = p.layout_no_wrap(t, semi(11.0), c.text);
+                let q = Rect::from_min_size(pos2(body.left() + 15.0, main.top() + control::head(&cfg) - 28.0), g.size() + vec2(18.0, 8.0));
+                p.rect_filled(q, 10.0, alpha(c.shell, 0.72));
+                p.galley(q.min + vec2(9.0, 4.0), g, c.text);
+            }
         }
         let line = if full { Rect::from_min_size(pos2(scr.left() + 6.0, scr.top() - up), vec2(scr.width() - 12.0, H)) } else { Rect::from_min_size(main.min, vec2(main.width(), bh)) };
         // the bar's own content makes way for a message, and both for the panel
@@ -603,9 +672,28 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
         if let (Some(m), true) = (&an.msg, said > 0.0) {
             let size = size_of(&pa, m);
             let q = Rect::from_center_size(pos2(main.center().x, main.top() + bh / 2.0), size);
-            message(ctx, &faded(said), q.translate(vec2(0.0, (an.hud.x - 1.0) * push)), m, an.dot.x, an.vol.x, &st, media.as_ref(), art);
+            message(ctx, &faded(said), q.translate(vec2(0.0, (an.hud.x - 1.0) * push)), m, an.dot.x, an.vol.x, &st, media.as_ref(), art, lit);
         }
-        if low && o < 0.05 {
+        if lit {
+            let q = if full && o < 0.5 && an.hud.x < 0.5 { line.expand2(vec2(6.0, 0.0)) } else { r };
+            let mut lie = crate::glow::Lie::of(crate::day::rim());
+            // a level is shown by the same light: the sun goes to it and back
+            let level = match &an.msg { Some(Hud::Volume(..)) => Some((an.vol.x, None)), Some(Hud::Charge(v, on)) => Some((*v as f32 / 100.0, Some(if *on { theme::GREEN } else { theme::ORANGE }))), _ => None };
+            if let Some((v, tint)) = level.filter(|_| an.hud.x > 0.0) {
+                lie.at += (v.clamp(0.03, 0.97) - lie.at) * an.hud.x;
+                lie.level = an.hud.x;
+                if let Some(t) = tint { lie.rim.c = mix(lie.rim.c, t, an.hud.x) }
+            }
+            if low {
+                lie.rim.c = mix(lie.rim.c, theme::RED, 1.0 - o);
+                lie.rim.a += (1.0 - lie.rim.a) * (1.0 - o);
+            }
+            if full && o < 0.5 { lie.a = 0.8 }
+            // only the solid surface moves with the string
+            let still = Default::default();
+            crate::glow::below(&pa, q, if full && o < 0.5 && an.hud.x < 0.5 { 0.0 } else { radius }, lie, if cfg.notch_backdrop == "solid" { &an.cord } else { &still }, now);
+        }
+        if low && o < 0.05 && !lit {
             pa.rect_filled(Rect::from_min_size(line.left_bottom() + vec2(12.0, -2.0), vec2(line.width() - 24.0, 2.0)), 1.0, theme::RED);
         }
         if o > 0.0 {
@@ -708,7 +796,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
     if hwnd != 0 && !pass && hover && ctx.input(|i| i.pointer.latest_pos()).is_none() && p::tell_pointer(hwnd) {
         ctx.request_repaint_after(Duration::from_millis(16));
     }
-    if !an.shown.still(goals[0]) || !an.open.still(goals[1]) || panel && !demo && !an.away.still(0.0) || !an.side.still(goals[2]) || moving {
+    if !an.shown.still(goals[0]) || !an.open.still(goals[1]) || panel && !demo && !an.away.still(0.0) || !an.side.still(goals[2]) || moving || lit && waves || sings {
         ctx.request_repaint();
     } else if !show {
     } else if song && (panel || hover) || matches!(hud, Some(Hud::Song)) {

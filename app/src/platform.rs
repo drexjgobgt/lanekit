@@ -425,6 +425,9 @@ mod imp {
         unsafe { InternetGetConnectedState(&mut flags, 0) != 0 }
     }
 
+    pub fn browser() -> String {
+        default_browser_exe().unwrap_or_else(|| "msedge.exe".into())
+    }
     fn default_browser_exe() -> Option<String> {
         let mut buf = [0u16; 520];
         let mut len = buf.len() as u32;
@@ -1236,6 +1239,58 @@ pub fn set_desktop_wallpaper(path: &str) -> bool {
     unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, w.as_ptr() as *mut _, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != 0 }
 }
 
+/// Let Windows draw the live picture of window `src` into our window `into`.
+#[cfg(windows)]
+pub fn thumbnail(into: isize, src: isize) -> Option<isize> {
+    let mut id = 0;
+    (into != 0 && unsafe { windows_sys::Win32::Graphics::Dwm::DwmRegisterThumbnail(into as _, src as _, &mut id) } >= 0).then_some(id)
+}
+/// Where it is, in pixels of our window, and how strong. It keeps the shape of the window.
+#[cfg(windows)]
+pub fn thumbnail_at(id: isize, r: Rect, strong: u8) {
+    use windows_sys::Win32::Graphics::Dwm::*;
+    let p = DWM_THUMBNAIL_PROPERTIES { dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY, rcDestination: windows_sys::Win32::Foundation::RECT { left: r.l, top: r.t, right: r.r, bottom: r.b }, rcSource: unsafe { std::mem::zeroed() }, opacity: strong, fVisible: 1, fSourceClientAreaOnly: 0 };
+    unsafe { DwmUpdateThumbnailProperties(id, &p) };
+}
+#[cfg(windows)]
+pub fn thumbnail_end(id: isize) {
+    unsafe { windows_sys::Win32::Graphics::Dwm::DwmUnregisterThumbnail(id) };
+}
+
+/// Open files with a Store app. False when it does not take them.
+#[cfg(windows)]
+pub fn app_takes(id: &str, files: &[std::path::PathBuf]) -> bool {
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    use windows::Win32::UI::Shell::*;
+    crate::icons::com();
+    unsafe {
+        let l: Vec<_> = files.iter().map(|f| ILCreateFromPathW(&HSTRING::from(f.as_os_str()))).filter(|p| !p.is_null()).collect();
+        let raw: Vec<*const _> = l.iter().map(|p| *p as *const _).collect();
+        let done = (|| {
+            let a = SHCreateShellItemArrayFromIDLists(&raw)?;
+            let m: IApplicationActivationManager = CoCreateInstance(&ApplicationActivationManager, None, CLSCTX_ALL)?;
+            m.ActivateForFile(&HSTRING::from(id), &a, &HSTRING::from("open"))
+        })();
+        l.iter().for_each(|p| ILFree(Some(*p)));
+        done.is_ok()
+    }
+}
+/// Into the Recycle Bin, from where they can come back. Windows asks when it cannot keep one.
+#[cfg(windows)]
+pub fn recycle(files: &[std::path::PathBuf]) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::*;
+    let from: Vec<u16> = files.iter().flat_map(|f| f.as_os_str().encode_wide().chain([0])).chain([0]).collect();
+    unsafe {
+        let mut o: SHFILEOPSTRUCTW = std::mem::zeroed();
+        o.wFunc = FO_DELETE;
+        o.pFrom = from.as_ptr();
+        o.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING) as u16;
+        SHFileOperationW(&mut o) == 0
+    }
+}
+
 /// Launch a token, program, folder, address or app id, with arguments.
 pub fn launch_with(target: &str, args: &str) -> bool {
     match target {
@@ -1434,6 +1489,16 @@ mod running {
                 (GetGeoInfoEx(name.as_ptr(), kind, b.as_mut_ptr(), 32) > 0).then(|| text(&b))?.trim().replace(',', ".").parse().ok()
             };
             Some((text(&name), ask(2)?, ask(3)?))
+        }
+    }
+
+    /// The time zone: its name in Windows, and its hours east of Greenwich without summer time.
+    pub fn time_zone() -> (String, f32) {
+        use windows_sys::Win32::System::Time::*;
+        unsafe {
+            let mut z: DYNAMIC_TIME_ZONE_INFORMATION = std::mem::zeroed();
+            GetDynamicTimeZoneInformation(&mut z);
+            (text(&z.TimeZoneKeyName), (z.Bias + z.StandardBias) as f32 / -60.0)
         }
     }
 

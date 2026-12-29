@@ -3,15 +3,18 @@
 
 mod anime;
 mod apps;
+mod badge;
 mod border;
 mod capture;
 mod config;
 mod control;
 mod day;
 mod dock;
+mod drops;
 mod finder;
 mod fx;
 mod glide;
+mod glow;
 mod guard;
 mod hotkeys;
 mod macros;
@@ -21,6 +24,7 @@ mod motion;
 mod native;
 mod notch;
 mod overlay;
+mod peek;
 mod pic;
 mod platform;
 mod pulse;
@@ -182,7 +186,7 @@ impl eframe::App for Host {
                 _ => at(m.l, m.b) - vec2(0.0, s.y),
             };
             dock_at = Some((pos, s));
-            ctx.show_viewport_deferred(vid(DOCK_ID), bare("LaneKit Dock").with_position(pos).with_inner_size(s), |ctx, _| {
+            ctx.show_viewport_deferred(vid(DOCK_ID), bare("LaneKit Dock").with_position(pos).with_inner_size(s).with_drag_and_drop(true), |ctx, _| {
                 alive(ctx);
                 pace(ctx); // first, so the pointer it reads is not a picture old
                 dock::paint(ctx, None);
@@ -302,7 +306,7 @@ impl Host {
                 demo_bg(ctx);
                 dock::paint(ctx, Some(std::env::var("LANEKIT_HOVER").ok().and_then(|v| v.parse().ok()).unwrap_or(3.0)));
             }
-            "notch" | "panel" | "notes" | "sound" | "timer" | "mode" | "off" | "edit" | "song" | "note" | "charge" => {
+            "notch" | "panel" | "notes" | "sound" | "timer" | "mode" | "off" | "edit" | "song" | "note" | "charge" | "volume" => {
                 demo_bg(ctx);
                 notch::paint(ctx, true);
             }
@@ -414,7 +418,7 @@ fn demo(view: &str) {
     for (t, p) in [("npm run build -- --release", true), (tr("Rapat dipindah ke jam 3 sore, ruang yang sama.", "The meeting moved to 3 pm, same room."), false), ("https://example.com/guide", false)] {
         s.clips.push(shared::ClipEntry { item: shared::ClipItem::Text(t.into()), at: "14.05".into(), pinned: p });
     }
-    s.hud = match view { "song" => Some(shared::Hud::Song), "note" => Some(shared::Hud::Note(s.notes[0].clone())), "charge" => Some(shared::Hud::Charge(85, true)), _ => None }.map(|h| (h, std::time::Instant::now()));
+    s.hud = match view { "song" => Some(shared::Hud::Song), "note" => Some(shared::Hud::Note(s.notes[0].clone())), "charge" => Some(shared::Hud::Charge(85, true)), "volume" => Some(shared::Hud::Volume(62, false)), _ => None }.map(|h| (h, std::time::Instant::now()));
     s.ov = match view {
         "mission" => Some(Ov::Mission { grid: false }),
         "missiongrid" => Some(Ov::Mission { grid: true }),
@@ -432,6 +436,11 @@ fn demo(view: &str) {
         }
         _ => None,
     };
+    if view == "dock" {
+        drop(std::mem::replace(&mut s.media, None));
+        badge::demo("C:\\Windows\\System32\\calc.exe", 3);
+        badge::demo("@browser", 12);
+    }
     if view == "switcher" {
         s.sel = 1;
     }
@@ -514,8 +523,8 @@ fn main() -> eframe::Result<()> {
         demo(&view);
         let size = match view.as_str() {
             "" | "settings" => settings::SIZE,
-            "dock" => vec2(1536.0, 170.0),
-            "notch" | "panel" | "notes" | "sound" | "timer" | "mode" | "off" | "edit" | "song" | "note" | "charge" => vec2(1100.0, 780.0),
+            "dock" => vec2(1536.0, dock::window_size(&cfg, vec2(1536.0, 864.0)).y),
+            "notch" | "panel" | "notes" | "sound" | "timer" | "mode" | "off" | "edit" | "song" | "note" | "charge" | "volume" => vec2(1100.0, 780.0),
             _ => vec2(1536.0, 864.0),
         };
         ViewportBuilder::default().with_title("LaneKit check").with_inner_size(size).with_decorations(false).with_transparent(true).with_active(false).with_taskbar(false).with_window_level(WindowLevel::AlwaysOnBottom)

@@ -324,7 +324,7 @@ fn light() -> Option<Sun> {
 /// When the desktop was painted last, and in which light.
 static LIT: Mutex<Option<(std::time::Instant, Sun)>> = Mutex::new(None);
 /// Would anyone see the difference between two moments?
-fn differs(a: Sun, b: Sun) -> bool {
+pub fn differs(a: Sun, b: Sun) -> bool {
     let (x, y) = (crate::day::look(a), crate::day::look(b));
     let gap = |a: Color32, b: Color32| a.r().abs_diff(b.r()).max(a.g().abs_diff(b.g())).max(a.b().abs_diff(b.b()));
     (0..4).any(|k| gap(x.sky[k], y.sky[k]) >= 7 || gap(x.cloud[k], y.cloud[k]) >= 9) || a.up() != b.up() || (a.way - b.way).abs() > 0.035

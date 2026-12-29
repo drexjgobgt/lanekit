@@ -318,10 +318,17 @@ pub fn activate_nth(n: usize) {
     }
 }
 
+/// The items as they are drawn, for whoever counts something for them.
+pub fn seen_items(cfg: &Config, wins: &[Win], cur: usize) -> Vec<Item> {
+    let homes = HOMES.lock().unwrap().clone();
+    items(cfg, wins, cur, &homes)
+}
+
 /// Size of the Dock's window in points.
 pub fn window_size(cfg: &Config, screen: Vec2) -> Vec2 {
-    let depth = cfg.magnified_size.max(cfg.icon_size) as f32 + 2.0 * EDGE + 14.0 + LABEL;
-    if cfg.dock_position == "bottom" { vec2(screen.x, depth) } else { vec2(depth + 180.0, screen.y) }
+    let icons = cfg.magnified_size.max(cfg.icon_size) as f32 + 2.0 * EDGE + 14.0;
+    let (over, beside) = if cfg.dock_previews { (LABEL.max(crate::peek::HIGH + 16.0), crate::peek::WIDE + 16.0) } else { (LABEL, 0.0) };
+    if cfg.dock_position == "bottom" { vec2(screen.x, icons + over) } else { vec2(icons + (LABEL + 180.0_f32).max(beside), screen.y) }
 }
 
 /// An app that was clicked. It hops until it shows itself, and is kept for `LOOK`.
@@ -334,6 +341,9 @@ struct Launch {
     /// when something new came, in seconds after `at`
     seen: Option<f64>,
 }
+
+/// The pictures above an icon, in pixels of the screen, for `--cmd state`.
+pub static PEEKS: Mutex<Vec<(isize, p::Rect)>> = Mutex::new(Vec::new());
 
 #[derive(Clone, Default)]
 struct Anim {
@@ -358,6 +368,9 @@ struct Anim {
     off: Spring,
     /// the seat under the pointer and where its centre has to stay
     hold: Option<(u64, f32)>,
+    peek: crate::peek::Peek,
+    /// how large the number on an icon is, by icon
+    badge: HashMap<String, (usize, Spring)>,
 }
 /// length of the screen, icon size, position, pins, switches that add or remove icons
 type Look = (u32, u32, String, Vec<PinnedApp>, [bool; 3]);
@@ -465,6 +478,8 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     let above = if running { 0.0 } else { max - size };
     let near = demo.is_some() || !under_cover && out > 0.6 && ptr.is_some_and(|q| depth_of(q) < height + EDGE + above) && along.is_some_and(|a| a > start - pad && a < start - pad + base_len);
     let menu_open = an.menu.is_some();
+    // files on their way to an icon
+    let falls = live && ctx.input(|i| !i.raw.hovered_files.is_empty());
     let goal = if near && !menu_open && cfg.magnification { 1.0 } else { 0.0 };
     if live {
         an.mag.go(goal, Feel::Quick, dt);
@@ -495,6 +510,9 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
             return;
         }
         theme::panel(&pa, bar, radius as u8, alpha(c.shell, 0.97), if c.dark { Color32::from_white_alpha(34) } else { c.border });
+        if cfg.daylight_shell {
+            crate::glow::above(&pa, bar, radius, crate::glow::Lie::of(crate::day::rim()));
+        }
         let mut hovered = None;
         for (k, seat) in an.seats.iter_mut().enumerate() {
             let (it, i) = (&seat.item, real.iter().position(|r| *r == k));
@@ -544,6 +562,24 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
                 let active = it.wins.iter().any(|w| w.hwnd == fg);
                 seat.mark = (it.wins.len().min(3), if active { 2.4 } else { 1.9 }, col);
             }
+            // how many notifications wait there
+            let n = if seat.real { crate::badge::of(&it.icon) } else { 0 };
+            if n > 0 || an.badge.contains_key(&it.icon) {
+                let b = an.badge.entry(it.icon.clone()).or_default();
+                if n > 0 { b.0 = n }
+                let goal = (n > 0) as u8 as f32;
+                if live && !jump { b.1.go(goal, Feel::Normal, dt) } else { b.1 = Spring::at(goal) }
+                if !b.1.still(goal) { ctx.request_repaint() }
+                let z = b.1.x.max(0.0) * (s / size).max(0.01);
+                if z > 0.05 {
+                    let g = pa.layout_no_wrap(if b.0 > 99 { "99+".into() } else { b.0.to_string() }, semi(10.0), Color32::WHITE);
+                    let q = Rect::from_center_size(pos2(r.right() - 3.0, r.top() + 4.0), vec2((g.size().x + 9.0).max(16.0), 16.0) * z.min(1.25));
+                    pa.rect_filled(q.expand(1.5), q.height(), c.shell);
+                    pa.rect_filled(q, q.height() / 2.0, theme::RED);
+                    if z > 0.7 { pa.galley(q.center() - g.size() / 2.0, g, Color32::WHITE); }
+                }
+                if n == 0 && b.1.still(0.0) { an.badge.remove(&it.icon); }
+            }
             if cfg.show_indicators && seat.dots.x > 0.0 {
                 let (n, radius, col) = seat.mark;
                 for d in 0..n {
@@ -576,6 +612,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
             }
             if res.clicked() {
                 an.menu = None;
+                an.peek.leave();
                 if running && it.kind != Kind::Tray {
                     close_list();
                 }
@@ -622,9 +659,42 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
                 }
             }
         }
-        // no names over the list of running apps, which lies right there
-        if let Some((i, r)) = hovered.filter(|_| an.menu.is_none() && an.drag.is_none() && !running) {
-            let g = pa.layout_no_wrap(list[i].name.chars().take(46).collect(), semi(12.0), c.text);
+        // egui hears nothing of a pointer that carries files
+        if falls {
+            hovered = under.and_then(|k| Some((real.iter().position(|r| *r == k)?, rect(pos[k] - sizes[k] * 0.45, sizes[k] * 0.9, EDGE + (height - size * 0.9) / 2.0 + 1.0, sizes[k] * 0.9))));
+        }
+        let onto = hovered.filter(|_| falls).and_then(|h| crate::drops::target(&list[h.0]));
+        let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        if live && !files.is_empty() {
+            let to = under.filter(|_| near).and_then(|k| real.iter().position(|r| *r == k)).and_then(|i| crate::drops::target(&list[i]));
+            std::thread::spawn(move || {
+                if !to.is_some_and(|t| crate::drops::open(&t, &files)) {
+                    wm::push_ui(wm::UiEvent::Badge(tr("App itu tidak bisa membuka file ini", "That app cannot open this file").into()));
+                }
+            });
+        }
+        // ---- the windows of the app under the pointer
+        let ready = cfg.dock_previews && !running && !falls && an.menu.is_none() && an.drag.is_none() && out > 0.9 && (live || std::env::var_os("LANEKIT_PEEK").is_some());
+        let over = hovered.filter(|_| ready && (demo.is_some() || !p::key_down(1))).map(|h| (an.seats[real[h.0]].id, list[h.0].wins.as_slice()));
+        if !ready {
+            an.peek.leave();
+        }
+        let seats = &an.seats;
+        let middle = |id: u64| seats.iter().position(|s| s.id == id && s.real).map(|k| (centers[k], seats[k].item.wins.clone()));
+        an.peek.paint(ctx, ui, &cfg, over, middle, bar, (max - size) * 0.9 + 9.0, now, dt, !live);
+        if an.peek.moves() {
+            ctx.request_repaint();
+        }
+        // no names over the list of running apps, which lies right there, nor over the windows
+        if let Some((i, r)) = hovered.filter(|h| an.menu.is_none() && an.drag.is_none() && !running && (!an.peek.shown() || list[h.0].wins.is_empty())) {
+            let say = match &onto {
+                _ if !falls => list[i].name.chars().take(46).collect(),
+                None => list[i].name.clone(),
+                Some(crate::drops::To::Bin) => tr("Buang ke tempat sampah", "Move to the Recycle Bin").to_string(),
+                Some(crate::drops::To::Folder) => tr("Tampilkan di foldernya", "Show in its folder").to_string(),
+                Some(_) => format!("{} {}", tr("Buka dengan", "Open with"), list[i].name.chars().take(34).collect::<String>()),
+            };
+            let g = pa.layout_no_wrap(say, semi(12.0), c.text);
             let s = g.size() + vec2(20.0, 10.0);
             let q = if !side { pos2(r.center().x, r.top() - 10.0 - s.y / 2.0) } else if right { pos2(r.left() - 10.0 - s.x / 2.0, r.center().y) } else { pos2(r.right() + 10.0 + s.x / 2.0, r.center().y) };
             let l = Rect::from_center_size(pos2(q.x.clamp(scr.left() + s.x / 2.0 + 4.0, (scr.right() - s.x / 2.0 - 4.0).max(scr.left() + s.x / 2.0 + 4.0)), q.y), s);
@@ -651,7 +721,11 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     }
     if menu_open || an.menu.is_some() {
         hot = scr;
+    } else if crate::peek::holds(an.peek.zone, ptr) {
+        // only while the pointer is on them: what lies beside belongs to the window below
+        hot = hot.union(an.peek.zone.unwrap_or(hot));
     }
+    *PEEKS.lock().unwrap() = an.peek.cells.iter().map(|x| (x.0, px(x.1))).collect();
     let hover = {
         let mut s = shared::get();
         s.dock.rest = px(rest);
@@ -659,7 +733,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
         s.dock.hover
     };
     // clicks beside the Dock go to whatever is behind it
-    let pass = !(hover || menu_open || an.drag.is_some()) || out < 0.3;
+    let pass = !(hover || menu_open || an.drag.is_some() || falls) || out < 0.3;
     let hwnd = fx::DOCK.load(Ordering::Relaxed);
     if hwnd != 0 && an.pass != Some(pass) {
         an.pass = Some(pass);
@@ -670,7 +744,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     }
     let seats = an.seats.iter().any(|s| !s.p.still((s.real && s.grows) as u8 as f32) || !s.dots.still(s.lit())) || an.hold.is_none() && !an.off.still(0.0);
     let moving = seats || !an.turn.still(turned) || !an.shown.still(up) || !an.mag.still(goal);
-    if moving || an.drag.is_some() {
+    if moving || an.drag.is_some() || falls {
         ctx.request_repaint();
     } else if hover || an.mag.x > 0.0 || menu_open {
         // every frame while the pointer travels, none while it rests; the pulse
@@ -707,6 +781,7 @@ fn menu(ctx: &egui::Context, an: &mut Anim, cfg: &Config, list: &[Item], pos: &[
         an.menu = None;
         return;
     };
+    an.peek.leave();
     let mut rows: Vec<(&str, &str, u8)> = vec![];
     if !it.wins.is_empty() {
         rows.push((ic::CLOSE, tr("Tutup semua jendela", "Close all windows"), 0));

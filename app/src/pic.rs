@@ -25,6 +25,10 @@ pub const BUILT_IN: [(&str, &str, u32, u32); 10] = [
 /// Stands for whatever is on the desktop.
 pub const DESKTOP: &str = "@wallpaper";
 
+/// LaneKit's own view of the poles and the city, painted for this very hour.
+pub const HOUR: &str = "@hour";
+pub const HOUR_SCENE: usize = 1;
+
 /// How one place shows its picture.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -56,7 +60,7 @@ impl Pic {
         Pic::default().with(3)
     }
     pub fn notch() -> Self {
-        Pic { layout: "cover".into(), ..Pic::default() }.with(0)
+        Pic { layout: "cover".into(), file: HOUR.into(), x: 50, y: 62, ..Pic::default() }
     }
     /// The built-in picture `i`, with its face where it can be seen.
     pub fn with(self, i: usize) -> Self {
@@ -69,6 +73,9 @@ impl Pic {
         }
         if BUILT_IN.iter().any(|b| b.0 == self.file) {
             return crate::wallpaper::art_dir().map(|d| d.join("panels").join(format!("{}.jpg", self.file)));
+        }
+        if self.file == HOUR {
+            return Some(PathBuf::from(HOUR));
         }
         if self.file == DESKTOP {
             return crate::wallpaper::file_now();
@@ -107,8 +114,40 @@ fn ends(i: &ColorImage) -> (Color32, Color32) {
     }
     (v[v.len() * 95 / 100], v[v.len() * 5 / 100])
 }
+/// The light the view was painted in last.
+static SEEN: Mutex<Option<(std::time::Instant, crate::day::Sun)>> = Mutex::new(None);
+fn view() -> image::DynamicImage {
+    let sun = crate::day::now().0;
+    *SEEN.lock().unwrap() = Some((std::time::Instant::now(), sun));
+    let i = crate::anime::paint(HOUR_SCENE, 1120, 630, Some(sun));
+    let raw: Vec<u8> = i.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b()]).collect();
+    image::RgbImage::from_raw(i.size[0] as u32, i.size[1] as u32, raw).unwrap_or_default().into()
+}
+/// Paint the view again when the light has changed. Called every second.
+pub fn relight(least: u64) {
+    match *SEEN.lock().unwrap() {
+        Some((at, was)) if at.elapsed().as_secs() >= least && crate::wallpaper::differs(was, crate::day::now().0) => {}
+        _ => return,
+    }
+    let keys: Vec<String> = ALL.lock().unwrap().iter().filter(|e| e.0.starts_with(HOUR) && matches!(e.1, State::Good(_))).map(|e| e.0.clone()).collect();
+    if keys.is_empty() {
+        return;
+    }
+    SEEN.lock().unwrap().as_mut().unwrap().0 = std::time::Instant::now(); // one at a time
+    std::thread::spawn(move || {
+        for k in keys {
+            let blur = k.rsplit('|').next().and_then(|b| b.parse().ok()).unwrap_or(0);
+            let Some(i) = read(std::path::Path::new(HOUR), blur) else { continue };
+            let (l, d) = ends(&i);
+            if let Some((_, State::Good(s))) = ALL.lock().unwrap().iter_mut().find(|e| e.0 == k) {
+                s.tex.set(i, egui::TextureOptions::LINEAR);
+                (s.light, s.dark) = (l, d);
+            }
+        }
+    });
+}
 fn read(p: &std::path::Path, blur: u32) -> Option<ColorImage> {
-    let i = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let i = if p == std::path::Path::new(HOUR) { view() } else { image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.decode().ok()? };
     let (w, h) = (i.width().max(1), i.height().max(1));
     // soft pictures need few points: the graphics card fills in the rest
     let small = 1.0_f32.max(blur as f32 / 4.0);
