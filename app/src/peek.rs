@@ -47,6 +47,10 @@ pub struct Peek {
     held: f64,
     /// a click has sent it away; it comes back once the pointer has left the icon
     sent: Option<u64>,
+    /// the pointer in the picture before
+    last: Option<Pos2>,
+    /// when it last went towards the pictures
+    headed: f64,
     open: Spring,
     at: Spring,
     long: Spring,
@@ -65,6 +69,11 @@ impl Clone for Peek {
     }
 }
 
+/// A step `d` of the pointer goes towards the pictures and not along the Dock.
+fn heads(d: Vec2, dock: &str) -> bool {
+    let (up, along) = match dock { "left" => (d.x, d.y), "right" => (-d.x, d.y), _ => (-d.y, d.x) };
+    up > 0.5 && up > along.abs() * 0.3
+}
 /// The size of a picture with the shape of the window, `k` times the usual.
 fn size(w: &Win, k: f32) -> Vec2 {
     let (a, b) = (w.frame.w().max(1) as f32, w.frame.h().max(1) as f32);
@@ -121,7 +130,16 @@ impl Peek {
             self.sent = None;
         }
         let ready = over.filter(|o| !o.1.is_empty() && self.sent != Some(o.0));
-        if let Some((id, _)) = ready {
+        // on the way to a picture at the side the pointer crosses the icons beside its own
+        if self.last.zip(ptr).is_some_and(|(a, b)| heads(b - a, &cfg.dock_position)) {
+            self.headed = now;
+        }
+        self.last = ptr;
+        // a hand is not even: a picture or two without a step still belong to the way
+        if self.seat.is_some() && over.is_some_and(|o| self.seat != Some(o.0)) && now - self.headed < 0.09 {
+            self.held = now;
+            ctx.request_repaint();
+        } else if let Some((id, _)) = ready {
             let since = self.over.map_or(now, |o| o.1);
             // the first time it waits, then it goes along at once
             if self.seat.is_some() || now - since >= REST || demo {
@@ -292,6 +310,12 @@ mod tests {
         Win { hwnd: h, title: "a".into(), exe: "a.exe".into(), icon: "a".into(), desktop: 0, minimized: false, frame: p::Rect { l: 0, t: 0, r: w, b: t } }
     }
 
+    #[test]
+    fn only_a_way_along_the_dock_changes_the_icon() {
+        for (d, dock, is) in [((9.0, -7.0), "bottom", true), ((9.0, 0.0), "bottom", false), ((9.0, -1.0), "bottom", false), ((0.0, 0.0), "bottom", false), ((2.0, 8.0), "bottom", false), ((7.0, 9.0), "left", true), ((-7.0, 9.0), "left", false), ((-7.0, 9.0), "right", true), ((0.0, 9.0), "right", false)] {
+            assert_eq!(heads(d.into(), dock), is, "{d:?} {dock}");
+        }
+    }
     #[test]
     fn pictures_keep_their_shape_and_all_fit() {
         for n in [1, 2, 5, 9, 16] {
