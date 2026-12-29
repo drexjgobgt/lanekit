@@ -44,9 +44,11 @@ try {
   Check 'the picture is live: it changes colour with the window' ($seen.Count -eq 2)
   Go @(Mid $ps); Check 'the next icon shows its three' (Until { (State).dock.peek.Count -eq 3 } 1500)
   Start-Sleep -Milliseconds 400; [W]::Screen(300, 700, 1300, 380, "$Out\peek.png")
-  $box = Cell $B; $m = [int](($box[1] + $box[3]) / 2), [int](($box[2] + $box[4]) / 2); $i = Mid $ps
+  # the window furthest to the side: on the way there the pointer crosses other icons
+  $i = Mid $ps; $on = if ($Place -eq 'bottom') { 0 } else { 1 }; $far = $A, $B, $C | sort { $q = Cell $_; -[Math]::Abs(($q[1 + $on] + $q[3 + $on]) / 2 - $i[$on]) } | select -First 1
+  $box = Cell $far; $m = [int](($box[1] + $box[3]) / 2), [int](($box[2] + $box[4]) / 2); $i = Mid $ps
   [G]::Act("p:$($i[0]),$($i[1]),$($m[0]),$($m[1]),260"); Start-Sleep -Milliseconds 300; Check 'it stays while the pointer goes over to it' ((State).dock.peek.Count -eq 3)
-  [W]::Click($m[0], $m[1]); Check 'a click goes to that window' (Until { (Fg) -eq $B } 2000); Check 'and the pictures leave' (Until { (State).dock.peek.Count -eq 0 } 1500)
+  [W]::Click($m[0], $m[1]); Check 'a click goes to that window' (Until { (Fg) -eq $far } 2000); Focus $B; Check 'and the pictures leave' (Until { (State).dock.peek.Count -eq 0 } 1500)
   Away; Go @(Mid $ps); [void](Until { (State).dock.peek.Count -eq 3 } 1500); Start-Sleep -Milliseconds 400; $box = Cell $C
   $s = 1.25; $q = ([int]($box[3] - 9 * $s)), ([int]($box[2] + 8.5 * $s)); Go ([int]($q[0] - 30)) ($q[1] + 40); Start-Sleep -Milliseconds 200; Go @q; Start-Sleep -Milliseconds 250; [W]::Screen(300, 700, 1300, 380, "$Out\close.png"); [W]::Click($q[0], $q[1])
   Check 'the cross closes that window' (Until { -not [Dg]::IsWindow($C) -or -not [W]::IsWindowVisible($C) } 2500); Check 'and only that one' ([W]::IsWindowVisible($A) -and [W]::IsWindowVisible($B))
