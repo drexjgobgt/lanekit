@@ -110,7 +110,7 @@ pub fn look(ctx: &egui::Context, key: &str) -> Pic {
                 let mut other = None;
                 loop {
                     let Ok((ctx, key)) = rx.lock().unwrap().recv() else { break };
-                    fetch(&ctx, &key, &mut other);
+                    fetch(&ctx, &key, ask_other(&key, &mut other));
                 }
             }).unwrap();
         }
@@ -185,6 +185,10 @@ fn ask_other(key: &str, other: &mut Option<Asker>) -> Said {
     }
     (vec![], false, 0)
 }
+fn say(key: &str) -> Said {
+    let ((img, sure), stamp) = asking(|| (picture(key), stamp(key)));
+    (img.as_ref().map(pack).unwrap_or_default(), sure, stamp)
+}
 /// Body of `lanekit --ask`: a line in, a picture out, until the shell is gone or silent.
 pub fn asked() {
     use std::io::{BufRead, Write};
@@ -202,8 +206,7 @@ pub fn asked() {
         let (key, hwnd) = (p.next().unwrap_or(""), p.next().and_then(|h| h.parse().ok()).unwrap_or(0));
         *WINDOWS.lock().unwrap() = (hwnd != 0).then(|| HashMap::from([(place(key), hwnd)]));
         crate::shared::get().apps = std::sync::Arc::new(p.map(|t| App { name: String::new(), target: t.into(), kind: "App" }).collect());
-        let ((img, sure), stamp) = asking(|| (picture(key), stamp(key)));
-        let png = img.as_ref().map(pack).unwrap_or_default();
+        let (png, sure, stamp) = say(key);
         let b = [&[sure as u8][..], &stamp.to_le_bytes(), &(png.len() as u32).to_le_bytes(), &png].concat();
         if out.write_all(&b).and_then(|_| out.flush()).is_err() {
             break;
@@ -211,9 +214,8 @@ pub fn asked() {
     }
 }
 
-/// Ask Windows for a picture, keep it, and show it where it is wanted.
-fn fetch(ctx: &egui::Context, key: &str, other: &mut Option<Asker>) {
-    let (png, sure, stamp) = ask_other(key, other);
+/// Keep the answer and show it where it is wanted.
+fn fetch(ctx: &egui::Context, key: &str, (png, sure, stamp): Said) {
     let img = unpack(&png);
     let kept = (!of_a_window(key)).then(|| Kept { stamp, sure, used: today(), png });
     let mut g = CACHE.lock().unwrap();
@@ -793,7 +795,7 @@ mod tests {
         let ms = |t: Instant| t.elapsed().as_secs_f32() * 1000.0;
         let ask = |a: &App| std::thread::scope(|s| s.spawn(|| asking(|| stamp(&a.target))).join().unwrap());
         let t = Instant::now();
-        std::thread::scope(|s| { s.spawn(|| apps.iter().for_each(|a| fetch(&ctx, &a.target))); });
+        std::thread::scope(|s| { s.spawn(|| apps.iter().for_each(|a| fetch(&ctx, &a.target, say(&a.target)))); });
         println!("ask Windows: {} apps in {:.0} ms", apps.len(), ms(t));
         let t = Instant::now();
         let old: Vec<_> = apps.iter().filter(|a| { let n = ask(a); with(|s| s.old(&a.target, n)) }).map(|a| &a.name).collect();
