@@ -232,6 +232,7 @@ pub fn place(on: bool) {
         return;
     }
     PLACED.store(on, Ordering::SeqCst);
+    SMALL.store(false, Ordering::SeqCst);
     if on {
         crate::overlay::HURRY.store(false, Ordering::SeqCst);
     }
@@ -239,6 +240,20 @@ pub fn place(on: bool) {
     // one pixel taller: a window that covers the screen exactly loses its transparency on some drivers
     let r = if on { Rect { b: m.b + 1, ..m } } else { Rect { l: -30000, t: -30000, r: -30000 + m.w(), b: -30000 + m.h() + 1 } };
     p::move_top(h, r);
+}
+/// Far away it need not be as large as the screen: that is 24 MB of graphics memory.
+static SMALL: AtomicBool = AtomicBool::new(false);
+pub fn shrink_parked() {
+    let h = OVERLAY.load(Ordering::Relaxed);
+    if h != 0 && !placed() && FX.lock().unwrap().is_none() && !SMALL.swap(true, Ordering::SeqCst) {
+        p::move_top(h, Rect { l: -30000, t: -30000, r: -29936, b: -29936 });
+    }
+}
+/// Before its first picture it gets its size back.
+pub fn unfold() {
+    if SMALL.swap(false, Ordering::SeqCst) {
+        place(false);
+    }
 }
 /// True while the overlay only shows something: an effect, or a panel on its way
 /// out. A press on it is then meant for what lies under it (see `platform::see_past`).
@@ -290,6 +305,7 @@ fn window_page(img: ColorImage) -> Page {
     Page { plain: plain(&img), ..page(0.0, 0, Arc::new(img)) }
 }
 fn begin(kind: Kind, img: Arc<ColorImage>, desk: usize, at: f32, feel: Feel) {
+    unfold();
     let pages = vec![page(if kind == Kind::Slide { at } else { 0.0 }, desk, img)];
     // nothing of ours is on screen: its first pictures need not wait for the refresh
     crate::overlay::HURRY.store(!placed(), Ordering::SeqCst);

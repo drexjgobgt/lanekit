@@ -52,6 +52,7 @@ fn walk(ctx: &egui::Context, o: Ov, goal: f32) -> f32 {
 
 /// Called when an overlay is about to open, before its first frame.
 pub fn prepare(o: Ov) {
+    fx::unfold();
     // the same one, still on its way out, turns round where it is
     let back = shared::get().leaving.is_some_and(|l| std::mem::discriminant(&l.0) == std::mem::discriminant(&o));
     if !back {

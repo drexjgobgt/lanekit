@@ -41,7 +41,7 @@ try {
     $s = [Tb]::Now($lk.Id); $all += , @($s.Private, $s.Handles, $s.Gdi, $s.User)
     if ($i % [Math]::Max(1, [int]($Rounds / 15)) -eq 0) { "{0,5:N0} s  round {1,4}  private {2,6:N1}  handles {3,4}  gdi {4,3}  user {5,3}" -f $t.Elapsed.TotalSeconds, $i, $s.Private, $s.Handles, $s.Gdi, $s.User }
   }
-  Start-Sleep 24; $s = [Tb]::Now($lk.Id); "after 24 s of rest     private {0,6:N1}  handles {1,4}  gdi {2,3}  user {3,3}" -f $s.Private, $s.Handles, $s.Gdi, $s.User
+  Start-Sleep 24; $s = [Tb]::Now($lk.Id); "after 24 s of rest     private {0,6:N1}  handles {1,4}  gdi {2,3}  user {3,3}  ws {4,6:N1}  gpu {5,6:N1}" -f $s.Private, $s.Handles, $s.Gdi, $s.User, $s.Ws, ((Get-Counter "\GPU Process Memory(pid_$($lk.Id)_*)\Total Committed").CounterSamples | measure CookedValue -Sum | % { $_.Sum / 1MB })
 } catch { "$_ $($_.ScriptStackTrace)" } finally {
   # the straight line through the last third: how much it rises there
   if ($all.Count -ge 9) { $from = [int]($all.Count * 2 / 3); $m = $all.Count - $from; $k = 0

@@ -300,6 +300,7 @@ fn status() {
                 // the drawing side frees what is gone with its next picture; then Windows may have the room back
                 repaint(crate::OVERLAY_ID);
                 std::thread::sleep(Duration::from_millis(400));
+                fx::shrink_parked();
                 p::give_back();
             }
         }
