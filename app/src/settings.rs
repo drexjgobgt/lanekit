@@ -609,13 +609,15 @@ fn pictures(ctx: &egui::Context, ui: &mut Ui, cfg: &Config, most: usize) {
         }
     }
 }
+fn light_rows(ui: &mut Ui, cfg: &mut Config) {
+    row(ui, (ORANGE, ic::SUN), tr("Pemandangan Ikut Jam Asli", "Landscapes follow the hour"), tr("14 pemandangan buatan LaneKit berubah pelan dari pagi sampai malam", "The 14 landscapes LaneKit paints change slowly from morning to night"), tr("Letak matahari dihitung dari jam, negara di Windows, dan zona waktumu. Tidak ada yang ditanya ke internet dan lokasimu tidak dibaca. Wallpaper foto dan lukisan tidak diubah.", "The sun is worked out from the clock, the country set in Windows and your time zone. Nothing is asked from the internet and your location is never read. Photos and paintings stay as they are."), |ui| { toggle(ui, &mut cfg.wallpaper_daylight); });
+    row(ui, (INDIGO, ic::MOON), tr("Cahaya di Dock & Notch", "Light on the Dock & Notch"), tr("Tepinya kena cahaya jam ini. Di Notch cahaya itu senar yang bergetar", "Their edges catch the light of the hour. On the Notch it is a string that moves"), tr("Titik terang di tepi Notch menunjukkan sudah sejauh mana hari berjalan. Saat volume diubah, titik itu jadi penunjuk volume.", "The bright spot on the edge of the Notch tells how far the day has gone. While you change the volume it shows the volume."), |ui| { toggle(ui, &mut cfg.daylight_shell); });
+}
 fn transition_row(ui: &mut Ui, cfg: &mut Config) {
     row(ui, (PURPLE, ic::PLAY), tr("Transisi", "Transition"), tr("Efek saat wallpaper berganti", "The effect when the wallpaper changes"), "", |ui| segmented(ui, &mut cfg.wallpaper_transition, &[("grow", tr("Mekar", "Grow")), ("fade", tr("Pudar", "Fade")), ("slices", tr("Bilah", "Slices")), ("random", tr("Acak", "Random"))]));
 }
 fn rotate_row(ui: &mut Ui, cfg: &mut Config) {
     row(ui, (ORANGE, ic::CLOCK), tr("Ganti Otomatis", "Change by itself"), "", "", |ui| segmented(ui, &mut cfg.wallpaper_auto_rotate, &[("off", tr("Mati", "Off")), ("15m", tr("15 menit", "15 min")), ("1h", tr("1 jam", "1 hour")), ("workspace", tr("Pindah desktop", "Per desktop"))]));
-    row(ui, (ORANGE, ic::SUN), tr("Pemandangan Ikut Jam Asli", "Landscapes follow the hour"), tr("14 pemandangan buatan LaneKit berubah pelan dari pagi sampai malam", "The 14 landscapes LaneKit paints change slowly from morning to night"), tr("Letak matahari dihitung dari jam, negara di Windows, dan zona waktumu. Tidak ada yang ditanya ke internet dan lokasimu tidak dibaca. Wallpaper foto dan lukisan tidak diubah.", "The sun is worked out from the clock, the country set in Windows and your time zone. Nothing is asked from the internet and your location is never read. Photos and paintings stay as they are."), |ui| { toggle(ui, &mut cfg.wallpaper_daylight); });
-    row(ui, (INDIGO, ic::MOON), tr("Cahaya di Dock & Notch", "Light on the Dock & Notch"), tr("Tepinya kena cahaya jam ini. Di Notch cahaya itu senar yang bergetar", "Their edges catch the light of the hour. On the Notch it is a string that moves"), tr("Titik terang di tepi Notch menunjukkan sudah sejauh mana hari berjalan. Saat volume diubah, titik itu jadi penunjuk volume.", "The bright spot on the edge of the Notch tells how far the day has gone. While you change the volume it shows the volume."), |ui| { toggle(ui, &mut cfg.daylight_shell); });
 }
 fn notch_rows(ui: &mut Ui, cfg: &mut Config) {
     row(ui, (GREEN, ic::RESIZE), tr("Gaya Bar", "Bar style"), "", "", |ui| segmented(ui, &mut cfg.notch_layout, &[("compact_notch", tr("Notch Saja", "Notch only")), ("full_width_bar", tr("Bar Penuh", "Full width"))]));
@@ -957,10 +959,12 @@ fn picture_list(ctx: &egui::Context, ui: &mut Ui, p: &mut crate::pic::Pic, searc
         }
     }
     let gap = 9.0;
-    let cw = (ui.available_width() - 5.0 * gap) / 6.0;
+    // the Notch has one more; two rows hold what everybody has
+    let n = if search { 6 } else { 7 };
+    let cw = (ui.available_width() - (n - 1) as f32 * gap) / n as f32;
     let ch = cw * 0.72;
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), (all.len() + 1).div_ceil(6) as f32 * (ch + 22.0) + 12.0), Sense::hover());
-    let spot = |i: usize| Rect::from_min_size(r.min + vec2((i % 6) as f32 * (cw + gap), 10.0 + (i / 6) as f32 * (ch + 22.0)), vec2(cw, ch));
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), (all.len() + 1).div_ceil(n) as f32 * (ch + 22.0) + 12.0), Sense::hover());
+    let spot = |i: usize| Rect::from_min_size(r.min + vec2((i % n) as f32 * (cw + gap), 10.0 + (i / n) as f32 * (ch + 22.0)), vec2(cw, ch));
     let tile = |i: usize, one: &crate::pic::Pic, name: &str, tip: &str| -> bool {
         let q = spot(i);
         let res = ui.interact(q.expand2(vec2(2.0, 8.0)), Id::new(("pic", i)), Sense::click());
@@ -1088,6 +1092,7 @@ fn wall_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
     heading(ui, tr("Animasi & rotasi", "Animation & rotation"));
     card(ui, |ui| {
         transition_row(ui, cfg);
+        light_rows(ui, cfg);
         row(ui, (INDIGO, ic::GRID), tr("Gaya Pemilih", "Picker style"), "Shift+Win+W", "", |ui| segmented(ui, &mut cfg.wallpaper_picker, &wallpaper::STYLES));
         rotate_row(ui, cfg);
         w::line(ui);

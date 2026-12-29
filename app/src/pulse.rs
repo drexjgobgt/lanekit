@@ -357,7 +357,8 @@ fn daylight() {
     };
     if !busy && !fx::playing() {
         crate::wallpaper::relight();
-        crate::pic::relight(if shared::get().stats.battery.is_some_and(|b| !b.1) { 600 } else { 180 });
+        let on_battery = shared::get().stats.battery.is_some_and(|b| !b.1);
+        crate::pic::relight(crate::day::least(on_battery));
     }
 }
 

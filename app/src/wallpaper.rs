@@ -327,7 +327,7 @@ static LIT: Mutex<Option<(std::time::Instant, Sun)>> = Mutex::new(None);
 pub fn differs(a: Sun, b: Sun) -> bool {
     let (x, y) = (crate::day::look(a), crate::day::look(b));
     let gap = |a: Color32, b: Color32| a.r().abs_diff(b.r()).max(a.g().abs_diff(b.g())).max(a.b().abs_diff(b.b()));
-    (0..4).any(|k| gap(x.sky[k], y.sky[k]) >= 7 || gap(x.cloud[k], y.cloud[k]) >= 9) || a.up() != b.up() || (a.way - b.way).abs() > 0.035
+    (0..4).any(|k| gap(x.sky[k], y.sky[k]) >= 7 || gap(x.cloud[k], y.cloud[k]) >= 9) || a.up() != b.up() || (a.way - b.way).abs() > 0.07
 }
 /// Paint the desktop again when the light has changed. Called every second; almost always there
 /// is nothing to do. Runs on a thread of its own, one at a time.
@@ -337,7 +337,7 @@ pub fn relight() {
     if !cfg.wallpaper_daylight || !cfg.wallpaper_enabled || cfg.current_wallpaper.is_empty() {
         return;
     }
-    let least = if shared::get().stats.battery.is_some_and(|b| !b.1) { 600 } else { 180 };
+    let least = crate::day::least(shared::get().stats.battery.is_some_and(|b| !b.1));
     let sun = crate::day::now().0;
     match *LIT.lock().unwrap() {
         Some((at, was)) if at.elapsed().as_secs() < least || !differs(was, sun) => return,
@@ -662,6 +662,40 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
 
 #[cfg(test)]
 mod tests {
+    /// What the light of the hour costs: cargo test --release cost_of -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn cost_of_a_day_of_light() {
+        use super::*;
+        use chrono::TimeZone;
+        let at = |m: i64| crate::day::at(crate::day::place(), chrono::Local.with_ymd_and_hms(2026, 12, 29, 0, 0, 0).unwrap() + chrono::Duration::minutes(m)).0;
+        let (mut last, mut then, mut n, mut most) = (at(0), 0, 0, 0);
+        let mut hour = [0; 24];
+        for m in 0..1440 {
+            if m - then >= crate::day::least(false) as i64 / 60 && differs(last, at(m)) {
+                (last, then, n) = (at(m), m, n + 1);
+                hour[m as usize / 60] += 1;
+                most = most.max(hour[m as usize / 60]);
+            }
+        }
+        // CPU of all threads, in seconds
+        let cpu = || unsafe {
+            let mut t: [windows_sys::Win32::Foundation::FILETIME; 4] = std::mem::zeroed();
+            let [a, b, k, u] = &mut t;
+            windows_sys::Win32::System::Threading::GetProcessTimes(windows_sys::Win32::System::Threading::GetCurrentProcess(), a, b, k, u);
+            [k, u].iter().map(|x| ((x.dwHighDateTime as u64) << 32 | x.dwLowDateTime as u64) as f64 / 1e7).sum::<f64>()
+        };
+        println!("{n} paintings a day, at most {most} an hour: {hour:?}");
+        for (kind, len) in [("anime", crate::anime::NAMES.len()), ("scene", SCENES.len())] {
+            for i in 0..len {
+                let (t, c) = (std::time::Instant::now(), cpu());
+                let p = if kind == "anime" { crate::anime::paint } else { scene }(i, 1920, 1080, Some(at(1090)));
+                let a = t.elapsed();
+                let b = crate::capture::png(&p);
+                println!("{kind} {i}: paint {:?}, png {:?} {} KB, CPU {:.2} s", a, t.elapsed() - a, b.len() / 1024, cpu() - c);
+            }
+        }
+    }
     #[test]
     fn every_painting_is_there_in_4k_and_credited() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/wallpapers");

@@ -102,7 +102,7 @@ pub fn at(p: Place, t: DateTime<Local>) -> (Sun, Option<(f32, f32)>) {
     (sun, edges)
 }
 
-fn place() -> Place {
+pub fn place() -> Place {
     static P: Mutex<Option<(i32, Place)>> = Mutex::new(None);
     let off = Local::now().offset().fix().local_minus_utc();
     let mut g = P.lock().unwrap();
@@ -117,10 +117,23 @@ fn place() -> Place {
         }
     }
 }
-/// LANEKIT_HOUR=18.2 shows another hour, for pictures and tests.
+/// LANEKIT_HOUR=18.2 shows another hour, for pictures and tests; 17x240 begins at 17 and runs 240 times as fast.
+fn asked() -> Option<(f64, f64)> {
+    static SET: std::sync::OnceLock<Option<(f64, f64)>> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| {
+        let v = std::env::var("LANEKIT_HOUR").ok()?;
+        let (h, k) = v.split_once('x').unwrap_or((&v, "0"));
+        Some((h.parse().ok()?, k.parse().ok()?))
+    })
+}
+/// Seconds between two paintings: more on battery.
+pub fn least(on_battery: bool) -> u64 {
+    if asked().is_some_and(|a| a.1 > 0.0) { 3 } else if on_battery { 600 } else { 300 }
+}
 fn clock() -> DateTime<Local> {
+    static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let t = Local::now();
-    let set = std::env::var("LANEKIT_HOUR").ok().and_then(|v| v.parse::<f64>().ok());
+    let set = asked().map(|(h, k)| (h + BEGAN.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * k / 3600.0).min(23.99));
     set.and_then(|h| t.date_naive().and_hms_opt(0, 0, 0)?.and_local_timezone(Local).earliest().map(|d| d + chrono::Duration::seconds((h * 3600.0) as i64))).unwrap_or(t)
 }
 pub fn now() -> (Sun, Option<(f32, f32)>) {
