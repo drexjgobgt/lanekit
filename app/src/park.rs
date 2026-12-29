@@ -11,11 +11,22 @@ use std::time::{Duration, Instant};
 /// Longer than this no frame waits; the picture then comes in softly.
 const WAIT: Duration = Duration::from_millis(9);
 
+/// The points of one picture in their file.
+#[derive(Clone)]
+pub struct Points(Arc<File>, [usize; 2]);
+impl Points {
+    pub fn of(i: &ColorImage) -> Option<Self> {
+        Some(Self(Arc::new(write(i).ok()?), i.size))
+    }
+    pub fn read(&self) -> Option<ColorImage> {
+        read(&self.0, self.1)
+    }
+}
+
 pub struct Parked {
     name: String,
-    size: [usize; 2],
     /// None: it could not be written, so the picture stays with the graphics card
-    file: Option<Arc<File>>,
+    file: Option<Points>,
     tex: Option<TextureHandle>,
     coming: Option<mpsc::Receiver<Option<ColorImage>>>,
     used: Instant,
@@ -53,15 +64,14 @@ fn read(f: &File, size: [usize; 2]) -> Option<ColorImage> {
 
 impl Parked {
     pub fn new(ctx: &egui::Context, name: &str, i: ColorImage) -> Self {
-        let mut me = Self { name: name.into(), size: i.size, file: None, tex: None, coming: None, used: Instant::now(), came: Instant::now() };
+        let mut me = Self { name: name.into(), file: None, tex: None, coming: None, used: Instant::now(), came: Instant::now() };
         me.set(ctx, i);
         me
     }
     /// Another picture in its place. On screen it changes at once.
     pub fn set(&mut self, ctx: &egui::Context, i: ColorImage) {
-        self.size = i.size;
         self.coming = None;
-        self.file = write(&i).ok().map(Arc::new);
+        self.file = Points::of(&i);
         match &mut self.tex {
             Some(t) => t.set(i, egui::TextureOptions::LINEAR),
             None if self.file.is_none() => self.tex = Some(ctx.load_texture(&self.name, i, egui::TextureOptions::LINEAR)),
@@ -74,11 +84,11 @@ impl Parked {
         if self.tex.is_none() {
             let late = self.coming.is_some();
             if !late {
-                let (f, size, ctx) = (self.file.clone()?, self.size, ctx.clone());
+                let (f, ctx) = (self.file.clone()?, ctx.clone());
                 let (tx, rx) = mpsc::channel();
                 std::thread::spawn(move || {
                     let from = Instant::now();
-                    let _ = tx.send(read(&f, size));
+                    let _ = tx.send(f.read());
                     if from.elapsed() >= WAIT / 2 {
                         crate::pic::everyone(&ctx);
                     }

@@ -71,6 +71,12 @@ pub fn prepare(o: Ov) {
     *SNAPS.lock().unwrap() = None;
 }
 
+/// Nothing is open: the pictures of the windows leave the graphics card.
+pub fn rest() {
+    *MISSION.lock().unwrap() = Mission::default();
+    *SNAPS.lock().unwrap() = None;
+}
+
 /// The Dock is used beside the list of running apps. A press there can take the focus for
 /// a moment; were that another app, the list would close and the same click open it again.
 fn ours(w: isize) -> bool {
@@ -344,7 +350,7 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, grid: bool) {
         }
     }
     let real = |w: &Win| {
-        let f = if w.minimized { fx::shot(w.hwnd).map(|s| s.1).unwrap_or(w.frame) } else { w.frame };
+        let f = if w.minimized { fx::shot_frame(w.hwnd).unwrap_or(w.frame) } else { w.frame };
         Rect::from_min_size(pos2(f.l as f32 * k, f.t as f32 * k), vec2(f.w().max(240) as f32, f.h().max(150) as f32) * k)
     };
     let of = |d: usize| wins.iter().filter(move |w| w.desktop == d);

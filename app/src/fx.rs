@@ -77,15 +77,45 @@ pub static TIMES: Mutex<Vec<f32>> = Mutex::new(Vec::new());
 /// Where each window sits in the Dock (screen pixels).
 pub static SLOTS: Mutex<Option<HashMap<isize, Rect>>> = Mutex::new(None);
 
-pub struct Shot {
-    pub img: Arc<ColorImage>,
-    pub frame: Rect,
+struct Shot {
+    img: Kept,
+    frame: Rect,
+}
+/// 1 to 2.5 MB for every window. After a rest the points only lie in a file.
+enum Kept {
+    Here(Arc<ColorImage>),
+    File(crate::park::Points),
 }
 static SHOTS: Mutex<Option<HashMap<isize, Shot>>> = Mutex::new(None);
 
 /// Last picture of a window (it may be hidden or minimised now).
 pub fn shot(w: isize) -> Option<(Arc<ColorImage>, Rect)> {
-    SHOTS.lock().unwrap().as_ref()?.get(&w).map(|s| (s.img.clone(), s.frame))
+    let mut g = SHOTS.lock().unwrap();
+    let s = g.as_mut()?.get_mut(&w)?;
+    if let Kept::File(f) = &s.img {
+        s.img = Kept::Here(Arc::new(f.read()?));
+    }
+    match &s.img { Kept::Here(i) => Some((i.clone(), s.frame)), _ => None }
+}
+/// Where it was when that picture was taken.
+pub fn shot_frame(w: isize) -> Option<Rect> {
+    SHOTS.lock().unwrap().as_ref()?.get(&w).map(|s| s.frame)
+}
+/// Nothing has moved for a while: the pictures go to their files, those of closed windows go.
+pub fn rest() {
+    let list: Vec<(isize, Arc<ColorImage>)> = {
+        let mut g = SHOTS.lock().unwrap();
+        let Some(m) = g.as_mut() else { return };
+        m.retain(|h, _| p::is_window(*h));
+        m.iter().filter_map(|(w, s)| match &s.img { Kept::Here(i) => Some((*w, i.clone())), _ => None }).collect()
+    };
+    for (w, i) in list {
+        let Some(f) = crate::park::Points::of(&i) else { return };
+        // unless a newer one has come
+        if let Some(s) = SHOTS.lock().unwrap().as_mut().and_then(|m| m.get_mut(&w)).filter(|s| matches!(&s.img, Kept::Here(a) if Arc::ptr_eq(a, &i))) {
+            s.img = Kept::File(f);
+        }
+    }
 }
 fn keep(w: isize, img: ColorImage, frame: Rect) -> Arc<ColorImage> {
     let a = Arc::new(img);
@@ -96,7 +126,7 @@ fn keep(w: isize, img: ColorImage, frame: Rect) -> Arc<ColorImage> {
         let mut g = SHOTS.lock().unwrap();
         let m = g.get_or_insert_with(HashMap::new);
         m.retain(|h, _| p::is_window(*h));
-        m.insert(w, Shot { img: small, frame });
+        m.insert(w, Shot { img: Kept::Here(small), frame });
     });
     a
 }
@@ -151,7 +181,7 @@ pub fn tidy() {
 
 /// A made-up window picture.
 pub fn demo_shot(w: isize, img: ColorImage, frame: Rect) {
-    SHOTS.lock().unwrap().get_or_insert_with(HashMap::new).insert(w, Shot { img: Arc::new(img), frame });
+    SHOTS.lock().unwrap().get_or_insert_with(HashMap::new).insert(w, Shot { img: Kept::Here(Arc::new(img)), frame });
 }
 pub fn shrink(a: &Arc<ColorImage>, max: usize) -> Arc<ColorImage> {
     let k = a.size[0].div_ceil(max);
@@ -675,7 +705,7 @@ pub fn watch_min(w: isize, sure: bool, c: &Config) {
                     }
                     keep_sharp(w, &img, frame);
                     crate::wm::send(crate::wm::Action::Sink(w)); // the worker plays it, so a click can turn it round
-                    SHOTS.lock().unwrap().get_or_insert_with(HashMap::new).insert(w, Shot { img: shrink(&img, 1000), frame });
+                    SHOTS.lock().unwrap().get_or_insert_with(HashMap::new).insert(w, Shot { img: Kept::Here(shrink(&img, 1000)), frame });
                     BUSY.store(false, Ordering::SeqCst);
                     return;
                 }

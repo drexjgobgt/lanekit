@@ -294,6 +294,9 @@ fn status() {
                 owed = None;
                 crate::pic::rest(10);
                 crate::wallpaper::rest(10);
+                crate::wallpaper::drop_thumbs();
+                crate::overlay::rest();
+                fx::rest();
                 // the drawing side frees what is gone with its next picture; then Windows may have the room back
                 repaint(crate::OVERLAY_ID);
                 std::thread::sleep(Duration::from_millis(400));
