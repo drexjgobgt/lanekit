@@ -106,9 +106,12 @@ pub fn look(ctx: &egui::Context, key: &str) -> Pic {
         let rx = std::sync::Arc::new(Mutex::new(rx));
         for _ in 0..3 {
             let rx = rx.clone();
-            std::thread::Builder::new().name("icons".into()).spawn(move || loop {
-                let Ok((ctx, key)) = rx.lock().unwrap().recv() else { break };
-                fetch(&ctx, &key);
+            std::thread::Builder::new().name("icons".into()).spawn(move || {
+                let mut other = None;
+                loop {
+                    let Ok((ctx, key)) = rx.lock().unwrap().recv() else { break };
+                    fetch(&ctx, &key, &mut other);
+                }
             }).unwrap();
         }
         Mutex::new(tx)
@@ -120,10 +123,99 @@ fn texture(ctx: &egui::Context, key: &str, i: ColorImage) -> TextureHandle {
     ctx.load_texture(format!("icon:{key}"), i, crate::theme::SMOOTH)
 }
 
+/// What another process says about one app: its picture (packed, empty: none), whether it is
+/// sure, and the stamp of its file.
+type Said = (Vec<u8>, bool, u64);
+
+/// The other process that asks Windows. The parts of Explorer that draw icons stay with whoever
+/// asked, 27 MB and 200 handles, for good. So this one asks, and ends when it has had nothing
+/// to do for a while. A part that crashes no longer takes LaneKit with it either.
+struct Asker {
+    child: std::process::Child,
+    to: std::process::ChildStdin,
+    from: std::process::ChildStdout,
+}
+impl Asker {
+    fn new() -> Option<Self> {
+        use std::process::{Command, Stdio};
+        let e = std::env::current_exe().ok()?;
+        let mut child = Command::new(e).arg("--ask").creation_flags(0x0800_0000).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+        let (to, from) = (child.stdin.take()?, child.stdout.take()?);
+        Some(Self { child, to, from })
+    }
+    fn ask(&mut self, line: &str) -> Option<Said> {
+        use std::io::{Read, Write};
+        self.to.write_all(line.as_bytes()).ok()?;
+        let mut h = [0u8; 13];
+        self.from.read_exact(&mut h).ok()?;
+        let mut png = vec![0; u32::from_le_bytes(h[9..13].try_into().ok()?) as usize];
+        self.from.read_exact(&mut png).ok()?;
+        Some((png, h[0] != 0, u64::from_le_bytes(h[1..9].try_into().ok()?)))
+    }
+}
+impl Drop for Asker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+/// One question: the app, its newest window, and what the app list has of the same Store app.
+fn question(key: &str) -> String {
+    let hwnd = WINDOWS.lock().unwrap().as_ref().and_then(|m| m.get(&place(key))).copied().unwrap_or(0);
+    let mut l = format!("{key}\t{hwnd}");
+    if let Some(f) = crate::tray::family(key) {
+        let start = format!("shell:appsfolder\\{f}!");
+        for a in crate::shared::get().apps.iter().filter(|a| a.target.to_lowercase().starts_with(&start)) {
+            l += &format!("\t{}", a.target);
+        }
+    }
+    l.replace(['\n', '\r'], " ") + "\n"
+}
+fn ask_other(key: &str, other: &mut Option<Asker>) -> Said {
+    let q = question(key);
+    // it may have ended just now, so a second one gets the same question
+    for _ in 0..2 {
+        if other.is_none() {
+            *other = Asker::new();
+        }
+        if let Some(a) = other.as_mut().and_then(|o| o.ask(&q)) {
+            return a;
+        }
+        *other = None;
+    }
+    (vec![], false, 0)
+}
+/// Body of `lanekit --ask`: a line in, a picture out, until the shell is gone or silent.
+pub fn asked() {
+    use std::io::{BufRead, Write};
+    const QUIET: Duration = Duration::from_secs(8);
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for l in std::io::stdin().lock().lines().map_while(Result::ok) {
+            let _ = tx.send(l);
+        }
+    });
+    let mut out = std::io::stdout().lock();
+    crate::shared::init(Default::default());
+    while let Ok(l) = rx.recv_timeout(QUIET) {
+        let mut p = l.split('\t');
+        let (key, hwnd) = (p.next().unwrap_or(""), p.next().and_then(|h| h.parse().ok()).unwrap_or(0));
+        *WINDOWS.lock().unwrap() = (hwnd != 0).then(|| HashMap::from([(place(key), hwnd)]));
+        crate::shared::get().apps = std::sync::Arc::new(p.map(|t| App { name: String::new(), target: t.into(), kind: "App" }).collect());
+        let ((img, sure), stamp) = asking(|| (picture(key), stamp(key)));
+        let png = img.as_ref().map(pack).unwrap_or_default();
+        let b = [&[sure as u8][..], &stamp.to_le_bytes(), &(png.len() as u32).to_le_bytes(), &png].concat();
+        if out.write_all(&b).and_then(|_| out.flush()).is_err() {
+            break;
+        }
+    }
+}
+
 /// Ask Windows for a picture, keep it, and show it where it is wanted.
-fn fetch(ctx: &egui::Context, key: &str) {
-    let ((img, sure), stamp) = asking(|| (picture(key), stamp(key)));
-    let kept = (!of_a_window(key)).then(|| Kept { stamp, sure, used: today(), png: img.as_ref().map(pack).unwrap_or_default() });
+fn fetch(ctx: &egui::Context, key: &str, other: &mut Option<Asker>) {
+    let (png, sure, stamp) = ask_other(key, other);
+    let img = unpack(&png);
+    let kept = (!of_a_window(key)).then(|| Kept { stamp, sure, used: today(), png });
     let mut g = CACHE.lock().unwrap();
     let slot = g.as_mut().and_then(|m| m.get_mut(key));
     let wanted = slot.is_some();
@@ -339,6 +431,8 @@ pub fn start() {
 pub fn helper() {
     let alone = || !crate::update::shell_runs();
     let apps = std::thread::spawn(installed).join().unwrap_or_default(); // its own thread: it needs another kind of COM
+    crate::shared::init(Default::default());
+    crate::shared::get().apps = std::sync::Arc::new(apps.clone());
     for (i, a) in apps.iter().enumerate() {
         if i % 40 == 39 {
             save(&file()); // the first round takes minutes; an early end loses little

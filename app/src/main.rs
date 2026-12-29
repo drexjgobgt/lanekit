@@ -496,6 +496,10 @@ fn main() -> eframe::Result<()> {
         icons::helper();
         return Ok(());
     }
+    if args.iter().any(|a| a == "--ask") {
+        icons::asked();
+        return Ok(());
+    }
     if let Some(c) = after("--cmd") {
         std::process::exit(if hotkeys::send_command(&c) { 0 } else { 1 });
     }
