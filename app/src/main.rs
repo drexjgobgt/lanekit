@@ -537,7 +537,7 @@ fn main() -> eframe::Result<()> {
             shared::log('w', format!("{} {n}", theme::tr("sesi terakhir berhenti mendadak, yang dikembalikan:", "the last run ended badly, things put back:")));
         }
         guard::spawn();
-        ViewportBuilder::default().with_title("LaneKit").with_inner_size([8.0, 8.0]).with_position([-20000.0, -20000.0]).with_decorations(false).with_transparent(true).with_taskbar(false).with_active(false)
+        ViewportBuilder::default().with_title("LaneKit").with_inner_size([8.0, 8.0]).with_position([-20000.0, -20000.0]).with_icon(egui::IconData::default()).with_decorations(false).with_transparent(true).with_taskbar(false).with_active(false)
     };
     let options = eframe::NativeOptions { viewport: vb, vsync: shot.is_some(), persist_window: false, centered: false, ..Default::default() };
     platform::born_small();

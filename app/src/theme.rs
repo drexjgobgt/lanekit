@@ -205,8 +205,9 @@ pub fn install_fonts(ctx: &egui::Context) {
     let base = f.families[&FontFamily::Proportional].clone();
     let mut add = |key: &str, files: &[&str], fam: FontFamily, first: bool| {
         let mut list = base.clone();
-        if let Some(data) = files.iter().find_map(|n| std::fs::read(dir.join(n)).ok()) {
-            f.font_data.insert(key.into(), std::sync::Arc::new(egui::FontData::from_owned(data)));
+        // looked at where Windows has them anyway: read in, egui would hold every font twice
+        if let Some(data) = files.iter().find_map(|n| crate::platform::look_into(&dir.join(n))) {
+            f.font_data.insert(key.into(), std::sync::Arc::new(egui::FontData::from_static(data)));
             if first { list.insert(0, key.into()) } else { list.push(key.into()) }
         }
         f.families.insert(fam, list);

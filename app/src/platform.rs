@@ -1471,6 +1471,24 @@ mod running {
         }
     }
 
+    /// A file as memory without reading it in: Windows brings the pages that are looked at, and
+    /// shares them with every other program. It stays for as long as LaneKit runs.
+    pub fn look_into(path: &std::path::Path) -> Option<&'static [u8]> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, FILE_MAP_READ, PAGE_READONLY};
+        let f = std::fs::File::open(path).ok()?;
+        let n = f.metadata().ok()?.len() as usize;
+        unsafe {
+            let m = CreateFileMappingW(f.as_raw_handle() as _, std::ptr::null(), PAGE_READONLY, 0, 0, std::ptr::null());
+            if m.is_null() || n == 0 {
+                return None;
+            }
+            let at = MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0).Value as *const u8;
+            CloseHandle(m); // the view keeps it
+            (!at.is_null()).then(|| std::slice::from_raw_parts(at, n))
+        }
+    }
+
     /// Hand memory that is no longer used back to Windows.
     pub fn give_back() {
         #[link(name = "kernel32")]
