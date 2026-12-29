@@ -14,6 +14,12 @@ struct Pluck {
     p: f32,
     amp: f32,
 }
+impl Pluck {
+    /// Seconds until it swings less than a sixteenth of a point: from then on nobody sees it.
+    fn long(&self) -> f64 {
+        ((self.amp.abs() / 0.06).max(1.0).ln() / DAMP).clamp(0.4, LONG) as f64
+    }
+}
 /// A string with fixed ends.
 #[derive(Clone, Default, Debug)]
 pub struct Cord {
@@ -24,12 +30,12 @@ pub struct Cord {
 /// Swings of the lowest tone in a second, and how fast it dies away.
 const RATE: f32 = 2.6;
 const DAMP: f32 = 4.2;
-const LONG: f64 = 1.3;
+const LONG: f32 = 1.3;
 
 impl Cord {
     pub fn pluck(&mut self, now: f64, p: f32, amp: f32) {
         if motion::small() {
-            self.plucks.retain(|q| (0.0..LONG).contains(&(now - q.at)));
+            self.plucks.retain(|q| (0.0..q.long()).contains(&(now - q.at)));
             if self.plucks.len() > 5 {
                 self.plucks.remove(0);
             }
@@ -37,7 +43,7 @@ impl Cord {
         }
     }
     pub fn moves(&self, now: f64) -> bool {
-        self.loud > 0.01 || self.plucks.iter().any(|q| (0.0..LONG).contains(&(now - q.at)))
+        self.loud > 0.01 || self.plucks.iter().any(|q| (0.0..q.long()).contains(&(now - q.at)))
     }
     /// How far below its rest the string is at `u` (0 to 1).
     pub fn at(&self, u: f32, now: f64) -> f32 {
@@ -45,11 +51,12 @@ impl Cord {
         let mut y = 0.0;
         for q in &self.plucks {
             let t = (now - q.at) as f32;
-            if !(0.0..LONG as f32).contains(&t) {
+            let long = q.long() as f32;
+            if !(0.0..long).contains(&t) {
                 continue;
             }
             // the exact path of a plucked string; high tones die first. It starts and ends without a jump.
-            let ends = (t / 0.03).min(1.0) * ((LONG as f32 - t) / 0.25).min(1.0);
+            let ends = (t / 0.03).min(1.0) * ((long - t) / 0.25).min(1.0);
             y += ends * q.amp * (1..=9).map(|n| {
                 let n = n as f32;
                 2.0 / (n * n * PI * PI * q.p * (1.0 - q.p)) * (n * PI * q.p).sin() * (n * PI * u).sin() * (n * TAU * RATE * t).cos() * (-DAMP * t * (1.0 + 0.05 * n * n)).exp()
@@ -215,7 +222,7 @@ mod tests {
                 }
                 assert!(last[0].abs() < 1e-3 && last[20].abs() < 1e-3, "the ends are fixed");
             }
-            assert!(!s.moves(10.0 + LONG) && s.at(0.4, 10.0 + LONG) == 0.0);
+            assert!(!s.moves(10.0 + LONG as f64) && s.at(0.4, 10.0 + LONG as f64) == 0.0);
         }
     }
 
