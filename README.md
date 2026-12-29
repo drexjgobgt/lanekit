@@ -47,12 +47,13 @@
 > [!TIP]
 > LaneKit speaks **English** and **Indonesian**. Switch in Settings, no restart needed.
 
-### Coming in the next version
+### New in 0.9
 
 - **A Dock you can work with**: rest the pointer on an icon to see its windows live, go to one or close it. Drop a file on an icon to open it in that app. The icon says how many notifications wait.
 - **Tray menus**: the three dots behind the arrow in the Dock open an app's own tray menu. Nothing is put into Explorer.
 - **Landscapes that follow the hour**: the 14 landscapes LaneKit paints go from dawn to night with your sun, at most every five minutes. The Dock and the Notch catch the same light.
 - **A Notch with a string of light**: its lower edge swings when a message comes or the pointer brushes it, and a small sun on it shows the hour, the volume or the charge.
+- **Lighter**: about 50 MB of memory at rest instead of 72, and half the processor time to open the app list.
 
 ### New in 0.8.3
 
@@ -210,8 +211,9 @@ Measured from outside the app on an Intel i5-1235U laptop with a 60 Hz screen, o
 | Control Center, command to first movement | 33 ms |
 | Repeated frames in Dock, Control Center, Mission Control and desktop slides | 0 |
 | Desktop slide, time between frames | 16.7 ms median, 20.3 ms worst |
-| Processor use at rest | 0.5 to 0.7 % of one core |
-| Private memory at rest | 72 MB |
+| Processor use at rest | 0.3 to 0.8 % of one core |
+| Private memory at rest | 50 MB |
+| Private memory after every panel was opened and closed | 72 to 87 MB |
 | Size of the program | 11 MB, plus 25 MB of pictures |
 
 Every animation uses one of three springs, follows your input, and can be turned round halfway without a jump. Set **Animations** to *Off* and nothing moves.
