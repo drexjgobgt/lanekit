@@ -223,6 +223,8 @@ fn status() {
     let mut mail = (None, None::<Instant>);
     let mut online = true;
     let mut awake = false;
+    // memory to hand back: after the start, and again after everything that was open
+    let mut owed = Some(Instant::now() + Duration::from_secs(4));
     loop {
         let want = shared::get().awake;
         if want != awake {
@@ -280,6 +282,21 @@ fn status() {
         if changed {
             drawn = Instant::now();
             repaint(crate::NOTCH_ID);
+        }
+        {
+            let open = {
+                let s = shared::get();
+                s.ov.is_some() || s.panel || s.settings_open
+            };
+            if open || fx::playing() {
+                owed = Some(Instant::now());
+            } else if owed.is_some_and(|t| Instant::now().saturating_duration_since(t).as_secs() >= 18) {
+                owed = None;
+                // the drawing side frees what is gone with its next picture; then Windows may have the room back
+                repaint(crate::OVERLAY_ID);
+                std::thread::sleep(Duration::from_millis(400));
+                p::give_back();
+            }
         }
         if n % 5 == 3 {
             let keep: Vec<String> = {

@@ -382,16 +382,7 @@ const SIDE: usize = 128;
 pub fn trim(keep: &[String]) {
     let mut g = CACHE.lock().unwrap();
     if let Some(m) = g.as_mut().filter(|m| m.len() > keep.len()) {
-        let n = m.len();
         m.retain(|k, v| v.used.elapsed().as_secs() < 12 || keep.contains(k));
-        let gone = n - m.len();
-        drop(g);
-        if gone > 20 {
-            // the drawing side frees them with its next picture; then Windows may have the room back
-            crate::pulse::repaint(crate::OVERLAY_ID);
-            std::thread::sleep(std::time::Duration::from_millis(400));
-            crate::platform::give_back();
-        }
     }
 }
 

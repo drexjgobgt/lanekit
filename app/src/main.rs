@@ -351,9 +351,17 @@ impl Host {
     }
 }
 
-fn app_icon() -> egui::IconData {
+/// Decoded once for as long as the settings are open, not for every picture they draw.
+fn app_icon() -> std::sync::Arc<egui::IconData> {
+    static KEPT: std::sync::Mutex<std::sync::Weak<egui::IconData>> = std::sync::Mutex::new(std::sync::Weak::new());
+    let mut k = KEPT.lock().unwrap();
+    if let Some(i) = k.upgrade() {
+        return i;
+    }
     let i = image::load_from_memory(include_bytes!("../assets/lanekit.png")).expect("the icon is part of the exe").to_rgba8();
-    egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() }
+    let i = std::sync::Arc::new(egui::IconData { width: i.width(), height: i.height(), rgba: i.into_raw() });
+    *k = std::sync::Arc::downgrade(&i);
+    i
 }
 
 /// A drawing of an app window: title bar, side list, lines of text.
