@@ -275,6 +275,12 @@ impl eframe::App for Host {
         }
     }
 
+    /// egui makes the sheet with the drawn letters as wide as the graphics card allows, 16384
+    /// points: 4 MB, three quarters of them empty. This wide it grows with what is on it.
+    fn raw_input_hook(&mut self, _: &egui::Context, i: &mut egui::RawInput) {
+        i.max_texture_side = i.max_texture_side.map(|n| n.min(4096));
+    }
+
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         if self.shot.is_none() {
             pulse::cleanup();
