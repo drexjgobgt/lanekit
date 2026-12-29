@@ -1,7 +1,7 @@
 # The Dock at work: live pictures of the windows over an icon (go to one, close one), files dropped on
 # an icon, the number of notifications. What happened is asked from Windows. A small program is made for
 # it: a window that changes its colour, and that writes down which file it was opened with. Mouse, about 50 s.
-param([string]$Exe, [string]$Out)
+param([string]$Exe, [string]$Out, [string]$Place = "bottom")
 if (Get-Process snapylane, lanekit -ErrorAction SilentlyContinue) { 'STOP another LaneKit or SnapyLane is running'; return }
 New-Item -ItemType Directory -Force $Out | Out-Null
 . "$PSScriptRoot\..\win.ps1"; . "$PSScriptRoot\common.ps1"
@@ -24,18 +24,18 @@ var f=new Form{Text="LKTEST-D",StartPosition=FormStartPosition.Manual,Bounds=new
 $aumid = "LaneKit.Test.$tag"; $key = "HKCU:\Software\Classes\AppUserModelId\$aumid"
 $file = "$Out\a file $tag.txt"; 'x' | Out-File $file
 [G]::Listen()
-Begin '{"onboarded":true,"hide_taskbar":true,"touchpad_enabled":false,"auto_takeover_windows_gestures":false,"reveal_mode":"always","notif_panel_open":false,"notifications":true,"show_music":false,"language":"en","color_mode":"dark"}'
+Begin ('{"onboarded":true,"hide_taskbar":true,"touchpad_enabled":false,"auto_takeover_windows_gestures":false,"reveal_mode":"always","dock_position":"PLACE","notif_panel_open":false,"notifications":true,"show_music":false,"language":"en","color_mode":"dark"}'.Replace("PLACE", $Place))
 $mine = Start-Process $app -PassThru; Start-Sleep -Milliseconds 1500
 $D = [IntPtr][int64](([W]::List($mine.Id) | ? { $_ -match 'LKTEST-D' } | select -First 1).Split('|')[0])
 function Go { $x, $y = @($args | % { $_ }); if ([G]::Person()) { throw 'STOP a person is back' }; [G]::Act("m:$x,$($y - 3)"); Start-Sleep -Milliseconds 60; [G]::Act("m:$x,$y") }
 function Mid($i) { $r = (State).dock.icons[$i]; [int](($r[0] + $r[2]) / 2), [int](($r[1] + $r[3]) / 2) }
 function Cell($h) { (State).dock.peek | ? { $_[0] -eq [int64]$h } | select -First 1 }
 function Away { Go 960 300; [void](Until { (State).dock.peek.Count -eq 0 } 1500) }
-function Drag($i) { $m = Mid $i; [G]::Act('m:1560,560'); Start-Sleep -Milliseconds 120; [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 120
-  [G]::Act("p:1560,560,$($m[0]),$($m[1]),500"); [G]::Act("m:$($m[0] + 1),$($m[1])"); Start-Sleep -Milliseconds 500; [W]::Screen(300, 700, 1300, 380, "$Out\drop$i.png"); [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 400 }
+function Drag($i) { Away; [Dg]::Did = "no drag"; $m = Mid $i; [G]::Act('m:1560,560'); Start-Sleep -Milliseconds 120; [W]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 120
+  [G]::Act("p:1560,560,$($m[0]),$($m[1]),500"); [G]::Act("m:$($m[0] + 1),$($m[1])"); Start-Sleep -Milliseconds 500; [W]::Screen(0, 0, 1920, 1080, "$Out\drop$i.png"); [W]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 400 }
 $back = [G]::Back()
 try {
-  $n = (State).dock.icons.Count; $trash = $n - 1; $own = $n - 4; $ps = $n - 5
+  Go 960 300; Start-Sleep 1; $n = (State).dock.icons.Count; $trash = $n - 1; $own = $n - 4; $ps = $n - 5
   # ---- pictures
   $t = [Diagnostics.Stopwatch]::StartNew(); Focus $A; Go @(Mid $own); $t.Restart()
   Check 'resting on an icon shows its window' (Until { [bool](Cell $D) } 1500) "$($t.ElapsedMilliseconds) ms"
@@ -51,13 +51,13 @@ try {
   $s = 1.25; $q = ([int]($box[3] - 9 * $s)), ([int]($box[2] + 8.5 * $s)); Go ([int]($q[0] - 30)) ($q[1] + 40); Start-Sleep -Milliseconds 200; Go @q; Start-Sleep -Milliseconds 250; [W]::Screen(300, 700, 1300, 380, "$Out\close.png"); [W]::Click($q[0], $q[1])
   Check 'the cross closes that window' (Until { -not [Dg]::IsWindow($C) -or -not [W]::IsWindowVisible($C) } 2500); Check 'and only that one' ([W]::IsWindowVisible($A) -and [W]::IsWindowVisible($B))
   Check 'two are left in the row' (Until { (State).dock.peek.Count -eq 2 } 2500)
-  $box = Cell $A; $out1 = ([int]$box[1] - 60), ([int]$box[2] + 30); Away; Check 'leaving closes it' ((State).dock.peek.Count -eq 0)
-  Check 'beside it clicks belong to what lies below' ([G]::Root($out1[0], $out1[1]) -ne [G]::Root(@(Mid $own)[0], @(Mid $own)[1]))
+  $box = Cell $A; $out1 = ([int]$box[1] + 40), ([int]$box[2] + 40); Away; Check 'leaving closes it' ((State).dock.peek.Count -eq 0)
+  Check 'where they were clicks go through' ($($q = [uint32]0; [void][W]::GetWindowThreadProcessId([G]::Root($out1[0], $out1[1]), [ref]$q); $q) -ne $lk.Id)
   # ---- files
   [Dg]::File = $file; [Dg]::Show(); Start-Sleep -Milliseconds 300
   Drag $own; Check 'a file dropped on an icon opens in that app' (Until { (Test-Path $said) -and (Get-Content $said) -contains $file } 4000) "$([Dg]::Did) / $(Get-Content $said -ErrorAction SilentlyContinue)"
   Check 'and the file is untouched' (Test-Path $file)
-  Drag $trash; Check 'on the Trash it goes to the Recycle Bin' (Until { -not (Test-Path $file) } 4000)
+  Drag $trash; Check 'on the Trash it goes to the Recycle Bin' (Until { -not (Test-Path $file) } 4000) ([Dg]::Did)
   $bin = (New-Object -ComObject Shell.Application).NameSpace(10).Items() | ? { $_.Name -like "a file $tag*" }; Check 'and can be brought back' ([bool]$bin); $bin | % { $p = $_.Path; Remove-Item $p, ($p -replace '\\\$R(?=[^\\]*$)', '\$I') -Force -ErrorAction SilentlyContinue }
   # ---- the number
   Focus $A; New-Item $key -Force | Out-Null; Set-ItemProperty $key DisplayName $stem

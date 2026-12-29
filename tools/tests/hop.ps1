@@ -16,6 +16,7 @@ try {
     $n = [HP]::Diff($rest, [HP]::Grab($x - 6, $q[1] - 12, 12, 10)); if ($t.ElapsedMilliseconds -gt 350) { if ($n -gt 40) { if (-not $up) { $hops++ }; $up = $true; $last = $t.ElapsedMilliseconds } elseif ($n -lt 8) { $up = $false } }
     if (-not $seen -and (Get-Process lk_slow -ErrorAction SilentlyContinue | ? { $_.MainWindowHandle -ne 0 })) { $seen = $t.ElapsedMilliseconds }
   }
-  Check 'open: the icon hops while the app starts' ($hops -ge 3) "$hops hops"
-  Check 'open: it lands once the window is there' ($seen -gt 0 -and $last -gt $seen - 500 -and $last -lt $seen + 900) "window after $seen ms, last hop at $last ms"
+  # short on purpose: it says the click was heard, and does not go on for as long as the app takes
+  Check 'open: the icon hops while the app starts' ($hops -ge 2) "$hops hops"
+  Check 'open: and is at rest again within a second' ($seen -gt 0 -and $last -lt 1000) "window after $seen ms, last hop at $last ms"
 } finally { Finish }

@@ -47,6 +47,13 @@
 > [!TIP]
 > LaneKit speaks **English** and **Indonesian**. Switch in Settings, no restart needed.
 
+### Coming in the next version
+
+- **A Dock you can work with**: rest the pointer on an icon to see its windows live, go to one or close it. Drop a file on an icon to open it in that app. The icon says how many notifications wait.
+- **Tray menus**: the three dots behind the arrow in the Dock open an app's own tray menu. Nothing is put into Explorer.
+- **Landscapes that follow the hour**: the 14 landscapes LaneKit paints go from dawn to night with your sun, at most every five minutes. The Dock and the Notch catch the same light.
+- **A Notch with a string of light**: its lower edge swings when a message comes or the pointer brushes it, and a small sun on it shows the hour, the volume or the charge.
+
 ### New in 0.8.3
 
 - **Pictures in Search and the Notch**: ten that come along, your own, or the wallpaper of your desktop, with opacity and more to set.
@@ -269,7 +276,8 @@ Yes. Set **Animations** to *Off* and nothing moves.
 - Tested on one PC only: Windows 11, a single 1920×1080 monitor at 125 % scale.
 - Windows that run as administrator keep the normal Windows shortcuts. Only <kbd>Win</kbd> and <kbd>Win</kbd> + <kbd>Tab</kbd> still lead to LaneKit, after a short flash.
 - Shortcuts pause while an exclusive full-screen game runs. You can turn this off.
-- The arrow in the Dock opens or ends a background app. An app's own tray menu is not available there, because LaneKit does not reach into Explorer.
+- An app's own tray menu opens from the list behind the arrow, when the app answers. 9 of 10 apps tried did; Spotify did not. LaneKit does not reach into Explorer: it asks the app itself.
+- Notification counts come from Windows' own list. An app that sends no Windows notifications has no count.
 - Choosing a speaker uses a Windows interface that Microsoft has not documented. A Windows update could break it.
 - Not tested yet: several monitors, touchpad gestures with real fingers, 120 Hz screens, switching speakers on a PC with more than one.
 
@@ -281,8 +289,10 @@ Yes. Set **Animations** to *Off* and nothing moves.
 | `hotkeys.rs` | Keyboard hook and shortcuts |
 | `wm.rs`, `glide.rs` | Virtual desktops, window rules and snapping |
 | `overlay.rs` | Mission Control, Alt+Tab, shortcut list |
-| `apps.rs`, `tray.rs`, `finder.rs` | App list, what is running, search and clipboard |
+| `apps.rs`, `tray.rs`, `traymenu.rs`, `finder.rs` | App list, what is running, tray menus, search and clipboard |
 | `dock.rs`, `notch.rs`, `control.rs` | Dock, Notch, Control Center |
+| `peek.rs`, `drops.rs`, `badge.rs` | Live windows over an icon, files dropped on it, its number |
+| `day.rs`, `glow.rs` | Where the sun stands, and its light on the Dock and the Notch |
 | `sound.rs` | Speakers, microphone and volume per app |
 | `motion.rs`, `fx.rs` | The three springs behind every animation, and the full-screen effects |
 | `touchpad.rs`, `native.rs` | Swipes, and taking the place of Windows' own Task View and Start |
