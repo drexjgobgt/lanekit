@@ -3,6 +3,8 @@
 
 mod anime;
 mod apps;
+#[cfg(feature = "audit")]
+mod audit;
 mod badge;
 mod border;
 mod capture;

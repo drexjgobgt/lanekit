@@ -133,6 +133,8 @@ pub fn command(s: &str) {
             shared::get().quit = true;
             return repaint_root();
         }
+        #[cfg(feature = "audit")]
+        "audit" => return crate::audit::write(arg.trim()),
         "state" => {
             let arg = arg.to_string();
             std::thread::spawn(move || write_state(&arg));
@@ -155,6 +157,10 @@ pub fn command(s: &str) {
         },
     };
     wm::send(a);
+}
+#[cfg(feature = "audit")]
+pub fn ctx() -> Option<egui::Context> {
+    CTX.get().cloned()
 }
 fn repaint_root() {
     if let Some(c) = CTX.get() {

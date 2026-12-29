@@ -16,6 +16,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
+[features]
+# count every allocation, see audit.rs
+audit = []
+
 [build-dependencies]
 winresource = { version = "0.1", default-features = false }
 
@@ -92,3 +96,10 @@ incremental = true
 
 [profile.fast.package."*"]
 opt-level = 2
+
+# release with names for the profiler, for audit.rs
+[profile.audit]
+inherits = "release"
+debug = 1
+strip = false
+lto = "off"
