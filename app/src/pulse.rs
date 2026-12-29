@@ -310,6 +310,7 @@ fn status() {
             crate::theme::warm(x);
         }
         rotate_wallpaper();
+        daylight();
         n = n.wrapping_add(1);
         std::thread::sleep(Duration::from_millis(1000));
     }
@@ -342,6 +343,17 @@ fn notes() {
         wm::push_ui(UiEvent::Note(n));
     }
     repaint(crate::NOTCH_ID);
+}
+
+/// The light of the hour, when nobody is in the middle of something.
+fn daylight() {
+    let busy = {
+        let s = shared::get();
+        s.paused || s.panel || s.ov.is_some() || fullscreen(&s, p::primary_monitor().0)
+    };
+    if !busy && !fx::playing() {
+        crate::wallpaper::relight();
+    }
 }
 
 fn rotate_wallpaper() {

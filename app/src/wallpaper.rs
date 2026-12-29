@@ -1,6 +1,7 @@
 //! Wallpapers: 4K paintings by David Revoy from the `wallpapers` folder beside
 //! the program, landscapes painted by code, and a folder of your own. Also the picker.
 
+use crate::day::Sun;
 use crate::shared;
 use crate::motion::{self, enter, Feel};
 use crate::theme::{self, pal, semi, tr};
@@ -29,10 +30,33 @@ const SCENES: &[Scene] = &[
     Scene { name: "Bara", en: "Embers", c: [0x120608, 0x8C2A1C, 0xFFB45E, 0x54181A, 0x0B0305, 0x3C1014], sun: (0.5, 0.58), seed: 8.8 },
 ];
 
-/// Paint built-in landscape `i`.
-pub fn scene(i: usize, w: usize, h: usize) -> ColorImage {
+#[cfg(test)]
+pub const SCENE_COUNT: usize = SCENES.len();
+
+/// Paint built-in landscape `i`, in its own light or in that of an hour.
+pub fn scene(i: usize, w: usize, h: usize, sun: Option<Sun>) -> ColorImage {
     let s = &SCENES[i % SCENES.len()];
-    let c = s.c.map(theme::hex);
+    let mut c = s.c.map(theme::hex);
+    let (mut disc, mut dark) = (s.sun, 0.0);
+    if let Some(sun) = sun {
+        // half of the picture's own colours stay, so every landscape is still itself
+        let l = crate::day::look(sun);
+        let own = c.map(|c| (c.r() as f32 + c.g() as f32 + c.b() as f32) / 765.0);
+        let lit = [l.sky[0], l.sky[3], l.disc, l.sky[2], l.sky[0], l.sky[1]].map(|c| [c.r() as f32, c.g() as f32, c.b() as f32]);
+        for k in 0..6 {
+            let (e, m) = (c[k].to_array(), (lit[k][0] + lit[k][1] + lit[k][2]) / 3.0);
+            // the hour gives the brightness of sky and sun, and dims the land
+            let bright = [m / 255.0, m / 255.0, m / 255.0, own[3] * l.land[1], own[4] * l.land[1], own[5] * l.land[1]][k];
+            let f = bright / own[k].max(0.04);
+            let mine = [0, 1, 2].map(|j| (e[j] as f32 * f).min(255.0));
+            let share = [0.62, 0.62, 0.8, 0.35, 0.25, 0.45][k];
+            let hour = lit[k].map(|v| (v * bright * 255.0 / m.max(1.0)).min(255.0));
+            c[k] = Color32::from_rgb((mine[0] + (hour[0] - mine[0]) * share) as u8, (mine[1] + (hour[1] - mine[1]) * share) as u8, (mine[2] + (hour[2] - mine[2]) * share) as u8);
+        }
+        let high = if sun.up() { (sun.alt / 60.0).clamp(0.0, 1.0).powf(0.7) } else { (sun.way * std::f32::consts::PI).sin() * 0.85 };
+        disc = (0.14 + 0.72 * sun.way, 0.56 - 0.46 * high);
+        dark = ((l.dark - 0.3) / 0.6).clamp(0.0, 1.0);
+    }
     let f = |x: f32, k: f32, a: f32| (x * k + s.seed * a).sin();
     let ridge = |x: f32, n: usize| -> f32 {
         let k = 2.2 + n as f32 * 1.7;
@@ -52,9 +76,10 @@ pub fn scene(i: usize, w: usize, h: usize) -> ColorImage {
             }
         }
         let sky = theme::mix(c[0], c[1], (y / 0.55).clamp(0.0, 1.0).powf(1.15));
-        let d = (((u - s.sun.0) * ar).powi(2) + (y - s.sun.1).powi(2)).sqrt();
+        let d = (((u - disc.0) * ar).powi(2) + (y - disc.1).powi(2)).sqrt();
         let glow = (1.0 - d * 2.6).max(0.0).powi(2) * 0.55 + if d < 0.045 { 1.0 } else { ((0.052 - d) / 0.007).clamp(0.0, 1.0) };
-        theme::mix(sky, c[2], glow.min(1.0))
+        let star = if dark > 0.0 && d > 0.09 { crate::anime::star(u * ar, y) * dark * (1.0 - y / 0.6).max(0.0) } else { 0.0 };
+        theme::mix(sky, c[2], glow.min(1.0).max(star))
     };
     let mut px = Vec::with_capacity(w * h);
     for y in 0..h {
@@ -188,8 +213,8 @@ pub fn thumb(ctx: &egui::Context, it: &Item, w: usize) -> Option<TextureHandle> 
     let (ctx, it, vp) = (ctx.clone(), it.clone(), ctx.viewport_id());
     std::thread::spawn(move || {
         let img = match &it {
-            Item::Anime(i) => Some(crate::anime::paint(*i, w, w * 9 / 16)),
-            Item::Scene(i) => Some(scene(*i, w, w * 9 / 16)),
+            Item::Anime(i) => Some(crate::anime::paint(*i, w, w * 9 / 16, light())),
+            Item::Scene(i) => Some(scene(*i, w, w * 9 / 16, light())),
             Item::Art(i) => art_dir().and_then(|d| load(&d.join("previews").join(format!("{}.jpg", ART[*i].0)), w as u32)),
             Item::File(f) => {
                 // a full-size picture takes 30 MB or more while it is read: one at a time
@@ -226,7 +251,7 @@ pub fn soft(ctx: &egui::Context) -> Option<TextureHandle> {
     *g = Some(None);
     let (ctx, vp, demo) = (ctx.clone(), ctx.viewport_id(), crate::shared::is_demo());
     std::thread::spawn(move || {
-        let img = if demo { crate::anime::paint(0, 160, 90) } else { load(std::path::Path::new(&p::desktop_wallpaper()), 160).unwrap_or_else(|| scene(0, 160, 90)) };
+        let img = if demo { crate::anime::paint(0, 160, 90, light()) } else { load(std::path::Path::new(&p::desktop_wallpaper()), 160).unwrap_or_else(|| scene(0, 160, 90, None)) };
         let [w, h] = img.size;
         let rgb = image::RgbImage::from_fn(w as u32, h as u32, |x, y| { let c = img.pixels[y as usize * w + x as usize]; image::Rgb([c.r(), c.g(), c.b()]) });
         let big = image::imageops::resize(&image::imageops::blur(&rgb, 5.0), 480, (480 * h / w.max(1)).max(1) as u32, image::imageops::FilterType::CatmullRom);
@@ -269,7 +294,7 @@ fn look(ctx: egui::Context) {
         crate::pic::forget_desktop();
         *SOFT.lock().unwrap() = None;
         *DESK.lock().unwrap() = None;
-        let img = load(std::path::Path::new(&path), 1600).unwrap_or_else(|| scene(0, 960, 540));
+        let img = load(std::path::Path::new(&path), 1600).unwrap_or_else(|| scene(0, 960, 540, None));
         *DESK.lock().unwrap() = Some(ctx.load_texture("desktop", img, egui::TextureOptions::LINEAR));
         *last = now;
         // painting also hands the picture to the graphics card, long before it is needed
@@ -291,6 +316,52 @@ pub fn current(ctx: &egui::Context) -> Option<TextureHandle> {
 
 // ---------------------------------------------------------------- applying
 
+/// The light to paint in: that of the hour, or None when pictures keep their own.
+fn light() -> Option<Sun> {
+    // LANEKIT_HOUR asks for an hour in a check too
+    (!shared::is_demo() && shared::get().cfg.wallpaper_daylight || shared::is_demo() && std::env::var_os("LANEKIT_HOUR").is_some()).then(|| crate::day::now().0)
+}
+/// When the desktop was painted last, and in which light.
+static LIT: Mutex<Option<(std::time::Instant, Sun)>> = Mutex::new(None);
+/// Would anyone see the difference between two moments?
+fn differs(a: Sun, b: Sun) -> bool {
+    let (x, y) = (crate::day::look(a), crate::day::look(b));
+    let gap = |a: Color32, b: Color32| a.r().abs_diff(b.r()).max(a.g().abs_diff(b.g())).max(a.b().abs_diff(b.b()));
+    (0..4).any(|k| gap(x.sky[k], y.sky[k]) >= 7 || gap(x.cloud[k], y.cloud[k]) >= 9) || a.up() != b.up() || (a.way - b.way).abs() > 0.035
+}
+/// Paint the desktop again when the light has changed. Called every second; almost always there
+/// is nothing to do. Runs on a thread of its own, one at a time.
+pub fn relight() {
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let cfg = shared::get().cfg.clone();
+    if !cfg.wallpaper_daylight || !cfg.wallpaper_enabled || cfg.current_wallpaper.is_empty() {
+        return;
+    }
+    let least = if shared::get().stats.battery.is_some_and(|b| !b.1) { 600 } else { 180 };
+    let sun = crate::day::now().0;
+    match *LIT.lock().unwrap() {
+        Some((at, was)) if at.elapsed().as_secs() < least || !differs(was, sun) => return,
+        _ => {}
+    }
+    let Some(it) = library().into_iter().find(|i| matches!(i, Item::Anime(_) | Item::Scene(_)) && i.key() == cfg.current_wallpaper) else { return };
+    if BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        // only while our own painting is still on the desktop: somebody may have chosen another one in Windows
+        let ours = crate::config::Config::dir().join("wallpapers");
+        if PathBuf::from(p::desktop_wallpaper().to_lowercase()).starts_with(ours.to_string_lossy().to_lowercase()) {
+            if let Err(e) = apply(&it) {
+                shared::log('e', format!("wallpaper: {e}"));
+            }
+            forget();
+        }
+        // also after a failure, so it is not tried again every second
+        *LIT.lock().unwrap() = Some((std::time::Instant::now(), sun));
+        BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+    });
+}
+
 fn apply(it: &Item) -> Result<(), String> {
     let path = match it {
         Item::File(f) => f.clone(),
@@ -300,10 +371,18 @@ fn apply(it: &Item) -> Result<(), String> {
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
             let m = p::primary_monitor().0;
             let kind = if matches!(it, Item::Anime(_)) { "anime" } else { "scene" };
-            let f = dir.join(format!("{kind}-{i}-{}x{}.png", m.w(), m.h()));
-            if !f.exists() {
-                std::fs::write(&f, crate::capture::png(&if kind == "anime" { crate::anime::paint } else { scene }(*i, m.w() as usize, m.h() as usize))).map_err(|e| e.to_string())?;
+            let sun = light();
+            let f = if sun.is_some() {
+                // two files in turn: Explorer may still be reading the last one
+                let name = |s: &str| dir.join(format!("hour-{s}.png"));
+                if p::desktop_wallpaper().to_lowercase().ends_with("hour-a.png") { name("b") } else { name("a") }
+            } else {
+                dir.join(format!("{kind}-{i}-{}x{}.png", m.w(), m.h()))
+            };
+            if sun.is_some() || !f.exists() {
+                std::fs::write(&f, crate::capture::png(&if kind == "anime" { crate::anime::paint } else { scene }(*i, m.w() as usize, m.h() as usize, sun))).map_err(|e| e.to_string())?;
             }
+            *LIT.lock().unwrap() = sun.map(|s| (std::time::Instant::now(), s));
             f
         }
     };

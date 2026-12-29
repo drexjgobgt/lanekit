@@ -7,6 +7,7 @@ mod border;
 mod capture;
 mod config;
 mod control;
+mod day;
 mod dock;
 mod finder;
 mod fx;

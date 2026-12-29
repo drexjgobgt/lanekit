@@ -1417,6 +1417,26 @@ mod running {
         unsafe { ShellExecuteW(std::ptr::null_mut(), wide("runas").as_ptr(), wide(&super::expand_env(target)).as_ptr(), std::ptr::null(), std::ptr::null(), 1) as isize > 32 }
     }
 
+    /// The country set in Windows and its middle: two letters, latitude, longitude.
+    pub fn country() -> Option<(String, f32, f32)> {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetUserDefaultGeoName(name: *mut u16, len: i32) -> i32;
+            fn GetGeoInfoEx(place: *const u16, kind: i32, out: *mut u16, len: i32) -> i32;
+        }
+        unsafe {
+            let mut name = [0u16; 16];
+            if GetUserDefaultGeoName(name.as_mut_ptr(), 16) <= 0 {
+                return None;
+            }
+            let ask = |kind: i32| -> Option<f32> {
+                let mut b = [0u16; 32];
+                (GetGeoInfoEx(name.as_ptr(), kind, b.as_mut_ptr(), 32) > 0).then(|| text(&b))?.trim().replace(',', ".").parse().ok()
+            };
+            Some((text(&name), ask(2)?, ask(3)?))
+        }
+    }
+
     /// Windows itself speaks Indonesian.
     pub fn speaks_indonesian() -> bool {
         #[link(name = "kernel32")]
