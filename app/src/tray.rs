@@ -1,6 +1,6 @@
 //! The arrow in the Dock: a list of what is running, with and without a window.
 //! Which programs have a tray icon is read from Windows' own list of them; nothing
-//! is put into Explorer, so an app's own tray menu stays with Windows.
+//! is put into Explorer. An app's own tray menu opens from here too, see traymenu.rs.
 
 use crate::motion::{self, enter, nth, Feel};
 use crate::theme::{self, alpha, ic, pal, reg, semi, tr};
@@ -18,6 +18,8 @@ pub struct Prog {
     pub path: String,
     pub icon: String,
     pub mem: u64,
+    /// its icon is in the tray now and has a menu
+    pub menu: bool,
     /// empty: it runs in the background
     pub wins: Vec<Win>,
 }
@@ -59,7 +61,10 @@ pub fn family(path: &str) -> Option<String> {
 }
 
 fn scan(wins: &[Win]) -> Vec<Prog> {
-    let mut tray: Vec<String> = p::tray_programs().iter().map(|s| full_path(s)).filter(|s| is_app(s)).collect();
+    let mut icons = p::tray_programs();
+    icons.iter_mut().for_each(|i| i.path = full_path(&i.path));
+    icons.retain(|i| is_app(&i.path));
+    let mut tray: Vec<String> = icons.iter().map(|i| i.path.clone()).collect();
     tray.sort_by_key(|s| s.to_lowercase());
     tray.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     // one entry per app that has windows
@@ -67,24 +72,28 @@ fn scan(wins: &[Win]) -> Vec<Prog> {
     for w in wins {
         match out.iter_mut().find(|x| x.icon == w.icon) {
             Some(x) => x.wins.push(w.clone()),
-            None => out.push(Prog { name: String::new(), path: p::exe_path(w.hwnd), icon: w.icon.clone(), mem: 0, wins: vec![w.clone()] }),
+            None => out.push(Prog { name: String::new(), path: p::exe_path(w.hwnd), icon: w.icon.clone(), mem: 0, menu: false, wins: vec![w.clone()] }),
         }
     }
     let file = |s: &str| s.rsplit('\\').next().unwrap_or(s).to_lowercase();
     let want: Vec<String> = tray.iter().map(|s| file(s)).chain(out.iter().map(|x| file(&x.path))).collect();
     let mut mem: HashMap<String, u64> = HashMap::new();
-    for (_, path, m) in p::processes(|n| want.iter().any(|w| w == n)) {
+    let mut running = vec![];
+    for (pid, path, m) in p::processes(|n| want.iter().any(|w| w == n)) {
         *mem.entry(path.to_lowercase()).or_default() += m;
+        running.push((pid, path.to_lowercase()));
     }
+    let menus = crate::traymenu::with_menu(&icons, &running);
     for t in tray {
         if mem.contains_key(&t.to_lowercase()) && !out.iter().any(|x| x.path.eq_ignore_ascii_case(&t)) {
-            out.push(Prog { name: String::new(), path: t.clone(), icon: t, mem: 0, wins: vec![] });
+            out.push(Prog { name: String::new(), path: t.clone(), icon: t, mem: 0, menu: false, wins: vec![] });
         }
     }
     static NAMES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
     let mut names = NAMES.lock().unwrap();
     let names = names.get_or_insert_with(HashMap::new);
     for x in &mut out {
+        x.menu = menus.contains(&x.path.to_lowercase());
         x.mem = mem.get(&x.path.to_lowercase()).copied().unwrap_or(0);
         x.name = names.entry(x.path.clone()).or_insert_with(|| {
             let f = file(&x.path);
@@ -120,8 +129,19 @@ pub fn look() {
     });
 }
 /// Names and sizes for `--cmd state`.
-pub fn known() -> Vec<(String, usize)> {
-    LIST.lock().unwrap().as_ref().map(|l| l.iter().map(|x| (x.path.clone(), x.wins.len())).collect()).unwrap_or_default()
+pub fn known() -> Vec<(String, usize, bool)> {
+    LIST.lock().unwrap().as_ref().map(|l| l.iter().map(|x| (x.path.clone(), x.wins.len(), x.menu)).collect()).unwrap_or_default()
+}
+/// The three dots as they are on the screen, in pixels, for the live test.
+pub static DOTS: Mutex<p::Rect> = Mutex::new(p::Rect { l: 0, t: 0, r: 0, b: 0 });
+
+/// The app's own tray menu, at the pointer.
+fn menu(x: &Prog) {
+    let name = x.name.clone();
+    crate::traymenu::open(&x.path, || shared::dismiss_now(true), move || {
+        wm::push_ui(wm::UiEvent::Badge(if tr("a", "b") == "a" { format!("{name} tidak membagikan menunya") } else { format!("{name} does not share its menu") }));
+        look();
+    });
 }
 pub fn demo(l: Vec<Prog>) {
     *LIST.lock().unwrap() = Some(Arc::new(l));
@@ -239,7 +259,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
 
     // ---- keys
     let n = list.len();
-    let (mut go, mut del, mut quit) = (None, None, false);
+    let (mut go, mut del, mut own, mut quit) = (None, None, None, false);
     ctx.input(|i| {
         if n > 0 {
             if i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::Tab) && !i.modifiers.shift { st.sel = Some(st.sel.map_or(0, |s| (s + 1) % n)) }
@@ -317,16 +337,37 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         overlay::win_icon(ctx, &rows, Rect::from_center_size(pos2(q.left() + 28.0, q.center().y), Vec2::splat(32.0)), &x.icon, &x.name, a);
         let sure = st.sure.as_deref() == Some(&x.path);
         let bw = if sure { 86.0 } else { 28.0 };
+        let dots = x.menu && !sure;
         let b = Rect::from_center_size(pos2(row.right() - 10.0 - bw / 2.0, row.center().y), vec2(bw, 28.0));
-        let room = q.width() - 64.0 - if on { bw + 18.0 } else { 14.0 };
+        let room = q.width() - 64.0 - if on { bw + 18.0 + if dots { 34.0 } else { 0.0 } } else { 14.0 };
         theme::text(&rows, pos2(q.left() + 54.0, q.center().y - 9.0), Align2::LEFT_CENTER, &x.name, semi(12.0), alpha(c.text, a), room);
         let what = match x.wins.as_slice() {
+            _ if on && x.menu && crate::traymenu::asking(&x.path) => tr("membuka menunya…", "opening its menu…").to_string(),
             [] if on => tr("klik untuk membuka", "click to open").to_string(),
             [] => String::new(),
             [w] => format!("Desktop {}{}", w.desktop + 1, if w.minimized { tr(" · diminimize", " · minimized") } else { "" }),
             l => format!("{} {}", l.len(), tr("jendela", "windows")),
         };
         theme::text(&rows, pos2(q.left() + 54.0, q.center().y + 9.0), Align2::LEFT_CENTER, &[if x.mem > 0 { size(x.mem) } else { String::new() }, what].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · "), reg(11.0), alpha(c.sub, a), room);
+        if on && dots {
+            let m0 = p::primary_monitor().0;
+            let m = b.translate(vec2(-34.0, 0.0));
+            let mr = ui.interact(m.intersect(area), Id::new(("traym", &x.path, &x.icon)), Sense::click());
+            let hot = mr.contains_pointer() || crate::traymenu::asking(&x.path);
+            rows.rect_filled(m, CornerRadius::same(14), alpha(if hot { c.fill } else { c.shell_card }, a * lit));
+            for k in [-5.0, 0.0, 5.0] {
+                rows.circle_filled(m.center() + vec2(k, 0.0), 1.6, alpha(if hot { egui::Color32::WHITE } else { c.sub }, a * lit));
+            }
+            let px = |q: egui::Pos2| ((q - scr.min) * ppp).to_pos2();
+            let (s, e) = (px(m.min), px(m.max));
+            *DOTS.lock().unwrap() = crate::platform::Rect { l: s.x as i32 + m0.l, t: s.y as i32 + m0.t, r: e.x as i32 + m0.l, b: e.y as i32 + m0.t };
+            if mr.clicked() {
+                (own, hit) = (Some(i), true);
+            }
+        }
+        if res.secondary_clicked() && x.menu {
+            (own, hit) = (Some(i), true);
+        }
         if on {
             let br = ui.interact(b.intersect(area), Id::new(("trayx", &x.path, &x.icon)), Sense::click());
             let hot = br.contains_pointer();
@@ -337,7 +378,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
                 (del, hit) = (Some(i), true);
             }
         }
-        if res.clicked() && del != Some(i) {
+        if res.clicked() && del != Some(i) && own != Some(i) {
             (go, hit) = (Some(i), true);
         }
     }
@@ -365,7 +406,12 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     if !hit && ctx.input(|i| i.pointer.any_click()) && !r.contains(ctx.pointer_latest_pos().unwrap_or_default()) {
         quit = true;
     }
-    if let Some(x) = del.and_then(|i| list.get(i)) {
+    if let Some(x) = own.and_then(|i| list.get(i)) {
+        if live {
+            menu(x);
+        }
+        ctx.request_repaint();
+    } else if let Some(x) = del.and_then(|i| list.get(i)) {
         // a window can ask to save; a program without one is simply ended, so ask first
         if x.wins.is_empty() && st.sure.as_deref() != Some(&x.path) {
             st.sure = Some(x.path.clone());
@@ -416,7 +462,7 @@ mod tests {
     #[test]
     fn background_comes_first() {
         let w = Win { hwnd: 1, title: "t".into(), exe: "b.exe".into(), icon: "b".into(), desktop: 0, minimized: false, frame: Default::default() };
-        let x = |n: &str, wins: Vec<Win>| Prog { name: n.into(), path: n.into(), icon: n.into(), mem: 1, wins };
+        let x = |n: &str, wins: Vec<Win>| Prog { name: n.into(), path: n.into(), icon: n.into(), mem: 1, menu: false, wins };
         let mut l = vec![x("b", vec![w]), x("Z", vec![]), x("a", vec![])];
         order(&mut l);
         assert_eq!(l.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["a", "Z", "b"]);

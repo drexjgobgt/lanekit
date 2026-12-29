@@ -183,7 +183,7 @@ fn write_state(path: &str) {
         "settings": s.settings_open, "clips": s.clips.len(), "apps": s.apps.len(), "stats": format!("{:?}", s.stats),
         "windows": s.wins.iter().map(|w| serde_json::json!({"hwnd": w.hwnd, "title": w.title, "desktop": w.desktop + 1, "minimized": w.minimized, "frame": r(w.frame)})).collect::<Vec<_>>(),
         "paints": crate::PAINTS.iter().map(|p| p.load(Ordering::Relaxed)).collect::<Vec<_>>(), "refreshes": REFRESHES.load(Ordering::Relaxed),
-        "arrow": r(*crate::tray::ARROW.lock().unwrap()), "running": running.iter().map(|x| serde_json::json!({"path": x.0, "windows": x.1})).collect::<Vec<_>>(), "ask": ask, "sel": s.sel, "query": s.query,
+        "arrow": r(*crate::tray::ARROW.lock().unwrap()), "running": running.iter().map(|x| serde_json::json!({"path": x.0, "windows": x.1, "menu": x.2})).collect::<Vec<_>>(), "dots": r(*crate::tray::DOTS.lock().unwrap()), "ask": ask, "sel": s.sel, "query": s.query,
         "update": {"state": up.state, "version": up.version, "percent": up.percent, "error": up.error},
         "fx_ms": times, "keys": switch::diary(),
         "logs": s.logs.iter().rev().take(20).map(|l| format!("{} {}", l.1, l.2)).collect::<Vec<_>>(),

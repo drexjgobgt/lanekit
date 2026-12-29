@@ -768,7 +768,7 @@ mod tests {
         crate::shared::init(crate::config::Config::default());
         shared_apps();
         let mut keys: Vec<(String, String)> = installed().into_iter().map(|a| (a.target, a.name)).collect();
-        for path in crate::platform::tray_programs().iter().map(|s| crate::tray::full_path(s)).chain(crate::platform::processes(|_| true).into_iter().map(|p| p.1)) {
+        for path in crate::platform::tray_programs().iter().map(|s| crate::tray::full_path(&s.path)).chain(crate::platform::processes(|_| true).into_iter().map(|p| p.1)) {
             if !keys.iter().any(|k| k.0.eq_ignore_ascii_case(&path)) {
                 let name = path.rsplit('\\').next().unwrap_or("").to_string();
                 keys.push((path, format!("* {name}")));

@@ -681,7 +681,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
         }
         let seats = &an.seats;
         let middle = |id: u64| seats.iter().position(|s| s.id == id && s.real).map(|k| (centers[k], seats[k].item.wins.clone()));
-        an.peek.paint(ctx, ui, &cfg, over, middle, bar, (max - size) * 0.9 + 9.0, now, dt, !live);
+        an.peek.paint(ctx, ui, &cfg, over, middle, ptr, bar, (max - size) * 0.9 + 9.0, now, dt, !live);
         if an.peek.moves() {
             ctx.request_repaint();
         }

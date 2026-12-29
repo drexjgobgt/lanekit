@@ -104,11 +104,12 @@ impl Peek {
     /// `over`: the icon under the pointer with its windows and its middle along the Dock.
     /// Returns true while it is to be seen.
     #[allow(clippy::too_many_arguments)]
-    pub fn paint(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, cfg: &Config, over: Option<(u64, &[Win])>, middle: impl Fn(u64) -> Option<(f32, Vec<Win>)>, bar: Rect, gap: f32, now: f64, dt: f32, demo: bool) {
+    pub fn paint(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, cfg: &Config, over: Option<(u64, &[Win])>, middle: impl Fn(u64) -> Option<(f32, Vec<Win>)>, ptr: Option<Pos2>, bar: Rect, gap: f32, now: f64, dt: f32, demo: bool) {
         let c = pal();
         let scr = ctx.screen_rect();
         let side = cfg.dock_position != "bottom";
-        let ptr = ctx.input(|i| i.pointer.latest_pos());
+        // `ptr` is asked from Windows: egui hears nothing while the Dock lets clicks through
+        let was = self.seat.zip(self.zone);
         let inside = self.zone.is_some_and(|z| ptr.is_some_and(|q| z.contains(q)));
         // ---- which icon
         match over {
@@ -189,6 +190,12 @@ impl Peek {
             "right" => Rect::from_min_max(r.min, pos2(bar.left(), r.bottom())),
             _ => Rect::from_min_max(r.min, pos2(r.right(), bar.top())),
         }.expand(3.0));
+        // one was closed and the row got shorter under the pointer: it stays until the pointer goes
+        if let (Some((seat, old)), Some(new), Some(q)) = (was, self.zone, ptr) {
+            if self.seat == Some(seat) && old.contains(q) && !new.contains(q) {
+                self.zone = Some(old);
+            }
+        }
         let mut pa = ui.painter().clone();
         pa.set_opacity(o);
         pa.rect(r, 14.0, c.shell, Stroke::new(1.0_f32, c.border), StrokeKind::Inside);

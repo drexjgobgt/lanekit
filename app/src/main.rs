@@ -37,6 +37,7 @@ mod sys;
 mod theme;
 mod touchpad;
 mod tray;
+mod traymenu;
 mod update;
 mod wallpaper;
 mod widgets;
@@ -462,7 +463,7 @@ fn demo(view: &str) {
     }
     if view == "tray" {
         let wins = shared::get().wins.clone();
-        let p = |n: &str, icon: &str, mem: u64, wins: Vec<wm::Win>| tray::Prog { name: n.into(), path: icon.into(), icon: icon.into(), mem: mem << 20, wins };
+        let p = |n: &str, icon: &str, mem: u64, wins: Vec<wm::Win>| tray::Prog { name: n.into(), path: icon.into(), icon: icon.into(), mem: mem << 20, menu: wins.is_empty(), wins };
         tray::demo(vec![
             p("Bento Mail", "demo:b", 184, vec![]), p("Comet Chat", "demo:c", 412, vec![]), p("Ember Music", "demo:e", 236, vec![]), p("Harbor VPN", "demo:h", 58, vec![]),
             p(tr("Kalkulator", "Calculator"), &wins[3].icon, 31, wins[3..4].to_vec()), p("Notepad", &wins[0].icon, 47, wins[..1].to_vec()), p("Paint", &wins[4].icon, 96, wins[4..5].to_vec()),

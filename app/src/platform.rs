@@ -854,14 +854,19 @@ mod ext {
 
     // ---- the Windows taskbar
 
+    // not the one of traymenu.rs, that stands in front for a moment
     fn taskbars() -> Vec<isize> {
-        all_top_windows().into_iter().filter(|&w| matches!(class_name(w).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")).collect()
+        all_top_windows().into_iter().filter(|&w| matches!(class_name(w).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") && window_pid(w) != own_pid()).collect()
+    }
+    /// Explorer's main taskbar.
+    pub fn taskbar() -> isize {
+        taskbars().into_iter().find(|&w| class_name(w) == "Shell_TrayWnd").unwrap_or(0)
     }
     fn appbar(msg: u32, state: isize) -> usize {
         unsafe {
             let mut d: APPBARDATA = std::mem::zeroed();
             d.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
-            d.hWnd = FindWindowW(wide("Shell_TrayWnd").as_ptr(), std::ptr::null());
+            d.hWnd = h(taskbar());
             d.lParam = state;
             SHAppBarMessage(msg, &mut d)
         }
@@ -1335,7 +1340,7 @@ mod running {
 
     /// Every program that ever had a tray icon, the way Windows writes it down for
     /// its own settings page. Known folders are written as ids.
-    pub fn tray_programs() -> Vec<String> {
+    pub fn tray_programs() -> Vec<crate::traymenu::Icon> {
         const ROOT: &str = "Control Panel\\NotifyIconSettings";
         let mut v = vec![];
         unsafe {
@@ -1352,7 +1357,16 @@ mod running {
                 let mut buf = [0u16; 1024];
                 let mut len = std::mem::size_of_val(&buf) as u32;
                 if RegGetValueW(k, name.as_ptr(), wide("ExecutablePath").as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr() as *mut _, &mut len) == 0 {
-                    v.push(text(&buf));
+                    let path = text(&buf);
+                    let mut id = 0u32;
+                    let mut four = 4u32;
+                    let id = (RegGetValueW(k, name.as_ptr(), wide("UID").as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut id as *mut _ as *mut _, &mut four) == 0).then_some(id);
+                    len = std::mem::size_of_val(&buf) as u32;
+                    let guid = (RegGetValueW(k, name.as_ptr(), wide("IconGuid").as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr() as *mut _, &mut len) == 0)
+                        .then(|| text(&buf).chars().filter(|c| c.is_ascii_hexdigit()).collect::<String>())
+                        .and_then(|s| u128::from_str_radix(&s, 16).ok())
+                        .map(windows_sys::core::GUID::from_u128);
+                    v.push(crate::traymenu::Icon { path, id, guid });
                 }
             }
             RegCloseKey(k);
