@@ -238,8 +238,8 @@ pub fn drop_thumbs() {
     *THUMBS.lock().unwrap() = None;
 }
 
-/// 1600 px wide: 5.8 MB at 16:9, kept for as long as LaneKit runs.
-static DESK: Mutex<Option<TextureHandle>> = Mutex::new(None);
+/// 1600 px wide: 5.8 MB at 16:9.
+static DESK: Mutex<Option<crate::park::Parked>> = Mutex::new(None);
 static CTX: OnceLock<egui::Context> = OnceLock::new();
 static SOFT: Mutex<Option<Option<TextureHandle>>> = Mutex::new(None);
 /// The desktop's picture out of focus, for behind the app list. Small: 0.5 MB.
@@ -295,9 +295,8 @@ fn look(ctx: egui::Context) {
         *SOFT.lock().unwrap() = None;
         *DESK.lock().unwrap() = None;
         let img = load(std::path::Path::new(&path), 1600).unwrap_or_else(|| scene(0, 960, 540, None));
-        *DESK.lock().unwrap() = Some(ctx.load_texture("desktop", img, egui::TextureOptions::LINEAR));
+        *DESK.lock().unwrap() = Some(crate::park::Parked::new(&ctx, "desktop", img));
         *last = now;
-        // painting also hands the picture to the graphics card, long before it is needed
         crate::pulse::repaint(crate::OVERLAY_ID);
         crate::pulse::repaint(crate::NOTCH_ID);
     });
@@ -307,11 +306,21 @@ pub fn current(ctx: &egui::Context) -> Option<TextureHandle> {
     if crate::shared::is_demo() {
         return thumb(ctx, &Item::Anime(0), 1600);
     }
+    ready(ctx);
+    DESK.lock().unwrap().as_mut()?.get(ctx).map(|t| t.0)
+}
+/// Have it read before anybody wants to see it.
+pub fn ready(ctx: &egui::Context) {
     CTX.get_or_init(|| {
         look(ctx.clone());
         ctx.clone()
     });
-    DESK.lock().unwrap().clone()
+}
+/// Nobody has seen it for a while: only its file stays.
+pub fn rest(secs: u64) {
+    if let Some(d) = DESK.lock().unwrap().as_mut() {
+        d.rest(secs);
+    }
 }
 
 // ---------------------------------------------------------------- applying

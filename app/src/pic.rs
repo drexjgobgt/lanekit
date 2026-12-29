@@ -99,7 +99,19 @@ pub struct Shown {
 enum State {
     Reading,
     Bad,
-    Good(Shown),
+    Good(Held),
+}
+/// A picture that was read; its points are with the graphics card only while it is seen.
+struct Held {
+    p: crate::park::Parked,
+    light: Color32,
+    dark: Color32,
+}
+impl Held {
+    fn shown(&mut self, ctx: &egui::Context) -> Option<Shown> {
+        let (tex, since) = self.p.get(ctx)?;
+        Some(Shown { tex, light: self.light, dark: self.dark, since })
+    }
 }
 static ALL: Mutex<Vec<(String, State)>> = Mutex::new(Vec::new());
 const MOST: u32 = 1300;
@@ -124,7 +136,7 @@ fn view() -> image::DynamicImage {
     image::RgbImage::from_raw(i.size[0] as u32, i.size[1] as u32, raw).unwrap_or_default().into()
 }
 /// Paint the view again when the light has changed. Called every second.
-pub fn relight(least: u64) {
+pub fn relight(ctx: &egui::Context, least: u64) {
     match *SEEN.lock().unwrap() {
         Some((at, was)) if at.elapsed().as_secs() >= least && crate::wallpaper::differs(was, crate::day::now().0) => {}
         _ => return,
@@ -134,13 +146,14 @@ pub fn relight(least: u64) {
         return;
     }
     SEEN.lock().unwrap().as_mut().unwrap().0 = std::time::Instant::now(); // one at a time
+    let ctx = ctx.clone();
     std::thread::spawn(move || {
         for k in keys {
             let blur = k.rsplit('|').next().and_then(|b| b.parse().ok()).unwrap_or(0);
             let Some(i) = read(std::path::Path::new(HOUR), blur) else { continue };
             let (l, d) = ends(&i);
             if let Some((_, State::Good(s))) = ALL.lock().unwrap().iter_mut().find(|e| e.0 == k) {
-                s.tex.set(i, egui::TextureOptions::LINEAR);
+                s.p.set(&ctx, i);
                 (s.light, s.dark) = (l, d);
             }
         }
@@ -158,7 +171,7 @@ fn read(p: &std::path::Path, blur: u32) -> Option<ColorImage> {
     }
     Some(ColorImage::from_rgb([i.width() as usize, i.height() as usize], &i))
 }
-fn everyone(ctx: &egui::Context) {
+pub fn everyone(ctx: &egui::Context) {
     for v in crate::surfaces() {
         ctx.request_repaint_of(v);
     }
@@ -172,13 +185,20 @@ pub fn get(ctx: &egui::Context, p: &Pic) -> Result<Option<Shown>, ()> {
     let path = p.path().ok_or(())?;
     let key = p.key();
     let mut g = ALL.lock().unwrap();
-    if let Some(e) = g.iter().find(|e| e.0 == key) {
+    match g.iter_mut().find(|e| e.0 == key).map(|e| &mut e.1) {
+        Some(State::Good(h)) => return Ok(h.shown(ctx)),
+        Some(State::Bad) => return Err(()),
         // while it is being made softer, the one from before stays
-        let old = || g.iter().rev().find_map(|e| match &e.1 { State::Good(s) if e.0.starts_with(&format!("{}|", p.file)) => Some(s.clone()), _ => None });
-        return match &e.1 { State::Reading => Ok(old()), State::Bad => Err(()), State::Good(s) => Ok(Some(s.clone())) };
+        Some(State::Reading) => return Ok(g.iter_mut().rev().find_map(|e| match &mut e.1 { State::Good(h) if e.0.starts_with(&format!("{}|", p.file)) => h.shown(ctx), _ => None })),
+        None => g.push((key, State::Reading)),
     }
-    g.push((key.clone(), State::Reading));
     drop(g);
+    start(ctx, p, path);
+    Ok(None)
+}
+/// Read the picture `p` in the background; it is in the list already.
+fn start(ctx: &egui::Context, p: &Pic, path: PathBuf) {
+    let key = p.key();
     let (ctx, blur) = (ctx.clone(), p.blur);
     std::thread::spawn(move || {
         // one at a time, and none that nobody waits for any more
@@ -190,16 +210,23 @@ pub fn get(ctx: &egui::Context, p: &Pic) -> Result<Option<Shown>, ()> {
         let new = match read(&path, blur) {
             Some(i) => {
                 let (light, dark) = ends(&i);
-                State::Good(Shown { tex: ctx.load_texture(&key, i, egui::TextureOptions::LINEAR), light, dark, since: std::time::Instant::now() })
+                State::Good(Held { p: crate::park::Parked::new(&ctx, &key, i), light, dark })
             }
             None => State::Bad,
         };
         if let Some(e) = ALL.lock().unwrap().iter_mut().find(|e| e.0 == key && matches!(e.1, State::Reading)) {
             e.1 = new;
         }
-        everyone(&ctx); // painting also hands it to the graphics card, before it is needed
+        everyone(&ctx);
     });
-    Ok(None)
+}
+/// Nobody has seen them for a while: only their files stay.
+pub fn rest(secs: u64) {
+    for e in ALL.lock().unwrap().iter_mut() {
+        if let State::Good(h) = &mut e.1 {
+            h.p.rest(secs);
+        }
+    }
 }
 /// There is a picture to show, or there will be in a moment.
 pub fn any(p: &Pic) -> bool {
@@ -215,7 +242,14 @@ pub fn keep(ctx: &egui::Context, cfg: &crate::config::Config) {
         g.retain(|e| keys.contains(&e.0) || busy && matches!(e.1, State::Good(_)));
     }
     for p in want {
-        let _ = get(ctx, p);
+        let Some(path) = p.path() else { continue };
+        let key = p.key();
+        let mut g = ALL.lock().unwrap();
+        if !g.iter().any(|e| e.0 == key) {
+            g.push((key, State::Reading));
+            drop(g);
+            start(ctx, p, path);
+        }
     }
 }
 /// Another wallpaper: whoever shows it reads the new one.

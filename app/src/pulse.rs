@@ -292,6 +292,8 @@ fn status() {
                 owed = Some(Instant::now());
             } else if owed.is_some_and(|t| Instant::now().saturating_duration_since(t).as_secs() >= 18) {
                 owed = None;
+                crate::pic::rest(10);
+                crate::wallpaper::rest(10);
                 // the drawing side frees what is gone with its next picture; then Windows may have the room back
                 repaint(crate::OVERLAY_ID);
                 std::thread::sleep(Duration::from_millis(400));
@@ -381,7 +383,9 @@ fn daylight() {
     if !busy && !fx::playing() {
         crate::wallpaper::relight();
         let on_battery = shared::get().stats.battery.is_some_and(|b| !b.1);
-        crate::pic::relight(crate::day::least(on_battery));
+        if let Some(c) = CTX.get() {
+            crate::pic::relight(c, crate::day::least(on_battery));
+        }
     }
 }
 

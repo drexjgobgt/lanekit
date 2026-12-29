@@ -79,7 +79,7 @@ fn ours(w: isize) -> bool {
 
 /// Everything the overlay window shows.
 pub fn paint(ctx: &egui::Context, live: bool) {
-    crate::wallpaper::current(ctx); // from the very first picture, so Mission Control finds it ready
+    crate::wallpaper::ready(ctx); // from the very first picture, so Mission Control finds it ready
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
         let pa = ui.painter().clone();
         let (ov, age) = {

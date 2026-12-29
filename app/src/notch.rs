@@ -555,7 +555,8 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
     let (main, r) = grow(o);
     let body = Rect::from_min_size(pos2(spread(W), main.top()), vec2(W, tall));
     let say = control::say(&cfg, &st);
-    let picture = crate::pic::get(ctx, &cfg.notch_pic).ok().flatten();
+    // asked for only when it is seen
+    let picture = (o > 0.0 || cfg.notch_pic.bar && !full).then(|| crate::pic::get(ctx, &cfg.notch_pic).ok().flatten()).flatten();
     let mut hot = r.union(rest);
     let round = match cfg.corner_style.as_str() { "pill" => 16.0, "square" => 4.0, _ => 13.0 };
     let radius = (round + 3.0 * an.hud.x * (bh > 40.0) as u8 as f32 + 7.0 * o).min(bh / 2.0 + 7.0 * o);
