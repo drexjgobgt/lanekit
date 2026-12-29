@@ -211,9 +211,9 @@ Measured from outside the app on an Intel i5-1235U laptop with a 60 Hz screen, o
 | Control Center, command to first movement | 33 ms |
 | Repeated frames in Dock, Control Center, Mission Control and desktop slides | 0 |
 | Desktop slide, time between frames | 16.7 ms median, 20.3 ms worst |
-| Processor use at rest | 0.3 to 0.8 % of one core |
+| Processor use at rest | 0.3 to 1 % of one core |
 | Private memory at rest | 50 MB |
-| Private memory after every panel was opened and closed | 72 to 87 MB |
+| Private memory after every panel was opened and closed | 60 to 90 MB |
 | Size of the program | 11 MB, plus 25 MB of pictures |
 
 Every animation uses one of three springs, follows your input, and can be turned round halfway without a jump. Set **Animations** to *Off* and nothing moves.

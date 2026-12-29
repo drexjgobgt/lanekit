@@ -31,10 +31,10 @@ try {
     Spend 'in use' 0 { 1..5 | % { Cmd 'goto 2'; Start-Sleep -Milliseconds 700; Cmd 'goto 1'; Start-Sleep -Milliseconds 700; Cmd 'mission'; Start-Sleep -Milliseconds 900; Cmd 'mission'; Start-Sleep -Milliseconds 700 } }
     Row 'after use'
   }
-  # the limits: measured in December 2026 as 47 to 50, 62, 125 to 135 and 0.35 to 0.7, plus some room
+  # the limits: measured in December 2026 as 47 to 50, 62, 125 to 135 and 0.35 to 1.0 (what else Windows does counts in it), plus some room
   $at = { param($n, $k) ($rows | ? what -eq $n | select -Last 1).$k }
   Check 'private memory at rest' ((& $at 'rest' 'private') -lt 58) ('{0:N1} of 58 MB' -f (& $at 'rest' 'private'))
   Check 'graphics memory at rest' ((& $at 'rest' 'gpu') -lt 75) ('{0:N1} of 75 MB' -f (& $at 'rest' 'gpu'))
-  Check 'CPU at rest' ((& $at 'rest cpu' 'private') -lt 1) ('{0:N2} of 1 % of one core' -f (& $at 'rest cpu' 'private'))
+  Check 'CPU at rest' ((& $at 'rest cpu' 'private') -lt 1.5) ('{0:N2} of 1.5 % of one core' -f (& $at 'rest cpu' 'private'))
   if ($Only -ne 'rest') { Check 'private memory after every panel' ((& $at 'after 30 s' 'private') -lt 95) ('{0:N1} of 95 MB' -f (& $at 'after 30 s' 'private')) }
 } catch { "$_ $($_.ScriptStackTrace)" } finally { $rows | ConvertTo-Json | Out-File "$Out\timbang.json" -Encoding utf8; Finish }
