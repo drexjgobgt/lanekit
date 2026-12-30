@@ -24,10 +24,34 @@ const ZONES: [(&str, f32); 35] = [
     ("Egypt", 30.0), ("South Africa", -28.0), ("Israel", 32.0), ("Turkey", 40.0), ("Arab", 24.0), ("E. Africa", -1.0), ("Russian", 56.0), ("Iran", 34.0), ("Pakistan", 30.0), ("India", 22.0), ("Bangladesh", 24.0),
     ("SE Asia", 1.0), ("Singapore", 3.0), ("China", 32.0), ("Tokyo", 35.5), ("Korea", 37.0), ("AUS Eastern", -34.0),
 ];
+/// Cities to choose from; the first of each Indonesian time zone also stands for the zone.
+pub const CITIES: [(&str, f32, f32); 14] = [
+    ("Jakarta", -6.2, 106.82), ("Makassar", -5.14, 119.42), ("Jayapura", -2.54, 140.71),
+    ("Balikpapan", -1.27, 116.83), ("Bandung", -6.91, 107.61), ("Denpasar", -8.65, 115.22), ("Manado", 1.48, 124.85), ("Medan", 3.59, 98.67), ("Padang", -0.95, 100.35), ("Palembang", -2.98, 104.75), ("Pontianak", -0.03, 109.33), ("Semarang", -6.98, 110.42), ("Surabaya", -7.26, 112.75), ("Yogyakarta", -7.8, 110.37),
+];
+fn city(name: &str) -> Option<Place> {
+    CITIES.iter().find(|c| c.0 == name).map(|c| Place { lat: c.1, lon: c.2 })
+}
+/// The city chosen in Settings; empty when Windows' own settings decide.
+static CITY: Mutex<String> = Mutex::new(String::new());
+pub fn live_in(name: &str) {
+    let mut c = CITY.lock().unwrap();
+    if *c != name {
+        *c = name.into();
+        *PLACE.lock().unwrap() = None;
+    }
+}
 /// `offset_h` is the time zone without summer time, `name` what Windows calls it.
 fn place_of(country: Option<(&str, f32, f32)>, offset_h: f32, name: &str) -> Place {
     let zone = offset_h * 15.0;
     let people = ZONES.iter().find(|z| name.starts_with(z.0)).map(|z| z.1);
+    // Indonesia by its three zones, also on a PC that is set to a country far away
+    let far = country.is_none_or(|c| ((c.2 - zone + 540.0).rem_euclid(360.0) - 180.0).abs() > 40.0);
+    if country.is_some_and(|c| c.0 == "ID") || far && name.starts_with("SE Asia") {
+        if let Some(c) = [7.0, 8.0, 9.0].iter().position(|z| *z == offset_h) {
+            return Place { lat: CITIES[c].1, lon: CITIES[c].2 };
+        }
+    }
     match country {
         // this far from its own time lies no country but the widest
         Some((iso, lat, lon)) if ((lon - zone + 540.0).rem_euclid(360.0) - 180.0).abs() > 40.0 => Place { lat: people.unwrap_or(if iso == "RU" { lat } else { 30.0 }), lon: zone },
@@ -102,10 +126,13 @@ pub fn at(p: Place, t: DateTime<Local>) -> (Sun, Option<(f32, f32)>) {
     (sun, edges)
 }
 
+static PLACE: Mutex<Option<(i32, Place)>> = Mutex::new(None);
 pub fn place() -> Place {
-    static P: Mutex<Option<(i32, Place)>> = Mutex::new(None);
+    if let Some(p) = city(&CITY.lock().unwrap()) {
+        return p;
+    }
     let off = Local::now().offset().fix().local_minus_utc();
-    let mut g = P.lock().unwrap();
+    let mut g = PLACE.lock().unwrap();
     match *g {
         Some((o, p)) if o == off => p,
         _ => {
@@ -138,6 +165,11 @@ fn clock() -> DateTime<Local> {
 }
 pub fn now() -> (Sun, Option<(f32, f32)>) {
     at(place(), clock())
+}
+
+/// Sunrise and sunset of a day, in the hours of this PC.
+pub fn hours(d: chrono::NaiveDate) -> Option<(f32, f32)> {
+    at(place(), d.and_hms_opt(12, 0, 0)?.and_local_timezone(Local).earliest()?).1
 }
 
 /// What the light does to colours.
@@ -244,14 +276,26 @@ mod tests {
         near(edges(Place { lat: 51.5, lon: -0.1 }, 0.0, 355.0), (8.07, 15.88));
     }
 
+    /// Against sunrise-sunset.org, to three minutes.
+    #[test]
+    fn indonesian_cities_see_the_sun_on_time() {
+        for (name, zone, day, up, down) in [("Jakarta", 7.0, 364.0, 5.678, 18.158), ("Makassar", 8.0, 364.0, 5.868, 18.287), ("Jayapura", 9.0, 172.0, 5.660, 17.636)] {
+            let (r, s) = edges(city(name).unwrap(), zone, day);
+            assert!((r - up).abs() < 0.05 && (s - down).abs() < 0.05, "{name}: {r} {s} for {up} {down}");
+        }
+        assert_eq!(city("Atlantis"), None);
+    }
+
     #[test]
     fn wide_countries_use_their_zone() {
         let at = |c, z, n| { let p = place_of(c, z, n); (p.lat, p.lon) };
-        assert_eq!(at(Some(("ID", -5.0, 120.0)), 7.0, "SE Asia Standard Time"), (-5.0, 105.0));
+        assert_eq!(at(Some(("ID", -5.0, 120.0)), 7.0, "SE Asia Standard Time"), (-6.2, 106.82));
+        assert_eq!(at(Some(("ID", -5.0, 120.0)), 9.0, "Tokyo Standard Time"), (-2.54, 140.71));
+        assert_eq!(at(Some(("TH", 15.0, 101.0)), 7.0, "SE Asia Standard Time"), (15.0, 101.0));
         assert_eq!(at(Some(("ES", 40.0, -4.0)), 1.0, "Romance Standard Time"), (40.0, -4.0));
         assert_eq!(at(None, -5.0, "?"), (30.0, -75.0));
         // set to the United States, used in Jakarta
-        assert_eq!(at(Some(("US", 39.0, -98.0)), 7.0, "SE Asia Standard Time"), (1.0, 105.0));
+        assert_eq!(at(Some(("US", 39.0, -98.0)), 7.0, "SE Asia Standard Time"), (-6.2, 106.82));
         assert_eq!(at(Some(("US", 39.0, -98.0)), -10.0, "Hawaiian Standard Time"), (21.0, -150.0));
         assert_eq!(at(Some(("CL", -30.0, -71.0)), -4.0, "Pacific SA Standard Time"), (-30.0, -71.0));
     }

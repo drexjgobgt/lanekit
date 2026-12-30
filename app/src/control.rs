@@ -6,6 +6,7 @@ use crate::widgets::Touch as _;
 use crate::config::Config;
 use crate::glass::Skin;
 use crate::motion::{self, Feel, Spring};
+use crate::notch::{Cover, NIGHT, SOFT};
 use crate::shared::{self, Stats};
 use crate::sound::{self, Output, Voice};
 use crate::sys::{self, Media};
@@ -77,6 +78,8 @@ struct State {
     scroll: f32,
     minutes: u32,
     seek: Option<f32>,
+    /// the day of the calendar that was pressed
+    day: Option<chrono::NaiveDate>,
     spots: Vec<(String, p::Rect)>,
     /// those of the picture that is being drawn
     next: Vec<(String, p::Rect)>,
@@ -121,9 +124,44 @@ pub fn demo(view: &str) {
         s.tab = match view { "stats" => Tab::Stats, "calendar" => Tab::Calendar, _ => Tab::Media };
     });
     meter::demo();
+    PLAYER.lock().unwrap().0 = (view != "empty" && view != "many").then(|| Voice { path: "demo:e".into(), name: tr("Pemutar", "Player").into(), volume: 70, muted: false, playing: true });
+    if view == "calendar" {
+        let d = |n| chrono::NaiveDate::from_ymd_opt(2026, 12, n).unwrap();
+        crate::jot::set(d(30), tr("Kirim laporan ke tim, lalu telepon Ibu", "Send the report to the team, then call Mum"));
+        crate::jot::set(d(24), tr("Beli kado", "Buy a present"));
+    }
     let o = |n: &str, on| Output { id: n.into(), name: n.into(), on };
     let v = |n: &str, e: &str, volume, playing| Voice { path: e.into(), name: n.into(), volume, muted: false, playing };
     *SOUND.lock().unwrap() = (vec![o("Speakers", true), o("Headphones", false)], vec![v("Ember Music", "demo:e", 80, true), v("Raven Browser", "demo:r", 45, true), v("Comet Chat", "demo:c", 100, false), v(tr("Suara Windows", "Windows sounds"), "", 60, false)]);
+}
+/// The sound of the player whose song is shown, and when it was last moved here.
+static PLAYER: Mutex<(Option<Voice>, Option<Instant>)> = Mutex::new((None, None));
+pub fn player() -> Option<Voice> {
+    PLAYER.lock().unwrap().0.clone()
+}
+/// Ask Windows how loud it is. What was just set here is newer than the answer.
+pub fn ask_player(app_id: Option<&str>) {
+    let v = app_id.and_then(sound::player);
+    let mut p = PLAYER.lock().unwrap();
+    if p.1.is_none_or(|t| t.elapsed().as_millis() > 700) && p.0 != v {
+        p.0 = v;
+        drop(p);
+        crate::pulse::repaint(crate::NOTCH_ID);
+    }
+}
+fn set_player(volume: Option<u32>, muted: bool, acts: &mut Acts) {
+    let mut p = PLAYER.lock().unwrap();
+    let Some(v) = p.0.as_mut() else { return };
+    (v.volume, v.muted) = (volume.unwrap_or(v.volume), muted);
+    p.1 = Some(Instant::now());
+    acts.push(Box::new(|| {
+        // one at a time and always the newest, like the other sliders
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(v) = player() {
+            sound::set_voice(&v.path, Some(v.volume), Some(v.muted));
+        }
+    }));
 }
 fn load_sound() {
     std::thread::spawn(|| {
@@ -134,6 +172,23 @@ fn load_sound() {
 }
 pub type Acts = Vec<Box<dyn FnOnce() + Send>>;
 
+/// How a slider sits on its ground.
+#[derive(Clone, Copy, PartialEq)]
+enum Face {
+    /// on a card of its own
+    Card,
+    /// on what is there already
+    Bare,
+    /// the same, with its name and number above the bar
+    Named(&'static str),
+}
+/// How much a button with a word asks for.
+#[derive(Clone, Copy, PartialEq)]
+enum Word {
+    Main,
+    Plain,
+    Quiet,
+}
 struct Look {
     glyph: &'static str,
     name: &'static str,
@@ -215,22 +270,36 @@ impl Panel<'_> {
     /// The surface of a button: glass, brighter under the pointer, lavender when it is on.
     /// It gives way under the finger. Returns what is left of it and how much it is on.
     fn surface(&self, pa: &Painter, q: Rect, round: CornerRadius, lit: bool, res: &Response) -> (Rect, f32) {
+        self.surface_in(pa, q, round, lit, res, self.skin.lav)
+    }
+    fn surface_in(&self, pa: &Painter, q: Rect, round: CornerRadius, lit: bool, res: &Response, tint: Color32) -> (Rect, f32) {
         let s = self.skin;
         let on = self.light(res, "lit", lit);
         let over = self.ease(res.id.with("over"), res.hovered());
         let q = q.shrink(2.0 * self.ease(res.id.with("down"), res.is_pointer_button_down_on()));
         pa.rect_filled(q, round, mix(s.card, s.over, over));
         if on > 0.0 {
-            pa.rect_filled(q, round, alpha(s.lav, 0.15 * on));
+            pa.rect_filled(q, round, alpha(tint, 0.15 * on));
         }
-        pa.rect_stroke(q, round, Stroke::new(self.hair() * (1.0 + 0.6 * on), mix(s.edge, alpha(s.lav, 0.9), on)), StrokeKind::Inside);
+        pa.rect_stroke(q, round, Stroke::new(self.hair() * (1.0 + 0.6 * on), mix(s.edge, alpha(tint, 0.9), on)), StrokeKind::Inside);
         (q, on)
     }
     /// A small button with a word on it.
-    fn button(&self, ui: &mut egui::Ui, pa: &Painter, q: Rect, name: &str, say: &str) -> bool {
+    fn button(&self, ui: &mut egui::Ui, pa: &Painter, q: Rect, name: &str, say: &str, kind: Word) -> bool {
+        let (s, c) = (self.skin, self.skin.c);
         let res = self.press(ui, q, ("word", name), name);
-        let (f, _) = self.surface(pa, q, CornerRadius::same(10), false, &res);
-        theme::text(pa, f.center(), Align2::CENTER_CENTER, say, self.semi(11.0), self.skin.c.text, f.width() - 8.0);
+        let round = CornerRadius::same(10);
+        let over = self.ease(res.id.with("over"), res.hovered());
+        let (f, ink) = match kind {
+            Word::Main => {
+                let f = q.shrink(2.0 * self.ease(res.id.with("down"), res.is_pointer_button_down_on()));
+                pa.rect_filled(f, round, s.lav.lerp_to_gamma(if c.dark { Color32::WHITE } else { Color32::BLACK }, 0.14 * over));
+                (f, s.on)
+            }
+            Word::Plain => (self.surface(pa, q, round, false, &res).0, c.text),
+            Word::Quiet => (self.surface(pa, q, round, false, &res).0, mix(c.sub, c.text, over)),
+        };
+        theme::text(pa, f.center(), Align2::CENTER_CENTER, say, self.semi(11.0), ink, f.width() - 8.0);
         res.clicked()
     }
     /// A sign that answers the pointer, without a surface of its own.
@@ -263,10 +332,12 @@ impl Panel<'_> {
     /// A card that fills like a slider: a sign, the bar, the number. Drag, click, or turn the wheel.
     /// The sign is left to the caller; its place comes back.
     #[allow(clippy::too_many_arguments)]
-    fn level(&self, ui: &mut egui::Ui, pa: &Painter, q: Rect, v: &mut u32, id: &str, dim: bool, unit: &str) -> (bool, Pos2) {
+    fn level(&self, ui: &mut egui::Ui, pa: &Painter, q: Rect, v: &mut u32, id: &str, dim: bool, unit: &str, face: Face) -> (bool, Pos2) {
         let s = self.skin;
-        let room = if unit.is_empty() { 66.0 } else { 100.0 };
-        let line = Rect::from_min_max(pos2(q.left() + self.u(57.0), q.center().y - self.u(7.5)), pos2(q.right() - self.u(room - 11.0), q.center().y + self.u(7.5)));
+        let named = matches!(face, Face::Named(_));
+        let room = if named { 28.0 } else if unit.is_empty() { 66.0 } else { 100.0 };
+        let mid = if named { q.top() + q.height() * 0.70 } else { q.center().y };
+        let line = Rect::from_min_max(pos2(q.left() + self.u(57.0), mid - self.u(7.5)), pos2(q.right() - self.u(room - 11.0), mid + self.u(7.5)));
         let touch = Rect::from_min_max(pos2(line.left() - self.u(8.0), q.top()), pos2(line.right() + self.u(8.0), q.bottom()));
         self.spot(id, line);
         let res = ui.touch(touch, Id::new(("level", id)), if self.live { Sense::click_and_drag() } else { Sense::hover() });
@@ -280,7 +351,9 @@ impl Panel<'_> {
         let over = self.ease(res.id.with("over"), res.hovered() || res.dragged());
         // under the finger it is exact, from elsewhere it glides
         let t = motion::value(self.ctx, res.id.with("fill"), *v as f32, Feel::Quick, res.dragged() || self.fresh) / 100.0;
-        self.card(pa, q);
+        if face == Face::Card {
+            self.card(pa, q);
+        }
         pa.rect_filled(line, line.height() / 2.0, s.track);
         let r = self.u(10.0);
         let x = line.left() + r + (line.width() - 2.0 * r) * t;
@@ -292,7 +365,13 @@ impl Panel<'_> {
         if !s.c.dark {
             pa.circle_stroke(pos2(x, line.center().y), r * (1.0 + 0.1 * over), Stroke::new(self.hair(), Color32::from_black_alpha(50)));
         }
-        pa.text(pos2(q.right() - self.u(17.0), q.center().y), Align2::RIGHT_CENTER, format!("{v}{unit}"), self.semi(12.0), s.c.text);
+        if let Face::Named(n) = face {
+            let y = q.top() + q.height() * 0.28;
+            let w = theme::text(pa, pos2(line.left(), y), Align2::LEFT_CENTER, n, self.semi(12.0), s.c.text, line.width() * 0.7);
+            pa.text(pos2(line.left() + w + self.u(12.0), y), Align2::LEFT_CENTER, format!("{v}{unit}"), self.reg(12.0), s.c.sub);
+        } else {
+            pa.text(pos2(q.right() - self.u(17.0), q.center().y), Align2::RIGHT_CENTER, format!("{v}{unit}"), self.semi(12.0), s.c.text);
+        }
         (*v != old, pos2(q.left() + self.u(30.0), q.center().y))
     }
     fn toggle(&self, ui: &mut egui::Ui, pa: &Painter, at: Pos2, on: bool, name: &str) -> bool {
@@ -360,7 +439,7 @@ impl Panel<'_> {
 
 /// The three columns.
 impl Panel<'_> {
-    pub fn paint(&self, ui: &mut egui::Ui, pa: &Painter, media: Option<&Media>, art: Option<egui::TextureId>, picture: Option<&crate::pic::Shown>, acts: &mut Acts) {
+    pub fn paint(&self, ui: &mut egui::Ui, pa: &Painter, media: Option<&Media>, art: Option<Cover>, picture: Option<&crate::pic::Shown>, acts: &mut Acts) {
         let st = with(|s| {
             s.next.clear();
             s.clone()
@@ -422,7 +501,7 @@ impl Panel<'_> {
         if self.toggle(ui, pa, self.p(498.0, 819.0), quiet, "hush") {
             change(acts, move |n| n.notif_quiet = !quiet);
         }
-        if self.button(ui, pa, self.q(536.0, 801.0, 709.0, 837.0), "note-settings", tr("Atur Notifikasi", "Notification Settings")) {
+        if self.button(ui, pa, self.q(536.0, 801.0, 709.0, 837.0), "note-settings", tr("Atur Notifikasi", "Notification Settings"), Word::Plain) {
             shared::get().panel = false;
             acts.push(Box::new(|| { p::launch_with("ms-settings:notifications", ""); }));
         }
@@ -527,14 +606,14 @@ impl Panel<'_> {
             // half cut off by the end of the list they are no buttons
             let live = Panel { live: self.live && y > area.top() && y + self.u(35.0) < area.bottom() + 1.0, ..*self };
             let mut bx = x;
-            let mut word = |ui: &mut egui::Ui, name: String, say: &str| {
+            let mut word = |ui: &mut egui::Ui, name: String, say: &str, kind: Word| {
                 let w = crate::notch::wide(&pa, say, &self.semi(11.0)) + self.u(28.0);
                 let b = Rect::from_min_size(pos2(bx, y), vec2(w, self.u(35.0)));
                 bx += w + self.u(12.0);
-                live.button(ui, &pa, b, &name, say)
+                live.button(ui, &pa, b, &name, say, kind)
             };
-            let open = !target.is_empty() && word(ui, format!("note{i}open"), tr("Buka", "Open"));
-            if word(ui, format!("note{i}x"), tr("Hapus", "Dismiss")) {
+            let open = !target.is_empty() && word(ui, format!("note{i}open"), tr("Buka", "Open"), Word::Main);
+            if word(ui, format!("note{i}x"), tr("Hapus", "Dismiss"), Word::Quiet) {
                 pushed.entry(nid).or_default().1 = true;
                 acts.push(Box::new(move || crate::notify::remove(Some(nid))));
                 self.ctx.request_repaint();
@@ -846,15 +925,18 @@ impl Panel<'_> {
             let to = match id { "wifi" => "ms-availablenetworks:", "bluetooth" => "ms-settings:bluetooth", _ => "" };
             let arrow = Rect::from_min_max(pos2(q.right() - self.u(38.0), q.top()), q.max);
             let more = (!to.is_empty()).then(|| me.press(ui, arrow, ("more", id), &format!("{id}>")));
-            let (f, on) = self.surface(pa, q, ROUND, l.on, &res);
+            // the fast mode costs power: it is on in another colour
+            let tint = if id == "power" { s.amber } else { s.lav };
+            let (f, on) = self.surface_in(pa, q, ROUND, l.on, &res, tint);
             let k = if l.can { 1.0 } else { 0.45 };
-            self.icon(pa, f.left_center() + vec2(self.u(29.0), 0.0), l.glyph, 16.0, alpha(mix(c.sub, s.lav, on.max((id == "power") as u8 as f32)), k));
+            let glyph = if id == "power" { mix(s.lav, tint, on) } else { mix(c.sub, tint, on) };
+            self.icon(pa, f.left_center() + vec2(self.u(29.0), 0.0), l.glyph, 16.0, alpha(glyph, k));
             let near = res.contains_pointer() || more.as_ref().is_some_and(|m| m.hovered());
             let shown = more.as_ref().map_or(0.0, |m| self.ease(m.id.with("near"), near && l.can));
             let w = f.width() - self.u(58.0) - self.u(30.0) * shown;
             let up = if l.sub.is_empty() { 0.0 } else { self.u(10.5) };
             theme::text(pa, f.left_center() + vec2(self.u(51.0), -up), Align2::LEFT_CENTER, l.name, self.semi(12.0), alpha(c.text, k), w);
-            theme::text(pa, f.left_center() + vec2(self.u(51.0), self.u(10.5)), Align2::LEFT_CENTER, &l.sub, self.reg(11.0), alpha(c.sub, k), w);
+            theme::text(pa, f.left_center() + vec2(self.u(51.0), self.u(10.5)), Align2::LEFT_CENTER, &l.sub, self.reg(11.0), alpha(if id == "power" { mix(c.sub, tint, on) } else { c.sub }, k), w);
             if let Some(m) = more {
                 let over = self.ease(m.id.with("over"), m.hovered());
                 self.icon(pa, arrow.center() + vec2(1.5 * over, 0.0), ic::RIGHT, 9.0, alpha(mix(c.sub, c.text, over), shown));
@@ -869,8 +951,9 @@ impl Panel<'_> {
             }
         }
         // ---- volume and brightness
-        self.volume(ui, pa, self.q(780.0, 511.0, 1220.0, 568.0), true, acts);
-        self.brightness(ui, pa, self.q(780.0, 586.0, 1220.0, 643.0), acts);
+        self.card(pa, self.q(780.0, 508.0, 1220.0, 646.0));
+        self.volume(ui, pa, self.q(780.0, 511.0, 1220.0, 575.0), true, acts);
+        self.brightness(ui, pa, self.q(780.0, 576.0, 1220.0, 640.0), acts);
         // ---- eight quick buttons
         for (i, id) in quick(self.cfg).into_iter().enumerate() {
             let (x, y) = (780.0 + (i % 4) as f32 * 114.0, 664.0 + (i / 4) as f32 * 103.0);
@@ -895,7 +978,7 @@ impl Panel<'_> {
     fn volume(&self, ui: &mut egui::Ui, pa: &Painter, q: Rect, mixer: bool, acts: &mut Acts) {
         let c = self.skin.c;
         let (mut v, muted) = shared::get().volume;
-        let (new, at) = self.level(ui, pa, q, &mut v, "volume", muted, "");
+        let (new, at) = self.level(ui, pa, q, &mut v, "volume", muted, "", if mixer { Face::Named("Volume") } else { Face::Card });
         if new {
             shared::get().volume = (v, false);
             acts.push(newest(&VOLUME, v, sys::set_volume));
@@ -919,11 +1002,10 @@ impl Panel<'_> {
             (s.brightness, s.power.is_some())
         };
         let Some(mut b) = now else {
-            self.card(pa, q);
             theme::text(pa, q.center(), Align2::CENTER_CENTER, if known { tr("Kecerahan layar ini tidak bisa diatur", "This screen's brightness cannot be set") } else { tr("Kecerahan", "Brightness") }, self.reg(11.0), c.sub, q.width() - 16.0);
             return;
         };
-        let (new, at) = self.level(ui, pa, q, &mut b, "brightness", false, "");
+        let (new, at) = self.level(ui, pa, q, &mut b, "brightness", false, "", Face::Named(tr("Kecerahan", "Brightness")));
         self.icon(pa, at, ic::SUN, 16.0, c.sub);
         if new {
             let b = b.max(1);
@@ -952,7 +1034,7 @@ impl Panel<'_> {
                     }));
                 }
             }
-            if self.sign(ui, pa, pos2(r.right() - self.u(26.0), r.top() + 28.0), ic::CLOSE, 10.0, "back", tr("Tutup", "Close"), [c.sub, c.text]) {
+            if self.sign(ui, pa, pos2(r.left() + self.u(32.0), r.top() + 28.0), ic::ARROW_LEFT, 13.0, "back", tr("Kembali", "Back"), [c.sub, c.text]) {
                 self.back();
             }
             return;
@@ -1055,7 +1137,7 @@ impl Panel<'_> {
             theme::text(pa, pos2(r.left() + self.u(42.0), q.center().y), Align2::LEFT_CENTER, &v.name, self.reg(11.0), alpha(c.text, k), self.u(102.0));
             let mut x = v.volume;
             let me = live(q);
-            let (new, at) = me.level(ui, pa, q, &mut x, &format!("voice{i}"), v.muted, "");
+            let (new, at) = me.level(ui, pa, q, &mut x, &format!("voice{i}"), v.muted, "", Face::Card);
             if new {
                 if let Some(s) = SOUND.lock().unwrap().1.get_mut(i) {
                     (s.volume, s.muted) = (x, false);
@@ -1114,7 +1196,7 @@ impl Panel<'_> {
             }
         }
         let mut m = st.minutes;
-        let (new, sign) = self.level(ui, pa, Rect::from_min_size(pos2(at.x, at.y + high + gap), vec2(w, self.u(57.0))), &mut m, "minutes", false, tr(" mnt", " min"));
+        let (new, sign) = self.level(ui, pa, Rect::from_min_size(pos2(at.x, at.y + high + gap), vec2(w, self.u(57.0))), &mut m, "minutes", false, tr(" mnt", " min"), Face::Card);
         self.icon(pa, sign, ic::TIMER, 15.0, c.sub);
         if new {
             with(|s| s.minutes = m.max(1));
@@ -1126,7 +1208,7 @@ impl Panel<'_> {
 
     // ------------------------------------------------------------ the right column
 
-    fn right(&self, ui: &mut egui::Ui, pa: &Painter, st: &State, media: Option<&Media>, art: Option<egui::TextureId>, acts: &mut Acts) {
+    fn right(&self, ui: &mut egui::Ui, pa: &Painter, st: &State, media: Option<&Media>, art: Option<Cover>, acts: &mut Acts) {
         let (s, c) = (self.skin, self.skin.c);
         let bar = self.q(1273.0, 114.0, 1688.0, 164.0);
         pa.rect(bar, bar.height() / 2.0, s.card, Stroke::new(self.hair(), s.edge), StrokeKind::Inside);
@@ -1160,11 +1242,11 @@ impl Panel<'_> {
                 self.monitor(pa);
             }
             Tab::Stats => self.stats(pa),
-            Tab::Calendar => self.calendar(ui, pa, st),
+            Tab::Calendar => self.calendar(ui, pa, st, acts),
         }
     }
 
-    fn music(&self, ui: &mut egui::Ui, pa: &Painter, m: Option<&Media>, art: Option<egui::TextureId>, acts: &mut Acts) {
+    fn music(&self, ui: &mut egui::Ui, pa: &Painter, m: Option<&Media>, art: Option<Cover>, acts: &mut Acts) {
         let (s, c) = (self.skin, self.skin.c);
         let r = self.q(1273.0, 185.0, 1688.0, 513.0);
         let Some(m) = m else {
@@ -1175,32 +1257,46 @@ impl Panel<'_> {
             theme::text(pa, r.center() + vec2(0.0, self.u(38.0)), Align2::CENTER_CENTER, why, self.reg(11.0), c.sub, r.width() - 24.0);
             return;
         };
-        let (white, soft, dark) = (Color32::WHITE, theme::hex(0xD5D6E2), theme::hex(0x0E1019));
+        let (white, soft, dark) = (Color32::WHITE, theme::hex(SOFT), theme::hex(NIGHT));
         pa.rect_filled(r, ROUND, dark);
         // this card is dark in the light theme too
-        let bar = if s.c.dark { s.bar } else { [mix(s.lav, white, 0.25), mix(s.lav, white, 0.55)] };
+        let lav = if c.dark { s.lav } else { mix(s.lav, white, 0.5) };
+        let bar = if c.dark { s.bar } else { [mix(s.lav, white, 0.25), mix(s.lav, white, 0.55)] };
+        let ink = Skin { c: theme::Pal { dark: true, text: white, sub: soft, ..c }, lav, bar, track: Color32::from_rgba_premultiplied(48, 48, 48, 48), ..*s };
         match art {
-            Some(i) => theme::image(pa, r, i, 12.0, Color32::WHITE, theme::cover_uv(vec2(1.0, 1.0), r)),
-            None => {
-                crate::pic::shade(pa, r, ROUND, mix(m.accent, dark, 0.35), true, |t| 0.75 - 0.55 * t);
-                theme::art(pa, Rect::from_center_size(self.p(1480.0, 258.0), Vec2::splat(self.u(96.0))), "musik", 0.9);
+            Some(a) => {
+                theme::image(pa, r, a.soft, 12.0, white, theme::cover_uv(vec2(1.0, 1.0), r));
+                crate::pic::shade(pa, r, ROUND, dark, true, |t| a.veil + (0.92 - a.veil) * 0.5 * t);
             }
+            None => crate::pic::shade(pa, r, ROUND, mix(m.accent, dark, 0.35), true, |t| 0.55 - 0.40 * t),
         }
-        // white letters on any cover: 0.66 of this dark under them is enough even on white
-        crate::pic::shade(pa, r, ROUND, dark, true, |t| 0.16 + 0.56 * crate::pic::soft(t, 0.18, 0.46) + 0.12 * t);
         pa.rect_stroke(r, ROUND, Stroke::new(self.hair(), s.edge), StrokeKind::Inside);
+        let voice = player();
+        // without a volume the rest has more air
+        let down = if voice.is_some() { 0.0 } else { 1.0 };
         // ---- the cover opens the player
-        let top = self.q(1273.0, 185.0, 1688.0, 326.0);
-        let res = self.press(ui, top, "player", "player");
+        let res = self.press(ui, self.q(1285.0, 197.0, 1676.0, 305.0), "player", "player");
         let over = self.ease(res.id.with("over"), res.hovered());
-        if !m.app.is_empty() {
-            let g = { let mut j = egui::text::LayoutJob::simple_singleline(m.app.clone(), self.semi(11.0), white); j.wrap = egui::text::TextWrapping::truncate_at_width(self.u(220.0)); pa.layout_job(j) };
-            let b = Rect::from_min_size(self.p(1290.0, 200.0), g.size() + vec2(34.0, 9.0) * self.k);
-            pa.rect_filled(b, b.height() / 2.0, alpha(dark, 0.62 + 0.2 * over));
-            pa.galley(b.min + vec2(10.0, 4.5) * self.k, g, white);
-            self.icon(pa, b.right_center() - vec2(13.0 * self.k, 0.0), ic::RUN, 9.0 + over, white);
+        let thumb = self.q(1297.0, 209.0 + 8.0 * down, 1385.0, 297.0 + 8.0 * down).expand(1.5 * over);
+        match art {
+            Some(a) => {
+                theme::shadow(pa, thumb, 10, 90);
+                theme::image(pa, thumb, a.sharp, 10.0, white, theme::cover_uv(vec2(1.0, 1.0), thumb));
+            }
+            None => theme::art(pa, thumb, "musik", 0.9),
         }
-        if res.on_hover_text(tr("Buka pemutar", "Open the player")).clicked() {
+        let app = voice.as_ref().map_or(m.app.as_str(), |v| v.name.as_str());
+        let mut job = egui::text::LayoutJob::simple(m.title.clone(), self.semi(16.0), white, self.u(222.0));
+        job.wrap.max_rows = 2;
+        let title = pa.layout_job(job);
+        let by = if app.is_empty() { m.artist.clone() } else if m.artist.is_empty() { app.into() } else { format!("{}  ·  {app}", m.artist) };
+        let high = title.size().y + self.u(24.0);
+        let x = self.p(1401.0, 0.0).x;
+        let y = thumb.center().y - high / 2.0;
+        theme::text(pa, pos2(x, y + title.size().y + self.u(15.0)), Align2::LEFT_CENTER, &by, self.reg(11.0), soft, self.u(262.0));
+        pa.galley(pos2(x, y), title, white);
+        crate::notch::bars(pa, pos2(self.p(1644.0, 0.0).x, thumb.top() + self.u(16.0)), 1.1 * self.k, lav, m.playing.then(|| self.ctx.input(|i| i.time)));
+        if res.on_hover_text(if app.is_empty() { tr("Buka pemutar", "Open the player").to_string() } else { format!("{} {app}", tr("Buka", "Open")) }).clicked() {
             shared::get().panel = false;
             let id = m.app_id.clone();
             acts.push(Box::new(move || {
@@ -1212,13 +1308,11 @@ impl Panel<'_> {
                 }
             }));
         }
-        theme::text(pa, self.p(1299.0, 352.0), Align2::LEFT_CENTER, &m.title, self.semi(16.0), white, self.u(320.0));
-        theme::text(pa, self.p(1299.0, 380.0), Align2::LEFT_CENTER, &m.artist, self.reg(12.0), soft, self.u(320.0));
-        crate::notch::bars(pa, self.p(1637.0, 366.0), 1.1 * self.k, bar[1], m.playing.then(|| self.ctx.input(|i| i.time)));
         // ---- time line: drag it to another place in the song
         let mut at = (m.pos + if m.playing { m.at.map(|t| t.elapsed().as_secs_f32()).unwrap_or(0.0) } else { 0.0 }).min(m.len);
-        let line = self.q(1299.0, 410.0, 1663.0, 418.0);
-        let track = Color32::from_white_alpha(60);
+        let y = 324.0 + 16.0 * down;
+        let line = self.q(1299.0, y, 1663.0, y + 9.0);
+        let track = ink.track;
         pa.rect_filled(line, line.height() / 2.0, track);
         if m.len > 0.0 {
             let res = ui.touch(line.expand2(vec2(4.0, 9.0)), Id::new("cc-seek"), if self.live { Sense::click_and_drag() } else { Sense::hover() });
@@ -1251,9 +1345,11 @@ impl Panel<'_> {
             self.run(pa, Rect::from_min_max(line.min, pos2(x.max(line.left() + line.height()), line.bottom())), bar);
             pa.circle_filled(pos2(x, line.center().y), self.u(9.0) * (1.0 + 0.15 * over), white);
             let say = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
-            pa.text(self.p(1299.0, 470.0), Align2::LEFT_CENTER, format!("{} / {}", say(at), say(m.len)), self.reg(11.0), soft);
+            pa.text(self.p(1299.0, y + 27.0), Align2::LEFT_CENTER, say(at), self.reg(11.0), soft);
+            pa.text(self.p(1663.0, y + 27.0), Align2::RIGHT_CENTER, say(m.len), self.reg(11.0), soft);
         }
         // ---- buttons
+        let y = 400.0 + 34.0 * down;
         let key = |i: i32| -> Box<dyn FnOnce() + Send> {
             Box::new(move || {
                 sys::media_key(i);
@@ -1263,23 +1359,23 @@ impl Panel<'_> {
                 crate::pulse::repaint(crate::NOTCH_ID);
             })
         };
-        if self.sign(ui, pa, self.p(1427.0, 470.0), ic::PREV_ON, 16.0, "prev", tr("Sebelumnya", "Previous"), [white; 2]) {
+        if self.sign(ui, pa, self.p(1412.0, y), ic::PREV_ON, 16.0, "prev", tr("Sebelumnya", "Previous"), [white; 2]) {
             acts.push(key(-1));
         }
-        if self.sign(ui, pa, self.p(1533.0, 470.0), ic::NEXT_ON, 16.0, "next", tr("Berikutnya", "Next"), [white; 2]) {
+        if self.sign(ui, pa, self.p(1550.0, y), ic::NEXT_ON, 16.0, "next", tr("Berikutnya", "Next"), [white; 2]) {
             acts.push(key(1));
         }
-        let mid = self.p(1480.0, 470.0);
-        let b = Rect::from_center_size(mid, Vec2::splat(self.u(42.0)));
+        let mid = self.p(1481.0, y);
+        let b = Rect::from_center_size(mid, Vec2::splat(self.u(54.0)));
         let res = self.press(ui, b, "play", "play");
         let (over, down) = (self.ease(res.id.with("over"), res.hovered()), self.ease(res.id.with("down"), res.is_pointer_button_down_on()));
-        pa.circle_filled(mid, self.u(19.5) * (1.0 + 0.06 * over - 0.09 * down), white);
-        self.icon(pa, mid, if m.playing { ic::PAUSE_ON } else { ic::PLAY_ON }, 14.0, dark);
+        pa.circle_filled(mid, self.u(25.5) * (1.0 + 0.06 * over - 0.09 * down), mix(lav, white, 0.25 * over));
+        self.icon(pa, mid, if m.playing { ic::PAUSE_ON } else { ic::PLAY_ON }, 16.0, dark);
         if res.on_hover_text(tr("Putar atau jeda", "Play or pause")).clicked() {
             acts.push(key(0));
         }
         // only for players that can do it
-        let lit = |on: bool| if on { [bar[1]; 2] } else { [alpha(white, 0.62), white] };
+        let lit = |on: bool| if on { [lav; 2] } else { [alpha(white, 0.62), white] };
         let again = |ok: bool| {
             if ok {
                 let m = sys::media();
@@ -1288,32 +1384,52 @@ impl Panel<'_> {
             }
         };
         if let Some(on) = m.shuffle {
-            if self.sign(ui, pa, self.p(1606.0, 470.0), ic::SHUFFLE, 14.0, "shuffle", tr("Acak", "Shuffle"), lit(on)) {
+            if self.sign(ui, pa, self.p(1346.0, y), ic::SHUFFLE, 14.0, "shuffle", tr("Acak", "Shuffle"), lit(on)) {
                 shared::get().media.iter_mut().for_each(|m| m.shuffle = Some(!on));
                 acts.push(Box::new(move || again(sys::shuffle(!on))));
             }
         }
         if let Some(mode) = m.repeat {
-            if self.sign(ui, pa, self.p(1648.0, 470.0), if mode == 1 { ic::LOOP_ONE } else { ic::LOOP }, 14.0, "repeat", [tr("Ulangi", "Repeat"), tr("Mengulang lagu ini", "Repeating this song"), tr("Mengulang daftar", "Repeating the list")][mode.min(2) as usize], lit(mode > 0)) {
+            if self.sign(ui, pa, self.p(1616.0, y), if mode == 1 { ic::LOOP_ONE } else { ic::LOOP }, 14.0, "repeat", [tr("Ulangi", "Repeat"), tr("Mengulang lagu ini", "Repeating this song"), tr("Mengulang daftar", "Repeating the list")][mode.min(2) as usize], lit(mode > 0)) {
                 let next = [2, 0, 1][mode.min(2) as usize];
                 shared::get().media.iter_mut().for_each(|m| m.repeat = Some(next));
                 acts.push(Box::new(move || again(sys::repeat(next))));
             }
         }
+        // ---- how loud this player is, beside the volume of the PC
+        if let Some(v) = voice {
+            let q = self.q(1277.0, 441.0, 1681.0, 499.0);
+            let me = Panel { skin: &ink, ..*self };
+            let mut x = v.volume;
+            let (new, at) = me.level(ui, pa, q, &mut x, "player-volume", v.muted, "", Face::Bare);
+            if new {
+                set_player(Some(x), false, acts);
+                self.ctx.request_repaint();
+            }
+            let tip = if sound::is_browser(&v.path) { format!("{} {}", tr("Mengatur suara seluruh", "Sets the sound of all of"), v.name) } else { format!("{} {}, {}", tr("Volume", "Volume of"), v.name, tr("terpisah dari volume PC. Klik untuk membisukan", "apart from the volume of the PC. Click to mute")) };
+            if me.sign(ui, pa, at, if v.muted || x == 0 { ic::MUTE } else { ic::VOLUME }, 14.0, "player-mute", &tip, [soft, white]) {
+                set_player(None, !v.muted, acts);
+                self.ctx.request_repaint();
+            }
+        }
     }
 
     fn third(v: &meter::View) -> (&'static str, String, f32) {
-        let x = v.third.back().copied();
+        // until the first new number comes the last one stays
+        let x = v.third.back().copied().or(v.last).unwrap_or(0.0);
         match v.kind {
-            meter::Third::Temp => (tr("Suhu", "Temp"), x.map_or("…".into(), |x| format!("{x:.0}°C")), x.unwrap_or(0.0) / 100.0),
-            meter::Third::Gpu => ("GPU", x.map_or("…".into(), |x| format!("{x:.0}%")), x.unwrap_or(0.0) / 100.0),
+            meter::Third::Temp => (tr("Suhu", "Temp"), format!("{x:.0}°C"), x / 100.0),
+            meter::Third::Gpu => ("GPU", format!("{x:.0}%"), x / 100.0),
         }
     }
+    /// A temperature is a warning, the graphics card is one of three.
+    fn third_colour(&self, v: &meter::View) -> Color32 {
+        if v.kind == meter::Third::Temp { self.skin.amber } else { self.skin.lav }
+    }
     fn speeds(&self, pa: &Painter, right: Pos2, v: &meter::View) {
-        let c = self.skin.c;
         let mut x = right.x;
-        for (g, row, col) in [(ic::ARROW_UP, &v.up, self.skin.amber), (ic::ARROW_DOWN, &v.down, if c.dark { theme::hex(0x6FA8FF) } else { theme::hex(0x2C62C9) })] {
-            let t = pa.text(pos2(x, right.y), Align2::RIGHT_CENTER, meter::speed(row.back().copied().unwrap_or(0.0)), self.reg(11.0), c.sub);
+        for (g, row, col) in [(ic::ARROW_UP, &v.up, self.skin.lav), (ic::ARROW_DOWN, &v.down, self.skin.cyan)] {
+            let t = pa.text(pos2(x, right.y), Align2::RIGHT_CENTER, meter::speed(row.back().copied().unwrap_or(0.0)), self.semi(11.0), col);
             self.icon(pa, pos2(t.left() - self.u(12.0), right.y), g, 10.0, col);
             x = t.left() - self.u(34.0);
         }
@@ -1328,9 +1444,9 @@ impl Panel<'_> {
         let (name, say, part) = Self::third(&v);
         let now = |r: &meter::Row, old: u32| r.back().copied().unwrap_or(old as f32);
         let (cpu, ram) = (now(&v.cpu, self.st.cpu), now(&v.ram, self.st.ram));
-        for (i, (name, say, part, row, least, col)) in [("CPU", format!("{cpu:.0}%"), cpu / 100.0, &v.cpu, 30.0, s.lav), ("RAM", format!("{ram:.0}%"), ram / 100.0, &v.ram, 80.0, s.lav), (name, say, part, &v.third, 30.0, s.amber)].into_iter().enumerate() {
+        for (i, (name, say, part, row, least, col)) in [("CPU", format!("{cpu:.0}%"), cpu / 100.0, &v.cpu, 30.0, s.cyan), ("RAM", format!("{ram:.0}%"), ram / 100.0, &v.ram, 80.0, s.lav), (name, say, part, &v.third, 30.0, self.third_colour(&v))].into_iter().enumerate() {
             let at = self.p(1351.0 + i as f32 * 129.0, 658.0);
-            self.gauge(pa, at, part, col, ["cpu", "ram", "third"][i]);
+            self.gauge(pa, at, part, if i == 0 { s.lav } else { col }, ["cpu", "ram", "third"][i]);
             pa.text(at - vec2(0.0, self.u(13.0)), Align2::CENTER_CENTER, name, self.reg(11.0), c.sub);
             pa.text(at + vec2(0.0, self.u(11.0)), Align2::CENTER_CENTER, say, self.semi(16.0), c.text);
             let x = 1351.0 + i as f32 * 129.0;
@@ -1353,52 +1469,60 @@ impl Panel<'_> {
     fn stats(&self, pa: &Painter) {
         let (s, c) = (self.skin, self.skin.c);
         let v = meter::view();
-        self.card(pa, self.q(1273.0, 185.0, 1688.0, 592.0));
+        self.card(pa, self.q(1273.0, 185.0, 1688.0, 584.0));
         let (name, say, _) = Self::third(&v);
         let now = |r: &meter::Row| r.back().copied().unwrap_or(0.0);
-        for (i, (name, say, row, least, col)) in [("CPU", format!("{:.0}%", now(&v.cpu)), &v.cpu, 50.0, s.lav), ("RAM", format!("{:.0}%", now(&v.ram)), &v.ram, 100.0 / 1.15, s.lav), (name, say, &v.third, 50.0, s.amber)].into_iter().enumerate() {
-            let y = 212.0 + i as f32 * 96.0;
+        for (i, (name, say, row, least, col)) in [("CPU", format!("{:.0}%", now(&v.cpu)), &v.cpu, 50.0, s.lav), ("RAM", format!("{:.0}%", now(&v.ram)), &v.ram, 100.0 / 1.15, s.lav), (name, say, &v.third, 50.0, self.third_colour(&v))].into_iter().enumerate() {
+            let y = 210.0 + i as f32 * 88.0;
             theme::text(pa, self.p(1294.0, y), Align2::LEFT_CENTER, name, self.semi(12.0), c.text, self.u(150.0));
             pa.text(self.p(1667.0, y), Align2::RIGHT_CENTER, say, self.semi(12.0), c.text);
-            self.draw_graph(pa, row, self.q(1294.0, y + 18.0, 1667.0, y + 64.0), scale(row, least), col);
+            self.draw_graph(pa, row, self.q(1294.0, y + 17.0, 1667.0, y + 61.0), scale(row, least), col);
         }
-        theme::text(pa, self.p(1294.0, 500.0), Align2::LEFT_CENTER, tr("Jaringan", "Network"), self.semi(12.0), c.text, self.u(120.0));
-        self.speeds(pa, self.p(1667.0, 500.0), &v);
+        theme::text(pa, self.p(1294.0, 474.0), Align2::LEFT_CENTER, tr("Jaringan", "Network"), self.semi(12.0), c.text, self.u(120.0));
+        self.speeds(pa, self.p(1667.0, 474.0), &v);
         let top = scale(&v.down, 1e5).max(scale(&v.up, 1e5));
-        let q = self.q(1294.0, 518.0, 1667.0, 572.0);
-        self.draw_graph(pa, &v.down, q, top, if c.dark { theme::hex(0x6FA8FF) } else { theme::hex(0x2C62C9) });
-        self.draw_graph(pa, &v.up, q, top, s.amber);
+        let q = self.q(1294.0, 491.0, 1667.0, 541.0);
+        self.draw_graph(pa, &v.down, q, top, s.cyan);
+        self.draw_graph(pa, &v.up, q, top, s.lav);
+        let mut x = self.p(1299.0, 0.0).x;
+        for (name, col) in [(tr("Unduh", "Download"), s.cyan), (tr("Unggah", "Upload"), s.lav)] {
+            let y = self.p(0.0, 562.0).y;
+            pa.circle_filled(pos2(x, y), self.u(4.5), col);
+            x += self.u(12.0);
+            x += theme::text(pa, pos2(x, y), Align2::LEFT_CENTER, name, self.reg(11.0), c.sub, self.u(120.0)) + self.u(24.0);
+        }
         // ---- programs
-        self.card(pa, self.q(1273.0, 610.0, 1688.0, 853.0));
-        theme::text(pa, self.p(1294.0, 636.0), Align2::LEFT_CENTER, tr("Paling sibuk", "Busiest"), self.semi(12.0), c.text, self.u(180.0));
-        pa.text(self.p(1575.0, 636.0), Align2::RIGHT_CENTER, "CPU", self.reg(10.0), c.sub);
-        pa.text(self.p(1667.0, 636.0), Align2::RIGHT_CENTER, "RAM", self.reg(10.0), c.sub);
+        self.card(pa, self.q(1273.0, 602.0, 1688.0, 853.0));
+        theme::text(pa, self.p(1294.0, 629.0), Align2::LEFT_CENTER, tr("Paling sibuk", "Busiest"), self.semi(12.0), c.text, self.u(180.0));
+        pa.text(self.p(1575.0, 629.0), Align2::RIGHT_CENTER, "CPU", self.reg(10.0), c.sub);
+        pa.text(self.p(1667.0, 629.0), Align2::RIGHT_CENTER, "RAM", self.reg(10.0), c.sub);
         for (i, x) in v.procs.iter().enumerate() {
-            let y = 666.0 + i as f32 * 30.0;
+            let y = 661.0 + i as f32 * 30.0;
             theme::text(pa, self.p(1294.0, y), Align2::LEFT_CENTER, &x.name, self.reg(11.0), c.text, self.u(210.0));
             pa.text(self.p(1575.0, y), Align2::RIGHT_CENTER, format!("{:.1}%", x.cpu), self.reg(11.0), c.sub);
             pa.text(self.p(1667.0, y), Align2::RIGHT_CENTER, meter::size(x.mem), self.reg(11.0), c.sub);
         }
-        self.foot(pa, 830.0, &v);
+        self.foot(pa, 827.0, &v);
     }
 
-    fn calendar(&self, ui: &mut egui::Ui, pa: &Painter, st: &State) {
+    fn calendar(&self, ui: &mut egui::Ui, pa: &Painter, st: &State, acts: &mut Acts) {
         use chrono::Datelike;
         let (s, c) = (self.skin, self.skin.c);
         let en = tr("a", "b") == "b";
         let today = if shared::is_demo() { chrono::NaiveDate::from_ymd_opt(2026, 12, 30).unwrap() } else { chrono::Local::now().date_naive() };
         let (y, m) = turn(today.year(), today.month(), st.month);
-        self.card(pa, self.q(1273.0, 185.0, 1688.0, 640.0));
+        let pick = st.day.unwrap_or(today);
+        self.card(pa, self.q(1273.0, 185.0, 1688.0, 582.0));
         let name = MONTHS[en as usize][m as usize - 1];
-        theme::text(pa, self.p(1297.0, 222.0), Align2::LEFT_CENTER, &format!("{name} {y}"), self.semi(16.0), c.text, self.u(230.0));
+        theme::text(pa, self.p(1297.0, 217.0), Align2::LEFT_CENTER, &format!("{name} {y}"), self.semi(16.0), c.text, self.u(230.0));
         for (x, g, name, d, tip) in [(1606.0, ic::LEFT, "month-", -1, tr("Bulan sebelumnya", "The month before")), (1652.0, ic::RIGHT, "month+", 1, tr("Bulan berikutnya", "The month after"))] {
-            if self.sign(ui, pa, self.p(x, 222.0), g, 12.0, name, tip, [c.sub, c.text]) {
+            if self.sign(ui, pa, self.p(x, 217.0), g, 12.0, name, tip, [c.sub, c.text]) {
                 with(|s| s.month = (s.month + d).clamp(-1200, 1200));
                 self.ctx.request_repaint();
             }
         }
         let w = 415.0 - 36.0;
-        let cell = |i: usize, row: f32| self.p(1291.0 + w / 7.0 * (i as f32 + 0.5), 268.0 + row * 54.0);
+        let cell = |i: usize, row: f32| self.p(1291.0 + w / 7.0 * (i as f32 + 0.5), 260.0 + row * 49.0);
         for i in 0..7 {
             // weeks begin on Monday, in English on Sunday
             let d = (i + if en { 6 } else { 0 }) % 7;
@@ -1411,29 +1535,77 @@ impl Panel<'_> {
             let day = start + chrono::Duration::days(i as i64);
             let at = cell(i % 7, 1.0 + (i / 7) as f32);
             let here = day.month() == m;
+            let res = self.press(ui, Rect::from_center_size(at, Vec2::splat(self.u(46.0))), ("day", i), &format!("day{i}"));
             if day == today {
-                pa.circle_filled(at, self.u(21.0), s.lav);
+                pa.circle_filled(at, self.u(20.0), s.lav);
+            } else if day == pick {
+                pa.circle(at, self.u(20.0), alpha(s.lav, 0.15), Stroke::new(1.0_f32, s.lav));
+            } else {
+                pa.circle_filled(at, self.u(20.0), alpha(s.over, self.ease(res.id.with("over"), res.hovered())));
+            }
+            if crate::jot::has(day) {
+                pa.circle_filled(at + vec2(0.0, self.u(14.0)), self.u(2.6), if day == today { s.on } else { s.amber });
+            }
+            if res.clicked() {
+                with(|s| s.day = Some(day));
+                self.ctx.memory_mut(|m| m.surrender_focus(Id::new("day-note")));
+                self.ctx.request_repaint();
             }
             let fg = if day == today { s.on } else if !here { alpha(c.sub, 0.55) } else if day.weekday() == chrono::Weekday::Sun { s.lav } else { c.text };
             pa.text(at, Align2::CENTER_CENTER, day.day().to_string(), if day == today { self.semi(12.0) } else { self.reg(12.0) }, fg);
         }
-        // ---- today
-        self.card(pa, self.q(1273.0, 658.0, 1688.0, 853.0));
-        let long = [["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"], ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]][en as usize][today.weekday().num_days_from_monday() as usize];
-        theme::text(pa, self.p(1297.0, 692.0), Align2::LEFT_CENTER, &format!("{long}, {} {} {}", today.day(), MONTHS[en as usize][today.month() as usize - 1], today.year()), self.semi(14.0), c.text, self.u(366.0));
-        let of = today.ordinal();
-        let all = if today.leap_year() { 366 } else { 365 };
-        theme::text(pa, self.p(1297.0, 718.0), Align2::LEFT_CENTER, &format!("{} {}, {} {of} {} {all}", tr("Minggu ke", "Week"), today.iso_week().week(), tr("hari ke", "day"), tr("dari", "of")), self.reg(11.0), c.sub, self.u(366.0));
-        if let Some((up, down)) = crate::day::now().1 {
-            for (x, g, name, h) in [(1297.0, ic::SUN, tr("Terbit", "Sunrise"), up), (1490.0, ic::MOON, tr("Terbenam", "Sunset"), down)] {
-                let q = self.q(x, 748.0, x + 178.0, 830.0);
-                pa.rect(q, ROUND, s.card, Stroke::new(self.hair(), s.edge), StrokeKind::Inside);
-                self.icon(pa, q.left_center() + vec2(self.u(30.0), 0.0), g, 17.0, if g == ic::SUN { s.amber } else { s.lav });
-                theme::text(pa, q.left_center() + vec2(self.u(58.0), -self.u(13.0)), Align2::LEFT_CENTER, name, self.reg(11.0), c.sub, self.u(110.0));
-                theme::text(pa, q.left_center() + vec2(self.u(58.0), self.u(12.0)), Align2::LEFT_CENTER, &crate::notch::hour(self.cfg, h), self.semi(14.0), c.text, self.u(110.0));
+        // ---- the day that was pressed, or today
+        self.card(pa, self.q(1273.0, 600.0, 1688.0, 853.0));
+        let long = [["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"], ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]][en as usize][pick.weekday().num_days_from_monday() as usize];
+        theme::text(pa, self.p(1297.0, 627.0), Align2::LEFT_CENTER, &format!("{long}, {} {} {}", pick.day(), MONTHS[en as usize][pick.month() as usize - 1], pick.year()), self.semi(14.0), c.text, self.u(366.0));
+        let (of, all) = of_year(pick);
+        theme::text(pa, self.p(1297.0, 652.0), Align2::LEFT_CENTER, &format!("{} {}, {} {of} {} {all}", tr("Minggu ke", "Week"), pick.iso_week().week(), tr("hari ke", "day"), tr("dari", "of")), self.reg(11.0), c.sub, self.u(366.0));
+        if let Some((up, down)) = crate::day::hours(pick) {
+            for (x, g, name, h) in [(1291.0, ic::SUN, tr("Terbit", "Sunrise"), up), (1485.0, ic::MOON, tr("Terbenam", "Sunset"), down)] {
+                let at = self.p(x + 14.0, 692.0);
+                self.icon(pa, at, g, 15.0, if g == ic::SUN { s.amber } else { s.lav });
+                let w = theme::text(pa, at + vec2(self.u(22.0), 0.0), Align2::LEFT_CENTER, name, self.reg(11.0), c.sub, self.u(80.0));
+                theme::text(pa, at + vec2(self.u(32.0) + w, 0.0), Align2::LEFT_CENTER, &crate::notch::hour(self.cfg, h), self.semi(14.0), c.text, self.u(90.0));
             }
         }
+        self.note(ui, pa, pick, acts);
     }
+    /// A line or two about the day, kept on this PC.
+    fn note(&self, ui: &mut egui::Ui, pa: &Painter, d: chrono::NaiveDate, acts: &mut Acts) {
+        let (s, c) = (self.skin, self.skin.c);
+        let q = self.q(1291.0, 720.0, 1670.0, 837.0);
+        self.spot("day-note", q);
+        let id = Id::new("day-note");
+        let on = self.ctx.memory(|m| m.has_focus(id));
+        pa.rect(q, 10.0, s.card, Stroke::new(self.hair() * if on { 1.6 } else { 1.0 }, if on { s.lav } else { s.edge }), StrokeKind::Inside);
+        theme::text(pa, q.min + vec2(self.u(14.0), self.u(18.0)), Align2::LEFT_CENTER, tr("Catatan", "Note"), self.semi(11.0), c.sub, self.u(120.0));
+        let mut t = crate::jot::get(d);
+        let area = Rect::from_min_max(q.min + vec2(self.u(14.0), self.u(34.0)), q.max - vec2(self.u(14.0), self.u(8.0)));
+        let edit = egui::TextEdit::multiline(&mut t).id(id).frame(false).font(self.reg(12.0)).text_color(c.text).hint_text(egui::RichText::new(tr("Tulis catatan singkat untuk hari ini", "Write a short note for this day")).color(c.sub).font(self.reg(12.0))).margin(Vec2::ZERO).desired_rows(3).desired_width(area.width()).char_limit(crate::jot::MOST).return_key(None).interactive(self.live);
+        let res = ui.scope(|ui| {
+            ui.multiply_opacity(self.a);
+            ui.set_clip_rect(area.expand(2.0).intersect(pa.clip_rect()));
+            ui.put(area, edit)
+        }).inner;
+        if res.gained_focus() {
+            acts.push(Box::new(crate::pulse::take_keys));
+        }
+        if res.changed() {
+            crate::jot::set(d, &t);
+            acts.push(Box::new(crate::jot::save));
+        }
+        if res.has_focus() && self.ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            res.surrender_focus();
+        }
+        if res.lost_focus() {
+            acts.push(Box::new(crate::pulse::give_keys));
+        }
+    }
+}
+/// Which day of its year it is, and how many the year has.
+fn of_year(d: chrono::NaiveDate) -> (u32, u32) {
+    use chrono::Datelike;
+    (d.ordinal(), if d.leap_year() { 366 } else { 365 })
 }
 const MONTHS: [[&str; 12]; 2] = [["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"], ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]];
 /// From Monday on.
@@ -1524,6 +1696,12 @@ mod tests {
         let c = Config { quick_buttons: vec!["draw".into(), "nonsense".into()], ..Default::default() };
         assert_eq!(quick(&c)[..3], ["draw", "clipboard", "night"], "what is unknown or missing is as it was");
         assert_eq!(quick(&Config::default()), QUICK);
+    }
+
+    #[test]
+    fn a_year_has_its_days() {
+        let d = |y, m, d| of_year(chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap());
+        assert_eq!([d(2026, 12, 30), d(2026, 12, 31), d(2027, 1, 1), d(2028, 12, 31), d(2100, 12, 31)], [(364, 365), (365, 365), (1, 365), (366, 366), (365, 365)]);
     }
 
     #[test]

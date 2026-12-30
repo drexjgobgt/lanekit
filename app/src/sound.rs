@@ -128,6 +128,34 @@ pub fn voices() -> Vec<Voice> {
     out.sort_by_key(|v| (v.path.is_empty(), !v.playing, v.name.to_lowercase()));
     out
 }
+/// Browsers: their sound is one, whatever tab the song plays in.
+pub fn is_browser(path: &str) -> bool {
+    ["chrome", "msedge", "brave", "firefox", "opera", "vivaldi", "arc", "zen", "browser"].contains(&stem(path).as_str())
+}
+fn stem(path: &str) -> String {
+    path.rsplit(['\\', '/']).next().unwrap_or("").trim_end_matches(".exe").to_lowercase()
+}
+/// Is this the program that calls itself `app_id` in Windows' media controls?
+fn belongs(path: &str, app_id: &str) -> bool {
+    let (s, id) = (stem(path), app_id.to_lowercase());
+    // the name without its folder or package, and without the app that lives in a browser
+    let own = id.rsplit(['!', '\\']).next().unwrap_or("").trim_end_matches(".exe");
+    let own = own.split("._crx_").next().unwrap_or(own);
+    !s.is_empty() && (own == s || match s.as_str() {
+        "firefox" => own == "308046b0af4a39cb",
+        "microsoft.media.player" => id.contains("zunemusic"),
+        _ => false,
+    })
+}
+/// The sound of the program that plays the song. One that cannot be told by its name is taken
+/// only when nothing else plays.
+pub fn player(app_id: &str) -> Option<Voice> {
+    let all = voices();
+    all.iter().find(|v| belongs(&v.path, app_id)).or_else(|| {
+        let mut on = all.iter().filter(|v| v.playing && !v.path.is_empty());
+        on.next().filter(|_| on.next().is_none())
+    }).cloned()
+}
 /// Change the volume of one program, or mute it.
 pub fn set_voice(path: &str, volume: Option<u32>, mute: Option<bool>) {
     sessions(|p, _, _, v| unsafe {
@@ -180,6 +208,22 @@ pub fn mute_mic(on: bool) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_player_is_found_by_its_name() {
+        for (path, id, yes) in [
+            ("C:\\A\\ytm-rs.exe", "ytm-rs.exe", true),
+            ("C:\\S\\Spotify.exe", "Spotify.exe", true),
+            ("C:\\W\\Spotify.exe", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", true),
+            ("C:\\B\\brave.exe", "Brave._crx_cinhimbnkkaeohfgghhklpknlkffjgod", true),
+            ("C:\\W\\Microsoft.Media.Player.exe", "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic", true),
+            ("C:\\D\\Discord.exe", "Spotify.exe", false),
+            ("", "", false),
+        ] {
+            assert_eq!(super::belongs(path, id), yes, "{path} {id}");
+        }
+        assert!(super::is_browser("C:\\B\\brave.exe") && !super::is_browser("C:\\A\\ytm-rs.exe"));
+    }
+
     #[test]
     fn windows_answers() {
         let o = super::outputs();

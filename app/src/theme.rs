@@ -157,6 +157,7 @@ fn build(cfg: &Config) -> Pal {
 }
 
 pub fn apply(ctx: &egui::Context, cfg: &Config) {
+    crate::day::live_in(&cfg.sun_city);
     speak(cfg);
     STYLE.store(match cfg.icon_style.as_str() { "glass" => 1, "flat" => 2, _ => 0 }, Ordering::Relaxed);
     let p = build(cfg);
@@ -200,9 +201,47 @@ pub fn icon_font(s: f32) -> FontId {
 
 /// Segoe UI and the Windows icon font, read from the PC (nothing is bundled).
 pub fn install_fonts(ctx: &egui::Context) {
+    set_fonts(ctx, false);
+    let seen = std::sync::Mutex::new((false, std::collections::HashSet::new()));
+    ctx.on_end_pass("letters", std::sync::Arc::new(move |ctx| {
+        let mut s = seen.lock().unwrap_or_else(|e| e.into_inner());
+        if s.0 {
+            return;
+        }
+        let mut new = vec![];
+        let layers: Vec<_> = ctx.memory(|m| std::iter::once(egui::LayerId::background()).chain(m.layer_ids()).collect());
+        ctx.graphics(|g| for c in layers.iter().filter_map(|l| g.get(*l)).flat_map(|l| l.all_entries()) {
+            rare(&c.shape, &mut |c| if s.1.insert(c) { new.push(c) });
+        });
+        if new.iter().any(|c| !ctx.fonts(|f| f.has_glyph(&semi(14.0), *c))) {
+            s.0 = true;
+            set_fonts(ctx, true);
+            ctx.request_repaint();
+        }
+    }));
+}
+/// The letters of a shape that Segoe UI may not have. Our own signs are in the private area.
+fn rare(s: &egui::Shape, found: &mut dyn FnMut(char)) {
+    match s {
+        egui::Shape::Vec(v) => v.iter().for_each(|s| rare(s, found)),
+        // 0xC9 is the first byte of U+0240: plain text is passed over quickly
+        egui::Shape::Text(t) if t.galley.job.text.bytes().any(|b| b >= 0xC9) => t.galley.job.text.chars().filter(|c| *c >= '\u{240}' && !('\u{E000}'..='\u{F8FF}').contains(c)).for_each(found),
+        _ => {}
+    }
+}
+/// `more`: the fonts for other scripts too. They cost 4 MB, so only once a letter needs them.
+fn set_fonts(ctx: &egui::Context, more: bool) {
     let dir = std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or("C:\\Windows".into())).join("Fonts");
     let mut f = egui::FontDefinitions::default();
-    let base = f.families[&FontFamily::Proportional].clone();
+    // letters Segoe UI has not: other scripts, signs, fancy letters. Windows has them all
+    const MORE: [&str; 7] = ["seguisym.ttf", "YuGothM.ttc", "msyh.ttc", "malgun.ttf", "LeelawUI.ttf", "Nirmala.ttc", "seguiemj.ttf"];
+    let mut base = f.families[&FontFamily::Proportional].clone();
+    for n in MORE.into_iter().filter(|_| more) {
+        if let Some(data) = crate::platform::look_into(&dir.join(n)) {
+            f.font_data.insert(n.into(), std::sync::Arc::new(egui::FontData::from_static(data)));
+            base.push(n.into());
+        }
+    }
     let mut add = |key: &str, files: &[&str], fam: FontFamily, first: bool| {
         let mut list = base.clone();
         // looked at where Windows has them anyway: read in, egui would hold every font twice

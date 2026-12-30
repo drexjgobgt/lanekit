@@ -221,16 +221,37 @@ pub fn bars(pa: &Painter, at: Pos2, k: f32, c: Color32, time: Option<f64>) {
     }
 }
 
-/// The cover of the current song as a texture.
-fn cover(ctx: &egui::Context, m: Option<&Media>) -> Option<egui::TextureId> {
-    static TEX: Mutex<Option<(usize, egui::TextureHandle)>> = Mutex::new(None);
+/// The cover of the current song, the same out of focus, and how dark that has to be made
+/// until small light letters can be read on every part of it.
+#[derive(Clone, Copy)]
+pub struct Cover {
+    pub sharp: egui::TextureId,
+    pub soft: egui::TextureId,
+    pub veil: f32,
+}
+fn cover(ctx: &egui::Context, m: Option<&Media>) -> Option<Cover> {
+    type Kept = Option<(usize, [egui::TextureHandle; 2], f32)>;
+    static TEX: Mutex<Kept> = Mutex::new(None);
     let art = m?.art.clone()?;
     let key = std::sync::Arc::as_ptr(&art) as usize;
     let mut g = TEX.lock().unwrap();
     if g.as_ref().is_none_or(|t| t.0 != key) {
-        *g = Some((key, ctx.load_texture("cover", art, egui::TextureOptions::LINEAR)));
+        let soft = crate::glass::soften(&small(&art, 48), 3.2);
+        let veil = veil(crate::glass::ends(&soft)[0]);
+        *g = Some((key, [ctx.load_texture("cover", art, egui::TextureOptions::LINEAR), ctx.load_texture("cover-soft", soft, egui::TextureOptions::LINEAR)], veil));
     }
-    g.as_ref().map(|t| t.1.id())
+    g.as_ref().map(|t| Cover { sharp: t.1[0].id(), soft: t.1[1].id(), veil: t.2 })
+}
+fn small(i: &egui::ColorImage, n: usize) -> egui::ColorImage {
+    let [w, h] = i.size;
+    let rgb = image::RgbImage::from_fn(w as u32, h as u32, |x, y| { let c = i.pixels[y as usize * w + x as usize]; image::Rgb([c.r(), c.g(), c.b()]) });
+    egui::ColorImage::from_rgb([n, n], &image::imageops::thumbnail(&rgb, n as u32, n as u32))
+}
+/// The dark of the song card and the softer of its two inks.
+pub const NIGHT: u32 = 0x0E1019;
+pub const SOFT: u32 = 0xD5D6E2;
+fn veil(lightest: Color32) -> f32 {
+    (40..=90).map(|i| i as f32 / 100.0).find(|t| theme::contrast(mix(lightest, theme::hex(NIGHT), *t), theme::hex(SOFT)) >= 4.6).unwrap_or(0.9)
 }
 
 /// The black capsule with its outward curves.
@@ -373,7 +394,8 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
         }
         (s.cfg.clone(), s.stats.clone(), s.media.clone(), s.hud.clone().map(|h| h.0), s.hud.as_ref().map(|h| h.1), s.notch.show, s.notch.hover, s.panel, s.desktops, s.radios.bluetooth == Some(true), s.low_battery(), s.shelf.clone(), s.timer, s.unseen)
     };
-    let art = cover(ctx, media.as_ref());
+    let cover = cover(ctx, media.as_ref());
+    let art = cover.map(|c| c.sharp);
     let mut g = AN.lock().unwrap();
     let an = g.get_or_insert_with(Anim::default);
     let now = ctx.input(|i| i.time);
@@ -550,7 +572,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
                 let clip = pa.with_clip_rect(r.shrink(cut));
                 ui.set_clip_rect(scr);
                 let on = Panel { ctx, a: lerp(coming(o)..=going(o), away), o, fresh: o < 0.15, cfg: &cfg, st: &st, shelf: &shelf, skin: &skin, live: panel || demo, at: body.min, k, off };
-                on.paint(ui, &clip, media.as_ref(), art, picture.as_ref(), &mut acts);
+                on.paint(ui, &clip, media.as_ref(), cover, picture.as_ref(), &mut acts);
             });
             pa.rect_stroke(r, round, Stroke::new(1.0 / ctx.pixels_per_point(), alpha(skin.edge, there)), egui::StrokeKind::Inside);
             g.neck(&pa, main.center().x, main.bottom(), r.top() + 1.0, 11.0, skin.edge);
@@ -731,6 +753,14 @@ mod tests {
         for h in (0..=200).map(|i| i as f32 / 200.0) {
             assert!(under(h).max(over(h)) >= 0.6, "nothing to read at {h}");
         }
+    }
+
+    #[test]
+    fn letters_can_be_read_on_every_cover() {
+        for c in [Color32::WHITE, Color32::BLACK, Color32::YELLOW, Color32::from_rgb(255, 120, 90)] {
+            assert!(theme::contrast(mix(c, theme::hex(NIGHT), veil(c)), theme::hex(SOFT)) >= 4.6, "{c:?}");
+        }
+        assert_eq!(veil(Color32::BLACK), 0.4, "a dark cover keeps its colours");
     }
 
     /// Whole on every screen, below the bar, in the same proportions.

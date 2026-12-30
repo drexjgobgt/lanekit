@@ -186,6 +186,7 @@ config! {
     wallpaper_auto_rotate: String = "off".into();   // off | 15m | 1h | workspace
     current_wallpaper: String = String::new();
     wallpaper_daylight: bool = true;                // painted landscapes follow the real hour
+    sun_city: String = String::new();               // a name from day::CITIES; empty = from the country and time zone
     daylight_shell: bool = true;                    // the Dock and the Notch catch that light
 
     // plugins

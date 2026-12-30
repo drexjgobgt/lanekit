@@ -222,7 +222,7 @@ fn header(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Conf
 fn reset_page(page: usize, cfg: &mut Config) {
     let keys: &[&str] = match page {
         0 => &["theme", "color_mode", "accent_source", "custom_accent_hex", "corner_style", "motion_speed", "animations", "notch_backdrop", "search_pic", "notch_pic"],
-        1 => &["wallpaper_transition", "wallpaper_picker", "wallpaper_auto_rotate", "wallpaper_daylight", "daylight_shell"],
+        1 => &["wallpaper_transition", "wallpaper_picker", "wallpaper_auto_rotate", "wallpaper_daylight", "sun_city", "daylight_shell"],
         2 => &["notch_enabled", "notch_visibility", "notch_position", "notch_layout", "low_battery_always_show", "low_battery_threshold", "show_battery", "show_network", "show_clock", "show_cpu", "show_ram", "show_music", "notch_size", "notch_shape", "notch_left", "notch_right", "clock_style", "clock_date", "notch_scroll", "live_song", "live_charge", "quick_buttons", "hover_expand", "file_shelf", "notifications", "notif_quiet"],
         3 => &["dock_enabled", "hide_taskbar", "dock_position", "reveal_mode", "smart_dodge_dwell_ms", "hide_delay_ms", "win_summon_timeout_secs", "smart_dodge_idle_hide", "generic_icons", "icon_style", "icon_size", "magnification", "magnified_size", "show_indicators", "show_trash", "show_running", "dock_previews", "dock_badges", "pinned"],
         4 => &["initial_count", "remember_focus", "wrap_around", "show_badge", "transition", "overview_style", "dock_all_desktops", "dock_bring", "app_animation", "shortcut_instant_switch", "mission_all_desktops"],
@@ -612,6 +612,10 @@ fn pictures(ctx: &egui::Context, ui: &mut Ui, cfg: &Config, most: usize) {
 }
 fn light_rows(ui: &mut Ui, cfg: &mut Config) {
     row(ui, (ORANGE, ic::SUN), tr("Pemandangan Ikut Jam Asli", "Landscapes follow the hour"), tr("14 pemandangan buatan LaneKit berubah pelan dari pagi sampai malam", "The 14 landscapes LaneKit paints change slowly from morning to night"), tr("Letak matahari dihitung dari jam, negara di Windows, dan zona waktumu. Tidak ada yang ditanya ke internet dan lokasimu tidak dibaca. Wallpaper foto dan lukisan tidak diubah.", "The sun is worked out from the clock, the country set in Windows and your time zone. Nothing is asked from the internet and your location is never read. Photos and paintings stay as they are."), |ui| { toggle(ui, &mut cfg.wallpaper_daylight); });
+    row(ui, (BLUE, ic::CLOCK), tr("Kota untuk Matahari", "City for the sun"), tr("Dipakai untuk jam terbit dan terbenam", "Used for sunrise and sunset"), tr("Otomatis memakai negara dan zona waktu di Windows. Lokasi PC tidak pernah dibaca.", "Automatic uses the country and time zone set in Windows. The place of the PC is never read."), |ui| {
+        let list: Vec<(String, String)> = std::iter::once((String::new(), tr("Otomatis", "Automatic").to_string())).chain(crate::day::CITIES.iter().map(|c| (c.0.to_string(), c.0.to_string()))).collect();
+        w::combo(ui, "sun-city", &mut cfg.sun_city, &list);
+    });
     row(ui, (INDIGO, ic::MOON), tr("Cahaya di Dock & Notch", "Light on the Dock & Notch"), tr("Tepinya kena cahaya jam ini. Di Notch cahaya itu senar yang bergetar", "Their edges catch the light of the hour. On the Notch it is a string that moves"), tr("Titik terang di tepi Notch menunjukkan sudah sejauh mana hari berjalan. Saat volume diubah, titik itu jadi penunjuk volume.", "The bright spot on the edge of the Notch tells how far the day has gone. While you change the volume it shows the volume."), |ui| { toggle(ui, &mut cfg.daylight_shell); });
 }
 fn transition_row(ui: &mut Ui, cfg: &mut Config) {

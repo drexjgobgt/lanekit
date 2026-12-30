@@ -21,6 +21,7 @@ pub struct Skin {
     /// letters on lavender
     pub on: Color32,
     pub amber: Color32,
+    pub cyan: Color32,
     /// an inner card, also under the pointer, and its edge
     pub card: Color32,
     pub over: Color32,
@@ -38,10 +39,10 @@ pub fn skin(cfg: &Config) -> Skin {
     let (w, b) = (|a: u8| Color32::from_rgba_premultiplied(a, a, a, a), Color32::from_black_alpha);
     let s = if p.dark {
         let lav = if own { p.accent } else { hex(0xAF9FF6) };
-        Skin { c: p, lav, bar: if own { [mix(lav, Color32::BLACK, 0.12), mix(lav, Color32::WHITE, 0.3)] } else { [hex(0x868CF0), hex(0xD2B0F5)] }, on: Color32::BLACK, amber: hex(0xEBAF64), card: w(15), over: w(30), edge: w(20), track: w(30), base: hex(0x1C1F2D), pic: false }
+        Skin { c: p, lav, bar: if own { [mix(lav, Color32::BLACK, 0.12), mix(lav, Color32::WHITE, 0.3)] } else { [hex(0x868CF0), hex(0xD2B0F5)] }, on: Color32::BLACK, amber: hex(0xEBAF64), cyan: hex(0x5FD3E6), card: w(15), over: w(30), edge: w(20), track: w(30), base: hex(0x1C1F2D), pic: false }
     } else {
         let lav = if own { p.accent } else { hex(0x6A55CE) };
-        Skin { c: p, lav, bar: if own { [mix(lav, Color32::BLACK, 0.1), mix(lav, Color32::WHITE, 0.25)] } else { [hex(0x6E78E0), hex(0xA986DE)] }, on: Color32::WHITE, amber: hex(0x9A5B12), card: w(120), over: w(190), edge: b(20), track: b(30), base: hex(0xEEEFF7), pic: false }
+        Skin { c: p, lav, bar: if own { [mix(lav, Color32::BLACK, 0.1), mix(lav, Color32::WHITE, 0.25)] } else { [hex(0x6E78E0), hex(0xA986DE)] }, on: Color32::WHITE, amber: hex(0x9A5B12), cyan: hex(0x0B6B80), card: w(120), over: w(190), edge: b(20), track: b(30), base: hex(0xEEEFF7), pic: false }
     };
     // on a picture the cards carry all letters, so that more of it can be seen between them
     let s = if !(cfg.notch_pic.on && cfg.notch_pic.layout == "full" && !cfg.notch_pic.file.is_empty()) {
@@ -68,10 +69,10 @@ struct Shot {
 }
 static SHOT: Mutex<Option<Shot>> = Mutex::new(None);
 
-fn soften(i: &ColorImage) -> ColorImage {
+pub fn soften(i: &ColorImage, by: f32) -> ColorImage {
     let [w, h] = i.size;
     let rgb = image::RgbImage::from_fn(w as u32, h as u32, |x, y| { let c = i.pixels[y as usize * w + x as usize]; image::Rgb([c.r(), c.g(), c.b()]) });
-    ColorImage::from_rgb([w, h], &image::imageops::blur(&rgb, 4.5))
+    ColorImage::from_rgb([w, h], &image::imageops::blur(&rgb, by))
 }
 pub fn ends(i: &ColorImage) -> [Color32; 2] {
     let l = |c: &&Color32| c.r() as u32 * 3 + c.g() as u32 * 6 + c.b() as u32;
@@ -81,7 +82,7 @@ pub fn ends(i: &ColorImage) -> [Color32; 2] {
 pub fn shoot(ctx: &egui::Context, of: p::Rect) {
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        let i = soften(&p::capture_small(of, SMALL[0] as i32, SMALL[1] as i32));
+        let i = soften(&p::capture_small(of, SMALL[0] as i32, SMALL[1] as i32), 4.5);
         let ends = ends(&i);
         let tex = ctx.load_texture("behind", i, egui::TextureOptions::LINEAR);
         *SHOT.lock().unwrap() = Some(Shot { tex, of, ends, at: Instant::now() });
@@ -280,7 +281,7 @@ mod tests {
         let mut i = ColorImage::new(SMALL, Color32::BLACK);
         i.pixels.iter_mut().enumerate().filter(|p| p.0 % 2 == 0).for_each(|p| *p.1 = Color32::WHITE);
         // away from the edge, where the blur has only half a picture to work with
-        let i = soften(&i).region(&Rect::from_min_max(pos2(30.0, 30.0), pos2(130.0, 66.0)), Some(1.0));
+        let i = soften(&i, 4.5).region(&Rect::from_min_max(pos2(30.0, 30.0), pos2(130.0, 66.0)), Some(1.0));
         let [a, b] = ends(&i);
         assert!(a.r() as i32 - (b.r() as i32) < 30, "{a:?} {b:?}");
     }

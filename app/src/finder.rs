@@ -357,6 +357,7 @@ fn field(ui: &mut egui::Ui, r: Rect, id: &str, text: &mut String, hint: &str, si
 }
 fn hints(pa: &egui::Painter, mut x: f32, y: f32, list: &[(&str, &str)], a: f32) {
     let c = pal();
+    let ink = crate::theme::mix(c.sub, c.text, 0.45);
     let mut pa = pa.clone();
     pa.multiply_opacity(a);
     for (k, t) in list {
@@ -364,7 +365,7 @@ fn hints(pa: &egui::Painter, mut x: f32, y: f32, list: &[(&str, &str)], a: f32) 
         let w = (g.size().x + 12.0).max(22.0);
         theme::keycap(&pa, pos2(x + w, y), k, c.dark);
         x += w + 6.0;
-        x += theme::text(&pa, pos2(x, y), Align2::LEFT_CENTER, t, reg(12.0), c.sub, 300.0) + 16.0;
+        x += theme::text(&pa, pos2(x, y), Align2::LEFT_CENTER, t, reg(12.0), ink, 300.0) + 16.0;
     }
 }
 
@@ -583,7 +584,10 @@ pub fn clip_list(ctx: &egui::Context, ui: &mut egui::Ui, pa: &egui::Painter, r: 
     };
     let narrow = r.width() < 420.0;
     let (big, small, row_high) = if narrow { (12.0, 11.0, 52.0) } else { (14.0, 12.0, 62.0) };
-    theme::icon(pa, pos2(r.left() + 28.0, r.top() + 28.0), ic::CLIPBOARD, 16.0, alpha(c.sub, a));
+    // in the panel its way back is here
+    if !narrow {
+        theme::icon(pa, pos2(r.left() + 28.0, r.top() + 28.0), ic::CLIPBOARD, 16.0, alpha(c.sub, a));
+    }
     if field(ui, Rect::from_min_max(pos2(r.left() + 50.0, r.top() + 8.0), pos2(r.right() - 40.0, r.top() + 48.0)), "cq", &mut q, tr("Cari di riwayat clipboard", "Search clipboard history"), if narrow { 14.0 } else { 16.0 }, c, a, live) {
         sel = 0;
     }

@@ -24,6 +24,7 @@ mod macros;
 mod meter;
 mod notify;
 mod icons;
+mod jot;
 mod motion;
 mod native;
 mod notch;
@@ -434,8 +435,13 @@ fn demo(view: &str) {
     for w in &s.wins {
         fx::demo_shot(w.hwnd, demo_window(w.hwnd, w.frame), w.frame);
     }
-    s.power = Some(1);
+    s.power = Some(if view == "stats" { 2 } else { 1 });
     s.media = (view != "notch").then(|| sys::Media { title: tr("Lagu Contoh", "Example Song").into(), artist: tr("Musisi Contoh", "Example Artist").into(), playing: true, app: tr("Pemutar", "Player").into(), len: 214.0, pos: 63.0, shuffle: Some(true), repeat: Some(0), ..Default::default() });
+    // a cover for pictures and checks
+    if let (Some(m), Some(i)) = (s.media.as_mut(), std::env::var("LANEKIT_COVER").ok().and_then(|f| image::open(f).ok())) {
+        let i = i.thumbnail(300, 300).to_rgb8();
+        m.art = Some(std::sync::Arc::new(egui::ColorImage::from_rgb([i.width() as usize, i.height() as usize], &i)));
+    }
     s.notes = [(tr("Kalender", "Calendar"), tr("Rapat tim", "Team meeting"), tr("Mulai 15 menit lagi di ruang 2", "Starts in 15 minutes, room 2"), "14:45", "calc.exe"), ("Paint", tr("Gambar tersimpan", "Picture saved"), "poster-final.png", "14:12", "charmap.exe"), ("Notepad", tr("Pengingat", "Reminder"), tr("Kirim laporan sebelum jam 5", "Send the report before 5"), "13:30", "notepad.exe")].iter().enumerate().map(|(i, (a, t, b, c, e))| notify::Note { id: i as u32 + 1, app: a.to_string(), target: format!("C:\\Windows\\System32\\{e}"), title: t.to_string(), body: b.to_string(), at: c.to_string() }).collect();
     for (t, p) in [("npm run build -- --release", true), (tr("Rapat dipindah ke jam 3 sore, ruang yang sama.", "The meeting moved to 3 pm, same room."), false), ("https://example.com/guide", false)] {
         s.clips.push(shared::ClipEntry { item: shared::ClipItem::Text(t.into()), at: "14.05".into(), pinned: p });
@@ -515,6 +521,10 @@ fn main() -> eframe::Result<()> {
     }
     if let Some(i) = args.iter().position(|a| a == "--install") {
         update::helper(&args[i + 1..]);
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--gpu") {
+        meter::helper();
         return Ok(());
     }
     if args.iter().any(|a| a == "--icons") {

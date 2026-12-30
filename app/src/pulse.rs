@@ -174,9 +174,10 @@ fn write_state(path: &str) {
     let running = crate::tray::known();
     let up = crate::update::view();
     let (cc, page, tab) = (crate::control::spots(), crate::control::page_name(), crate::control::tab_name());
+    let player = crate::control::player().map(|v| serde_json::json!([v.name, v.volume, v.muted]));
     let v = crate::meter::view();
     let last = |r: &crate::meter::Row| r.back().copied();
-    let meter = serde_json::json!({"kind": format!("{:?}", v.kind), "third": last(&v.third), "down": last(&v.down), "up": last(&v.up), "cpu": last(&v.cpu), "ram": last(&v.ram), "disk": v.disk, "seconds": v.third.len()});
+    let meter = serde_json::json!({"kind": format!("{:?}", v.kind), "third": last(&v.third), "kept": v.last, "down": last(&v.down), "up": last(&v.up), "cpu": last(&v.cpu), "ram": last(&v.ram), "disk": v.disk, "seconds": v.third.len()});
     let mut icons: Vec<(isize, Rect)> = fx::SLOTS.lock().unwrap().iter().flatten().filter(|s| *s.0 < 0).map(|s| (-s.0, *s.1)).collect();
     icons.sort_by_key(|i| i.0);
     let ask = crate::apps::asking();
@@ -190,7 +191,7 @@ fn write_state(path: &str) {
         "desktop": desk.0 + 1, "count": desk.1,
         "overlay": s.ov.map(|o| format!("{o:?}")), "placed": placed,
         "dock": {"show": s.dock.show, "rest": r(s.dock.rest), "live": r(s.dock.live), "hover": s.dock.hover, "icons": icons, "peek": peek, "badges": badges, "carry": crate::drops::carrying(), "raised": raised},
-        "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "cc": cc, "page": page, "tab": tab, "meter": meter, "night": s.night, "hud": s.hud.as_ref().map(|h| format!("{:?}", h.0).split(['(', ' ']).next().unwrap_or("").to_string()), "timer": s.timer.map(|t| t.0.saturating_duration_since(Instant::now()).as_secs()), "awake": s.awake, "mic": s.mic}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
+        "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "cc": cc, "player": player, "page": page, "tab": tab, "meter": meter, "night": s.night, "hud": s.hud.as_ref().map(|h| format!("{:?}", h.0).split(['(', ' ']).next().unwrap_or("").to_string()), "timer": s.timer.map(|t| t.0.saturating_duration_since(Instant::now()).as_secs()), "awake": s.awake, "mic": s.mic}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
         "settings": s.settings_open, "clips": s.clips.len(), "apps": s.apps.len(), "stats": format!("{:?}", s.stats),
         "windows": s.wins.iter().map(|w| serde_json::json!({"hwnd": w.hwnd, "title": w.title, "desktop": w.desktop + 1, "minimized": w.minimized, "frame": r(w.frame), "icon": seats.get(&w.hwnd).map(|q| r(*q))})).collect::<Vec<_>>(),
         "paints": crate::PAINTS.iter().map(|p| p.load(Ordering::Relaxed)).collect::<Vec<_>>(), "refreshes": REFRESHES.load(Ordering::Relaxed),
@@ -215,6 +216,7 @@ pub fn start(ctx: &egui::Context) {
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(4));
         numbers();
+        crate::meter::first();
     });
 }
 
@@ -250,6 +252,9 @@ fn status() {
             (s.panel, s.cfg.show_music)
         };
         let media = (music && n % 3 == 0 || panel).then(sys::media);
+        if panel {
+            crate::control::ask_player(media.as_ref().and_then(|m| m.as_ref()).map(|m| m.app_id.as_str()));
+        }
         let vol = (panel || n % 10 == 0).then(sys::volume).flatten();
         let now = chrono::Local::now().format("%H:%M").to_string();
         let mut changed = now != minute;
@@ -803,6 +808,7 @@ fn numbers() {
     }
     repaint(crate::NOTCH_ID);
     let (r, n, w, m, mic) = (sys::radios(), sys::wifi_name(), sys::power_mode(), sys::media(), crate::sound::mic_muted());
+    crate::control::ask_player(m.as_ref().map(|m| m.app_id.as_str()));
     {
         let mut s = shared::get();
         s.radios = r;

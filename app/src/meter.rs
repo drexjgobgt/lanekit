@@ -33,6 +33,8 @@ pub struct View {
     /// percent, or degrees
     pub third: Row,
     pub kind: Third,
+    /// the newest of them, kept while nobody looks
+    pub last: Option<f32>,
     /// bytes a second
     pub down: Row,
     pub up: Row,
@@ -65,7 +67,7 @@ pub fn demo() {
     let wave = |a: f32, b: f32, s: f32| (0..LONG).map(|i| { let t = i as f32 / 60.0 * s; a + b * ((t * 9.0).sin() * 0.5 + (t * 23.0 + 1.0).sin() * 0.3 + (t * 41.0).sin() * 0.2) }).collect::<Row>();
     let proc = |n: &str, cpu, mb: u64| Proc { name: n.into(), cpu, mem: mb << 20 };
     with(|v| {
-        *v = View { cpu: wave(12.0, 7.0, 1.0), ram: wave(46.0, 3.0, 0.4), third: wave(24.0, 12.0, 0.8), kind: Third::Gpu, down: wave(3.4e6, 1.6e6, 1.0), up: wave(5.2e5, 3.0e5, 1.3), disk: (142 << 30, 476 << 30), procs: vec![proc("Raven Browser", 6.2, 1240), proc("Ember Music", 2.1, 236), proc("Indigo Code", 1.4, 812), proc("Comet Chat", 0.8, 412), proc("Files", 0.3, 96)] };
+        *v = View { cpu: wave(12.0, 7.0, 1.0), ram: wave(46.0, 3.0, 0.4), third: wave(24.0, 12.0, 0.8), kind: Third::Gpu, last: None, down: wave(3.4e6, 1.6e6, 1.0), up: wave(5.2e5, 3.0e5, 1.3), disk: (142 << 30, 476 << 30), procs: vec![proc("Raven Browser", 6.2, 1240), proc("Ember Music", 2.1, 236), proc("Indigo Code", 1.4, 812), proc("Comet Chat", 0.8, 412), proc("Files", 0.3, 96)] };
         *v.cpu.back_mut().unwrap() = 14.0;
         *v.ram.back_mut().unwrap() = 48.0;
     });
@@ -83,6 +85,25 @@ pub fn size(b: u64) -> String {
 pub fn uptime() -> (u64, u64, u64) {
     let m = unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() } / 60_000;
     (m / 1440, m / 60 % 24, m % 60)
+}
+
+/// One look at the graphics card after the start, so that the first panel has a number too.
+/// Another process looks: the counters of Windows would keep 4 MB of our memory for good.
+pub fn first() {
+    use std::os::windows::process::CommandExt;
+    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(out) = std::process::Command::new(exe).arg("--gpu").creation_flags(0x0800_0000 | 0x4000).output() else { return };
+    if let Ok(x) = String::from_utf8_lossy(&out.stdout).trim().parse() {
+        with(|v| if v.last.is_none() { v.last = Some(x) });
+    }
+}
+/// The other process.
+pub fn helper() {
+    let Some(mut c) = Counters::open() else { return };
+    std::thread::sleep(Duration::from_millis(400));
+    if let Some((Third::Gpu, x)) = c.read() {
+        println!("{x}");
+    }
 }
 
 /// Read on while the panel is open. One thread, however often it is opened.
@@ -124,6 +145,7 @@ pub fn watch() {
                         v.kind = k;
                     }
                     push(&mut v.third, x);
+                    v.last = Some(x);
                 }
                 v.disk = disk;
                 if let Some(t) = top {
