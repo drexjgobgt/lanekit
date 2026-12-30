@@ -47,6 +47,14 @@
 > [!TIP]
 > LaneKit speaks **English** and **Indonesian**. Switch in Settings, no restart needed.
 
+### New in 1.0.1
+
+- **Volume of the player itself**, apart from the volume of the PC, on the song card. For music in a browser it sets the whole browser.
+- **A new song card**: your cover, blurred, behind the title and the buttons.
+- **A note for each day** in the calendar, kept on your PC only.
+- **Sunrise and sunset of a city you choose** in **Settings → Wallpaper**. LaneKit does not read your location.
+- **Fixed**: letters of other scripts and emoji showed as empty boxes.
+
 ### New in 1.0
 
 - **A new Control Center**: three columns of frosted glass below the Notch. Notifications on the left, switches, sliders and eight quick buttons in the middle, media, stats and calendar on the right.
@@ -112,9 +120,10 @@ Click the Notch or press <kbd>Alt</kbd> + <kbd>B</kbd>.
 
 <table>
   <tr>
-    <td width="33%"><img src="docs/images/stats.png" alt="The Stats tab"><br><b>Stats</b><br><sub>What your PC does, and which apps are busiest</sub></td>
-    <td width="33%"><img src="docs/images/clipboard.png" alt="Clipboard history in the panel"><br><b>Clipboard</b><br><sub>Type to find, <kbd>Enter</kbd> to paste</sub></td>
-    <td width="33%"><img src="docs/images/sound.png" alt="Sound page"><br><b>Sound</b><br><sub>Click the speaker: pick one, set each app</sub></td>
+    <td width="25%"><img src="docs/images/stats.png" alt="The Stats tab"><br><b>Stats</b><br><sub>What your PC does, and which apps are busiest</sub></td>
+    <td width="25%"><img src="docs/images/clipboard.png" alt="Clipboard history in the panel"><br><b>Clipboard</b><br><sub>Type to find, <kbd>Enter</kbd> to paste</sub></td>
+    <td width="25%"><img src="docs/images/sound.png" alt="Sound page"><br><b>Sound</b><br><sub>Click the speaker: pick one, set each app</sub></td>
+    <td width="25%"><img src="docs/images/calendar.png" alt="The Calendar tab"><br><b>Calendar</b><br><sub>Sun hours and a note for each day</sub></td>
   </tr>
 </table>
 
@@ -295,6 +304,8 @@ Yes. Set **Animations** to *Off* and nothing moves.
 - An app's own tray menu opens from the list behind the arrow, when the app answers. 9 of 10 apps tried did; Spotify did not. LaneKit does not reach into Explorer: it asks the app itself.
 - The Control Center shows processor, memory and graphics load. It has no temperature: Windows gives none to a program without admin rights on the PC we tested.
 - Files dragged over the Dock were tried between Explorer, Chrome, VS Code and Discord. Windows that run as administrator do not accept them.
+- The volume on the song card is the one Windows keeps for each app. A slider inside the player is separate, and the two multiply. The card has no slider while Windows knows no sound of that player.
+- Emoji are drawn in one colour.
 - Notification counts come from Windows' own list. An app that sends no Windows notifications has no count.
 - Choosing a speaker uses a Windows interface that Microsoft has not documented. A Windows update could break it.
 - Not tested yet: several monitors, touchpad gestures with real fingers, 120 Hz screens, switching speakers on a PC with more than one.
