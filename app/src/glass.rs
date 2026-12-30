@@ -28,6 +28,8 @@ pub struct Skin {
     pub track: Color32,
     /// the glass itself
     pub base: Color32,
+    /// a picture of the user lies behind everything
+    pub pic: bool,
 }
 pub fn skin(cfg: &Config) -> Skin {
     let p = pal();
@@ -36,10 +38,18 @@ pub fn skin(cfg: &Config) -> Skin {
     let (w, b) = (|a: u8| Color32::from_rgba_premultiplied(a, a, a, a), Color32::from_black_alpha);
     let s = if p.dark {
         let lav = if own { p.accent } else { hex(0xAF9FF6) };
-        Skin { c: p, lav, bar: if own { [mix(lav, Color32::BLACK, 0.12), mix(lav, Color32::WHITE, 0.3)] } else { [hex(0x868CF0), hex(0xD2B0F5)] }, on: Color32::BLACK, amber: hex(0xEBAF64), card: w(15), over: w(30), edge: w(20), track: w(30), base: hex(0x1C1F2D) }
+        Skin { c: p, lav, bar: if own { [mix(lav, Color32::BLACK, 0.12), mix(lav, Color32::WHITE, 0.3)] } else { [hex(0x868CF0), hex(0xD2B0F5)] }, on: Color32::BLACK, amber: hex(0xEBAF64), card: w(15), over: w(30), edge: w(20), track: w(30), base: hex(0x1C1F2D), pic: false }
     } else {
         let lav = if own { p.accent } else { hex(0x6A55CE) };
-        Skin { c: p, lav, bar: if own { [mix(lav, Color32::BLACK, 0.1), mix(lav, Color32::WHITE, 0.25)] } else { [hex(0x6E78E0), hex(0xA986DE)] }, on: Color32::WHITE, amber: hex(0x9A5B12), card: w(120), over: w(190), edge: b(20), track: b(30), base: hex(0xEEEFF7) }
+        Skin { c: p, lav, bar: if own { [mix(lav, Color32::BLACK, 0.1), mix(lav, Color32::WHITE, 0.25)] } else { [hex(0x6E78E0), hex(0xA986DE)] }, on: Color32::WHITE, amber: hex(0x9A5B12), card: w(120), over: w(190), edge: b(20), track: b(30), base: hex(0xEEEFF7), pic: false }
+    };
+    // on a picture the cards carry all letters, so that more of it can be seen between them
+    let s = if !(cfg.notch_pic.on && cfg.notch_pic.layout == "full" && !cfg.notch_pic.file.is_empty()) {
+        s
+    } else if p.dark {
+        Skin { card: b(150), over: b(120), edge: w(28), track: w(44), pic: true, ..s }
+    } else {
+        Skin { card: w(185), over: w(220), pic: true, ..s }
     };
     let on = if contrast(s.lav, Color32::WHITE) > contrast(s.lav, hex(0x16132A)) { Color32::WHITE } else { hex(0x16132A) };
     let (text, sub) = if p.dark { (hex(0xF4F4F8), hex(0xB9BBCB)) } else { (hex(0x17181C), hex(0x4C4F60)) };
@@ -102,6 +112,7 @@ struct Layer {
 pub struct Glass {
     under: Vec<Layer>,
     tint: Color32,
+    bare: Color32,
 }
 impl Glass {
     /// The glass at this moment. `off` is where the window begins on the screen, in points;
@@ -111,7 +122,8 @@ impl Glass {
         let scr = ctx.screen_rect();
         let mut under = vec![];
         let mut parts = [Color32::WHITE, Color32::BLACK];
-        let least = if s.c.dark { 0.74 } else { 0.66 };
+        // a picture that was chosen is there to be seen: only as much tint as the letters need
+        let least = if picture.is_some() { 0.3 } else if s.c.dark { 0.74 } else { 0.66 };
         if let Some(q) = picture {
             let uv = crate::pic::part(q.size(), whole, whole.size(), &cfg.notch_pic, pos2(0.5, 0.4));
             under.push(Layer { tex: q.id(), area: whole, uv, a: 1.0 });
@@ -136,16 +148,28 @@ impl Glass {
             }
         }
         // on its way to the ground it may not jump
-        let want = need(s.base, s.over, s.c.sub, parts, least);
+        // the bar has letters without a card below them
+        let bare = need(s.base, Color32::TRANSPARENT, s.c.sub, parts, least);
+        let mut want = need(s.base, s.over, s.c.sub, parts, least);
+        if picture.is_some() {
+            for ink in [s.c.sub, s.lav].into_iter().filter(|i| contrast(s.base, *i) >= 4.6) {
+                want = need(s.base, s.card, ink, parts, want);
+            }
+        }
+        // the strength the user chose for the picture
+        let want = picture.map_or(want, |_| 1.0 - (1.0 - want) * cfg.notch_pic.opacity as f32 / 100.0);
         let a = crate::motion::value(ctx, egui::Id::new("glass-tint"), want, crate::motion::Feel::Normal, false);
-        Glass { under, tint: alpha(s.base, a) }
+        Glass { under, tint: alpha(s.base, a), bare: alpha(s.base, if picture.is_some() { a.max(bare) } else { a }) }
     }
     pub fn fill(&self, pa: &Painter, r: Rect, round: CornerRadius, a: f32) {
+        self.fill_in(pa, r, round, a, self.tint);
+    }
+    fn fill_in(&self, pa: &Painter, r: Rect, round: CornerRadius, a: f32, tint: Color32) {
         for l in &self.under {
             let at = |q: Pos2| l.uv.min + (q - l.area.min) / l.area.size() * l.uv.size();
             pa.add(egui::epaint::RectShape::filled(r, round, Color32::WHITE.gamma_multiply(l.a * a)).with_texture(l.tex, Rect::from_min_max(at(r.min), at(r.max))));
         }
-        pa.rect_filled(r, round, alpha(self.tint, a));
+        pa.rect_filled(r, round, alpha(tint, a));
     }
     /// The same on any fan of points around the first one.
     fn fan(&self, pa: &Painter, pts: &[Pos2], a: f32) {
@@ -162,11 +186,11 @@ impl Glass {
         for l in &self.under {
             each(l.tex, Color32::WHITE.gamma_multiply(l.a * a), &|q| l.uv.min + (q - l.area.min) / l.area.size() * l.uv.size());
         }
-        each(TextureId::default(), alpha(self.tint, a), &|_| egui::epaint::WHITE_UV);
+        each(TextureId::default(), alpha(self.bare, a), &|_| egui::epaint::WHITE_UV);
     }
     /// The bar in the same glass, with its curves to the edge of the screen when it has them.
     pub fn bar(&self, pa: &Painter, r: Rect, round: CornerRadius, a: f32) {
-        self.fill(pa, r, round, a);
+        self.fill_in(pa, r, round, a, self.bare);
         if round.nw > 0 {
             return;
         }
@@ -188,7 +212,7 @@ impl Glass {
         let k = pa.ctx().pixels_per_point();
         let [x, half] = [x, half].map(|v| (v * k).round() / k);
         // it lies a little under both, so no gap shows between them
-        self.fill(pa, Rect::from_min_max(pos2(x - half, top), pos2(x + half, bottom)), CornerRadius::ZERO, 1.0);
+        self.fill_in(pa, Rect::from_min_max(pos2(x - half, top), pos2(x + half, bottom)), CornerRadius::ZERO, 1.0, self.bare);
         for dir in [-1.0, 1.0] {
             let side = x + dir * half;
             let mut line = vec![];
@@ -225,6 +249,28 @@ mod tests {
                 }
             }
             assert!(contrast(s.lav, s.on) >= 4.5, "{mode}: {}", contrast(s.lav, s.on));
+        }
+        theme::apply(&egui::Context::default(), &Config::default());
+    }
+
+    #[test]
+    fn letters_can_be_read_on_every_picture() {
+        for mode in ["dark", "light"] {
+            let mut cfg = Config { color_mode: mode.into(), ..Default::default() };
+            cfg.notch_pic.layout = "full".into();
+            theme::apply(&egui::Context::default(), &cfg);
+            let s = skin(&cfg);
+            assert!(s.pic);
+            for parts in [[Color32::WHITE, Color32::BLACK], [hex(0xFFE000), hex(0x0020FF)]] {
+                let t = need(s.base, s.card, s.lav, parts, need(s.base, s.card, s.c.sub, parts, 0.3));
+                for part in parts {
+                    let g = mix(part, s.base, t);
+                    let a = s.card.a() as f32 / 255.0;
+                    let f = |g: u8, c: u8| (c as f32 + g as f32 * (1.0 - a)) as u8;
+                    let on = Color32::from_rgb(f(g.r(), s.card.r()), f(g.g(), s.card.g()), f(g.b(), s.card.b()));
+                    assert!(contrast(on, s.c.sub) >= 4.5 && contrast(on, s.lav) >= 4.5, "{mode} {parts:?} {t}");
+                }
+            }
         }
         theme::apply(&egui::Context::default(), &Config::default());
     }

@@ -386,6 +386,10 @@ impl Panel<'_> {
             let s = shared::get();
             (s.notes.clone(), s.notes_ok)
         };
+        if s.pic {
+            // beside the tabs on the other side
+            self.card(pa, self.q(312.0, 114.0, 727.0, 164.0));
+        }
         let bell = self.p(336.0, 139.0);
         self.icon(pa, bell, ic::BELL, 19.0, s.lav);
         if !list.is_empty() && self.cfg.notifications {
@@ -436,6 +440,9 @@ impl Panel<'_> {
             } else {
                 (tr("Tidak ada notifikasi", "No notifications"), tr("Yang baru muncul di sini", "New ones appear here"))
             };
+            if s.pic {
+                self.card(pa, Rect::from_center_size(area.center() - vec2(0.0, 9.0 * self.k), vec2(area.width(), 116.0 * self.k)));
+            }
             self.icon(pa, area.center() - vec2(0.0, 36.0 * self.k), ic::BELL, 26.0, alpha(c.sub, 0.7));
             theme::text(pa, area.center(), Align2::CENTER_CENTER, t, self.semi(12.0), c.text, area.width());
             theme::text(pa, area.center() + vec2(0.0, 20.0 * self.k), Align2::CENTER_CENTER, sub, self.reg(11.0), c.sub, area.width());

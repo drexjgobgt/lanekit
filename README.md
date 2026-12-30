@@ -23,9 +23,9 @@
 
 <table>
   <tr>
-    <td width="33%" valign="top"><img src="docs/icons/dock.svg" width="44" alt=""><br><b>Dock</b><br><sub>Magnification, running dots, pinned apps, drag to reorder. It hides when a window covers it.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/dock.svg" width="44" alt=""><br><b>Dock</b><br><sub>Magnification, running dots, live windows. Drag files over it from one app to another.</sub></td>
     <td width="33%" valign="top"><img src="docs/icons/notch.svg" width="44" alt=""><br><b>Notch</b><br><sub>Clock, battery, desktops and live messages. A notch or a floating island, only as wide as its content.</sub></td>
-    <td width="33%" valign="top"><img src="docs/icons/control.svg" width="44" alt=""><br><b>Control Center</b><br><sub>23 tiles and sliders you arrange yourself, with sound per app, power modes and timers.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/control.svg" width="44" alt=""><br><b>Control Center</b><br><sub>Notifications, controls, media and the state of your PC side by side, in one pane of glass.</sub></td>
   </tr>
   <tr>
     <td width="33%" valign="top"><img src="docs/icons/switcher.svg" width="44" alt=""><br><b>Alt+Tab</b><br><sub>A switcher of its own with live pictures of your windows. Hold and tap, or point and click.</sub></td>
@@ -46,6 +46,16 @@
 
 > [!TIP]
 > LaneKit speaks **English** and **Indonesian**. Switch in Settings, no restart needed.
+
+### New in 1.0
+
+- **A new Control Center**: three columns of frosted glass below the Notch. Notifications on the left, switches, sliders and eight quick buttons in the middle, media, stats and calendar on the right.
+- **Files from app to app over the Dock**: drag a file onto an icon and wait a moment. That app's window comes to the front, and you drop the file where you want it. With several windows you choose from the pictures. <kbd>Esc</kbd> cancels and brings the first window back.
+- **Clipboard history inside the panel** instead of a window of its own.
+- **Night light** among the quick buttons. **Settings → Notch & Sound** decides which eight you see.
+- **Fixed**: 0.9.0 could stop by itself in a rare case.
+
+The Control Center can no longer be rearranged tile by tile.
 
 ### New in 0.9
 
@@ -96,15 +106,19 @@ The full list is in the [release notes](https://github.com/drexjgobgt/lanekit/re
 
 ### Control Center
 
+<img src="docs/images/panel.png" alt="The Control Center: notifications, controls, media and system monitor">
+
+Click the Notch or press <kbd>Alt</kbd> + <kbd>B</kbd>.
+
 <table>
   <tr>
-    <td width="33%"><img src="docs/images/panel.png" alt="Control Center"><br><b>Open</b><br><sub>Click the Notch or press <kbd>Alt</kbd> + <kbd>B</kbd></sub></td>
-    <td width="33%"><img src="docs/images/arrange.png" alt="Arranging the Control Center"><br><b>Arrange</b><br><sub>Click the pencil, then drag</sub></td>
-    <td width="33%"><img src="docs/images/sound.png" alt="Sound page"><br><b>Sound</b><br><sub>Pick a speaker, set each app</sub></td>
+    <td width="33%"><img src="docs/images/stats.png" alt="The Stats tab"><br><b>Stats</b><br><sub>What your PC does, and which apps are busiest</sub></td>
+    <td width="33%"><img src="docs/images/clipboard.png" alt="Clipboard history in the panel"><br><b>Clipboard</b><br><sub>Type to find, <kbd>Enter</kbd> to paste</sub></td>
+    <td width="33%"><img src="docs/images/sound.png" alt="Sound page"><br><b>Sound</b><br><sub>Click the speaker: pick one, set each app</sub></td>
   </tr>
 </table>
 
-Scroll on the Notch for the volume or the next desktop. Middle click plays or pauses. One click brings the first arrangement back.
+Scroll on the Notch for the volume or the next desktop. Middle click plays or pauses.
 
 ### Make it yours
 
@@ -127,7 +141,7 @@ Click **Personalise** in Settings for a guide in six steps, or read [Make LaneKi
 
 Ten anime-style paintings come with LaneKit. You can also use any picture on your PC, the pictures in your wallpaper folder, or whatever is on your desktop right now. Search and the Notch each have their own.
 
-- **Three layouts**: beside the results, on top, or behind everything.
+- **Three layouts**: beside the results, on top, or behind everything. The Notch has the last two.
 - **Opacity, blur and zoom**, and you drag the picture in the preview to choose the part you see.
 - **Always readable**: LaneKit measures how bright the picture is and dims what lies behind the letters just enough.
 
@@ -213,7 +227,7 @@ Measured from outside the app on an Intel i5-1235U laptop with a 60 Hz screen, o
 | Desktop slide, time between frames | 16.7 ms median, 20.3 ms worst |
 | Processor use at rest | 0.3 to 1 % of one core |
 | Private memory at rest | 50 MB |
-| Private memory after every panel was opened and closed | 60 to 90 MB |
+| Private memory after every panel was opened and closed | 80 to 100 MB |
 | Size of the program | 12 MB, plus 25 MB of pictures |
 
 Every animation uses one of three springs, follows your input, and can be turned round halfway without a jump. Set **Animations** to *Off* and nothing moves.
@@ -279,6 +293,8 @@ Yes. Set **Animations** to *Off* and nothing moves.
 - Windows that run as administrator keep the normal Windows shortcuts. Only <kbd>Win</kbd> and <kbd>Win</kbd> + <kbd>Tab</kbd> still lead to LaneKit, after a short flash.
 - Shortcuts pause while an exclusive full-screen game runs. You can turn this off.
 - An app's own tray menu opens from the list behind the arrow, when the app answers. 9 of 10 apps tried did; Spotify did not. LaneKit does not reach into Explorer: it asks the app itself.
+- The Control Center shows processor, memory and graphics load. It has no temperature: Windows gives none to a program without admin rights on the PC we tested.
+- Files dragged over the Dock were tried between Explorer, Chrome, VS Code and Discord. Windows that run as administrator do not accept them.
 - Notification counts come from Windows' own list. An app that sends no Windows notifications has no count.
 - Choosing a speaker uses a Windows interface that Microsoft has not documented. A Windows update could break it.
 - Not tested yet: several monitors, touchpad gestures with real fingers, 120 Hz screens, switching speakers on a PC with more than one.
@@ -295,6 +311,7 @@ Yes. Set **Animations** to *Off* and nothing moves.
 | `dock.rs`, `notch.rs`, `control.rs` | Dock, Notch, Control Center |
 | `peek.rs`, `drops.rs`, `badge.rs` | Live windows over an icon, files dropped on it, its number |
 | `day.rs`, `glow.rs` | Where the sun stands, and its light on the Dock and the Notch |
+| `glass.rs`, `meter.rs` | The frosted glass, and the readings in the system monitor |
 | `sound.rs` | Speakers, microphone and volume per app |
 | `motion.rs`, `fx.rs` | The three springs behind every animation, and the full-screen effects |
 | `touchpad.rs`, `native.rs` | Swipes, and taking the place of Windows' own Task View and Start |

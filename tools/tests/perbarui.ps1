@@ -22,7 +22,7 @@ New-Item -ItemType Directory -Force "$Out\home\LaneKit", "$Out\srv" | Out-Null
 $iss = (Get-Content "$root\tools\setup.iss" -Raw).Replace('{{6E0D1B5C-3B0A-4C57-9E43-1F4B7A2C8D90}', "{{$id}").Replace('{autopf}\LaneKit', '{autopf}\LaneKitTest').Replace('{autoprograms}\LaneKit', '{autoprograms}\LaneKitTest').Replace('{autodesktop}\LaneKit', '{autodesktop}\LaneKitTest').Replace('ValueName: "LaneKit"', 'ValueName: "LaneKitTest"').Replace("'LaneKit', V", "'LaneKitTest', V").Replace("'{#Run}', 'LaneKit')", "'{#Run}', 'LaneKitTest')").Replace('{userappdata}\LaneKit', '{userappdata}\LaneKitTest').Replace('AppName=LaneKit', 'AppName=LaneKitTest').Replace('lzma2/ultra64', 'lzma2/fast')
 $iss | Out-File "$root\tools\setup-test.iss" -Encoding utf8
 function Build($exe, $v, $to) { $s = "$Out\stage$v"; New-Item -ItemType Directory -Force $s | Out-Null; Copy-Item $exe "$s\lanekit.exe"; & $Iscc /Q "/DVersion=$v" "/DStage=$s" "/DOut=$Out\srv" "/F$to" "$root\tools\setup-test.iss" | Out-Null; if ($LASTEXITCODE) { throw "ISCC $LASTEXITCODE" } }
-$vo = '0.8.3'; $vn = '0.9.0'
+$vo = '0.9.0'; $vn = '1.0.0'
 try { Build $Old $vo 'old'; Build $New $vn 'LaneKit-Setup'; 'rebuilt' | Out-File "$Out\stage$vn\rebuilt.txt"; Build $New $vn 'again' } finally { Remove-Item "$root\tools\setup-test.iss" }
 Copy-Item "$env:WINDIR\System32\where.exe" "$Out\srv\fails.exe" # runs, does nothing, ends with an error
 'good' | Out-File "$Out\srv\mode" -Encoding ascii
@@ -30,7 +30,7 @@ $js = @'
 const h=require('http'),fs=require('fs'),c=require('crypto'),d=process.argv[2]+'/',log=[];
 h.createServer((q,r)=>{const m=fs.readFileSync(d+'mode','utf8').trim();fs.appendFileSync(d+'asked',q.url+' | '+q.headers['user-agent']+' | '+Object.keys(q.headers).sort()+'\n');
 if(q.url=='/latest'){if(m=='busy'){r.statusCode=403;return r.end('{}')}const f=m=='fails'?'fails.exe':m=='again'?'again.exe':'LaneKit-Setup.exe',b=fs.readFileSync(d+f);let s=c.createHash('sha256').update(b).digest('hex');if(m=='bad')s='0'.repeat(64);
-return r.end(JSON.stringify({tag_name:'v0.9.0',draft:false,prerelease:false,assets:[{name:'LaneKit-Setup.exe',browser_download_url:'http://127.0.0.1:18432/'+f,size:b.length,digest:'sha256:'+s}]}))}
+return r.end(JSON.stringify({tag_name:'v1.0.0',draft:false,prerelease:false,assets:[{name:'LaneKit-Setup.exe',browser_download_url:'http://127.0.0.1:18432/'+f,size:b.length,digest:'sha256:'+s}]}))}
 r.end(fs.readFileSync(d+q.url.replace(/[^\w.-]/g,'')))}).listen(18432,'127.0.0.1');
 '@
 $js | Out-File "$Out\srv.js" -Encoding ascii

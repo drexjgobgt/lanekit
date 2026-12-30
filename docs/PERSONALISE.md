@@ -44,6 +44,7 @@ On the same page: **Notch backdrop**, **Corner style**.
 - **Shape**: *Notch* grows out of the edge, *Island* floats below it.
 - **Width** and **Notch position**.
 - **Inside the Notch**: drag the clock, network, CPU, RAM and battery to *Left*, *Right* or *Hidden*.
+- **Buttons 1 to 8**: which quick buttons the Control Center shows, and where.
 
 ### 5. Motion and sound
 
