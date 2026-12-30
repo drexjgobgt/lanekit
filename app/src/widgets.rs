@@ -280,9 +280,10 @@ impl Touch for Ui {
             return self.interact(r, id, sense);
         }
         static TOLD: std::sync::Once = std::sync::Once::new();
-        let at = std::panic::Location::caller();
+        let _at = std::panic::Location::caller();
         TOLD.call_once(|| {
-            let _ = std::fs::write(crate::config::Config::dir().join("last-odd-place.txt"), format!("{at} {r:?}"));
+            #[cfg(not(test))]
+            let _ = std::fs::write(crate::config::Config::dir().join("last-odd-place.txt"), format!("{_at} {r:?}"));
         });
         self.interact(Rect::from_min_size(egui::pos2(-9e6, -9e6), egui::Vec2::ZERO), id, sense)
     }
