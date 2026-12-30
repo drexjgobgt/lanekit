@@ -127,7 +127,7 @@ pub fn command(s: &str) {
         "dock" => Action::ToggleDock,
         "win" => Action::WinKey,
         "tray" => Action::Tray,
-        "escape" => return drop(std::thread::spawn(|| shared::dismiss(true))),
+        "escape" => return drop(std::thread::spawn(|| { close_panel(); shared::dismiss(true) })),
         "lose-hook" if std::env::var_os("LANEKIT_FX").is_some() => return hotkeys::lose_hook(),
         "quit" => {
             shared::get().quit = true;
@@ -173,23 +173,28 @@ fn write_state(path: &str) {
     let (desk, placed, times) = (wm::desktops(), fx::placed(), fx::TIMES.lock().unwrap().clone());
     let running = crate::tray::known();
     let up = crate::update::view();
-    let (cc, page, edit) = (crate::control::spots(), crate::control::page_name(), crate::control::editing());
+    let (cc, page, tab) = (crate::control::spots(), crate::control::page_name(), crate::control::tab_name());
+    let v = crate::meter::view();
+    let last = |r: &crate::meter::Row| r.back().copied();
+    let meter = serde_json::json!({"kind": format!("{:?}", v.kind), "third": last(&v.third), "down": last(&v.down), "up": last(&v.up), "cpu": last(&v.cpu), "ram": last(&v.ram), "disk": v.disk, "seconds": v.third.len()});
     let mut icons: Vec<(isize, Rect)> = fx::SLOTS.lock().unwrap().iter().flatten().filter(|s| *s.0 < 0).map(|s| (-s.0, *s.1)).collect();
     icons.sort_by_key(|i| i.0);
+    let ask = crate::apps::asking();
+    let (peek, badges) = (crate::dock::PEEKS.lock().unwrap().iter().map(|x| serde_json::json!([x.0, x.1.l, x.1.t, x.1.r, x.1.b])).collect::<Vec<_>>(), crate::badge::all());
+    let (arrow, dots, raised) = (*crate::tray::ARROW.lock().unwrap(), *crate::tray::DOTS.lock().unwrap(), crate::drops::raised());
+    let seats = fx::SLOTS.lock().unwrap().clone().unwrap_or_default();
     let s = shared::get();
     let r = |r: Rect| serde_json::json!([r.l, r.t, r.r, r.b]);
     let icons: Vec<_> = icons.iter().map(|i| r(i.1)).collect();
-    let ask = crate::apps::asking();
-    let (peek, badges) = (crate::dock::PEEKS.lock().unwrap().iter().map(|x| serde_json::json!([x.0, x.1.l, x.1.t, x.1.r, x.1.b])).collect::<Vec<_>>(), crate::badge::all());
     let j = serde_json::json!({
         "desktop": desk.0 + 1, "count": desk.1,
         "overlay": s.ov.map(|o| format!("{o:?}")), "placed": placed,
-        "dock": {"show": s.dock.show, "rest": r(s.dock.rest), "live": r(s.dock.live), "hover": s.dock.hover, "icons": icons, "peek": peek, "badges": badges},
-        "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "cc": cc, "page": page, "edit": edit, "hud": s.hud.as_ref().map(|h| format!("{:?}", h.0).split(['(', ' ']).next().unwrap_or("").to_string()), "timer": s.timer.map(|t| t.0.saturating_duration_since(Instant::now()).as_secs()), "awake": s.awake, "mic": s.mic, "notes_page": s.notes_page}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
+        "dock": {"show": s.dock.show, "rest": r(s.dock.rest), "live": r(s.dock.live), "hover": s.dock.hover, "icons": icons, "peek": peek, "badges": badges, "carry": crate::drops::carrying(), "raised": raised},
+        "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "cc": cc, "page": page, "tab": tab, "meter": meter, "night": s.night, "hud": s.hud.as_ref().map(|h| format!("{:?}", h.0).split(['(', ' ']).next().unwrap_or("").to_string()), "timer": s.timer.map(|t| t.0.saturating_duration_since(Instant::now()).as_secs()), "awake": s.awake, "mic": s.mic}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
         "settings": s.settings_open, "clips": s.clips.len(), "apps": s.apps.len(), "stats": format!("{:?}", s.stats),
-        "windows": s.wins.iter().map(|w| serde_json::json!({"hwnd": w.hwnd, "title": w.title, "desktop": w.desktop + 1, "minimized": w.minimized, "frame": r(w.frame)})).collect::<Vec<_>>(),
+        "windows": s.wins.iter().map(|w| serde_json::json!({"hwnd": w.hwnd, "title": w.title, "desktop": w.desktop + 1, "minimized": w.minimized, "frame": r(w.frame), "icon": seats.get(&w.hwnd).map(|q| r(*q))})).collect::<Vec<_>>(),
         "paints": crate::PAINTS.iter().map(|p| p.load(Ordering::Relaxed)).collect::<Vec<_>>(), "refreshes": REFRESHES.load(Ordering::Relaxed),
-        "arrow": r(*crate::tray::ARROW.lock().unwrap()), "running": running.iter().map(|x| serde_json::json!({"path": x.0, "windows": x.1, "menu": x.2})).collect::<Vec<_>>(), "dots": r(*crate::tray::DOTS.lock().unwrap()), "ask": ask, "sel": s.sel, "query": s.query,
+        "arrow": r(arrow), "running": running.iter().map(|x| serde_json::json!({"path": x.0, "windows": x.1, "menu": x.2})).collect::<Vec<_>>(), "dots": r(dots), "ask": ask, "sel": s.sel, "query": s.query,
         "update": {"state": up.state, "version": up.version, "percent": up.percent, "error": up.error},
         "fx_ms": times, "keys": switch::diary(),
         "logs": s.logs.iter().rev().take(20).map(|l| format!("{} {}", l.1, l.2)).collect::<Vec<_>>(),
@@ -239,6 +244,7 @@ fn status() {
         let cpu = if prev.1 != 0 && total > 0 { ((1.0 - (i - prev.0) as f32 / total as f32).clamp(0.0, 1.0) * 100.0).round() as u32 } else { 0 };
         prev = (i, k, u);
         let st = Stats { cpu, ram: p::memory_load(), battery: p::battery(), online };
+        crate::meter::tick(st.cpu, st.ram);
         let (panel, music) = {
             let s = shared::get();
             (s.panel, s.cfg.show_music)
@@ -366,7 +372,7 @@ fn notes() {
             fresh = list.iter().find(|n| !k.contains(&n.id)).cloned();
         }
         *known = Some(list.iter().map(|n| n.id).collect());
-        s.unseen = !list.is_empty() && (s.unseen || fresh.is_some()) && !(s.panel && s.notes_page);
+        s.unseen = !list.is_empty() && (s.unseen || fresh.is_some()) && !s.panel;
         s.notes = list;
         if s.cfg.notif_quiet {
             fresh = None;
@@ -603,6 +609,7 @@ fn beat() {
                 shared::log('i', if game { crate::theme::tr("game layar penuh, pintasan dijeda", "game in full screen, shortcuts paused") } else { crate::theme::tr("game ditutup, pintasan aktif lagi", "game closed, shortcuts are back") });
             }
         }
+        crate::drops::watch(cursor);
         bars(&cfg, cursor, last_move, &mut td, &mut tn);
     }
 }
@@ -629,6 +636,14 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
         "right" => x >= m.r - 2 && y >= rest.t && y <= rest.b,
         _ => y >= m.b - 2 && x >= rest.l && x <= rest.r,
     };
+    // with something in hand nobody has to hit the very edge
+    let carry = free && crate::drops::carrying();
+    let near = (32.0 * scale) as i32;
+    let edge = edge || carry && match cfg.dock_position.as_str() {
+        "left" => x <= m.l + near && y >= rest.t && y <= rest.b,
+        "right" => x >= m.r - near && y >= rest.t && y <= rest.b,
+        _ => y >= m.b - near && x >= rest.l && x <= rest.r,
+    };
     let hover = free && s.dock.show && inside(s.dock.live, x, y) || (s.dock.show && edge);
     let timeout = cfg.win_summon_timeout_secs as u64;
     if s.summoned.is_some_and(|t| timeout > 0 && t.elapsed().as_secs() >= timeout && !hover) {
@@ -641,7 +656,7 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
         mode: if fullscreen { "hidden" } else { &cfg.reveal_mode },
         covered: covers(&s, rest),
         edge: edge && !fullscreen,
-        forced: s.summoned.is_some() || s.ov == Some(Ov::Tray),
+        forced: s.summoned.is_some() || s.ov == Some(Ov::Tray) || carry && edge && !fullscreen,
         idle: cfg.smart_dodge_idle_hide && last_move.elapsed().as_secs() >= 5,
     };
     // an icon that is being dragged may wander further
@@ -725,16 +740,53 @@ pub fn pressed(at: (i32, i32), when: Instant) {
         close_panel();
     }
 }
-pub fn open_panel(notes: bool) {
+/// The keyboard goes to the panel, so that something can be typed there.
+pub fn take_keys() {
+    let f = front();
+    {
+        let mut s = shared::get();
+        s.before = f;
+        s.query.clear();
+        s.sel = 0;
+    }
+    p::activate(fx::NOTCH.load(Ordering::Relaxed));
+}
+/// And back to the window that had it.
+pub fn give_keys() {
+    let w = shared::get().before;
+    if p::foreground() == fx::NOTCH.load(Ordering::Relaxed) && w != 0 && p::is_window(w) {
+        p::activate(w);
+    }
+}
+/// What was copied: in the panel, or in the middle of the screen when there is no Notch.
+fn clipboard() {
+    let typing = crate::control::typing();
+    let (notch, on, ov) = {
+        let s = shared::get();
+        (s.cfg.notch_enabled && fx::NOTCH.load(Ordering::Relaxed) != 0, s.panel && typing, s.ov.is_some())
+    };
+    if !notch {
+        return open(Ov::Clip);
+    }
+    if on {
+        return close_panel();
+    }
+    take_keys();
+    if ov {
+        shared::dismiss(false);
+    }
+    if !shared::get().panel {
+        open_panel();
+    }
+    crate::control::show_clips();
+    repaint(crate::NOTCH_ID);
+}
+pub fn open_panel() {
     crate::control::fresh();
     {
         let mut s = shared::get();
-        // Alt+N also brings the notification side in when it was hidden
-        s.panel = !s.panel || notes && !s.notes_page;
-        s.notes_page |= notes;
-        if s.notes_page {
-            s.unseen = false;
-        }
+        s.panel = !s.panel;
+        s.unseen = false;
         s.panel_at = Instant::now();
         hotkeys::watch_panel(s.panel);
     }
@@ -769,9 +821,10 @@ static LATER: Mutex<Option<(Ov, Instant)>> = Mutex::new(None);
 fn front() -> isize {
     let fg = crate::native::under(p::foreground());
     let s = shared::get();
-    if fg != 0 && fg != fx::OVERLAY.load(Ordering::Relaxed) {
+    let notch = fx::NOTCH.load(Ordering::Relaxed);
+    if fg != 0 && fg != fx::OVERLAY.load(Ordering::Relaxed) && fg != notch {
         fg
-    } else if s.ov.is_some() {
+    } else if s.ov.is_some() || fg == notch {
         s.before
     } else {
         s.front
@@ -895,7 +948,7 @@ fn act(a: Action) {
         Action::Run => open(Ov::Run),
         Action::AppGrid => open(Ov::Apps),
         Action::Cheat => open(Ov::Cheat),
-        Action::Clipboard => open(Ov::Clip),
+        Action::Clipboard => clipboard(),
         Action::Capture => open(Ov::Capture),
         Action::Draw => open(Ov::Draw),
         Action::Zoom => open(Ov::Zoom),
@@ -903,8 +956,7 @@ fn act(a: Action) {
             crate::wallpaper::rescan();
             open(Ov::Wall);
         }
-        Action::ControlCenter => open_panel(false),
-        Action::Notifications => open_panel(true),
+        Action::ControlCenter | Action::Notifications => open_panel(),
         Action::Settings => {
             let mut s = shared::get();
             s.settings_open = true;

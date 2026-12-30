@@ -1,6 +1,7 @@
 //! Win+Shift+S: pick an area to copy, save, read its text or a colour.
 //! Also the two ZoomIt-style tools: draw on the screen and zoom into it.
 
+use crate::widgets::Touch as _;
 use crate::shared::{self, Ov};
 use crate::theme::{self, ic, pal, semi, tr};
 use crate::wm::{self, UiEvent};
@@ -110,7 +111,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, ov: Ov) {
                 }
             }
             let bar = Rect::from_center_size(pos2(scr.center().x, 54.0), vec2(3.0 * 128.0 + 12.0, 46.0));
-            let res = ui.interact(scr, Id::new("cap"), Sense::click_and_drag());
+            let res = ui.touch(scr, Id::new("cap"), Sense::click_and_drag());
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             if s.mode == Mode::Color {
                 let (x, y) = (((pointer.x * ppp) as usize).min(img.size[0] - 1), ((pointer.y * ppp) as usize).min(img.size[1] - 1));
@@ -181,7 +182,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, ov: Ov) {
                     let fg = if on { Color32::WHITE } else { c.text };
                     theme::icon(&pa, r.left_center() + vec2(24.0, 0.0), g, 14.0, fg);
                     pa.text(r.left_center() + vec2(40.0, 0.0), Align2::LEFT_CENTER, l, semi(12.0), fg);
-                    if ui.interact(r, Id::new(("mode", i)), Sense::click()).clicked() {
+                    if ui.touch(r, Id::new(("mode", i)), Sense::click()).clicked() {
                         s.mode = *m;
                     }
                 }
@@ -201,7 +202,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, ov: Ov) {
                 if i.key_pressed(Key::E) { s.lines.clear() }
             });
             let col = theme::hex(PENS[s.pen]);
-            let res = ui.interact(scr, Id::new("draw"), Sense::click_and_drag());
+            let res = ui.touch(scr, Id::new("draw"), Sense::click_and_drag());
             if res.drag_started() {
                 s.lines.push((vec![ctx.input(|i| i.pointer.press_origin()).unwrap_or(pointer)], col, 4.0, s.tool));
             }
@@ -223,7 +224,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, ov: Ov) {
             for (n, c) in PENS.iter().enumerate() {
                 let q = bar.left_center() + vec2(28.0 + n as f32 * 34.0, 0.0);
                 pa.circle(q, 10.0, theme::hex(*c), Stroke::new(if n == s.pen { 3.0_f32 } else { 1.0 }, Color32::from_white_alpha(if n == s.pen { 255 } else { 90 })));
-                if ui.interact(Rect::from_center_size(q, Vec2::splat(30.0)), Id::new(("pen", n)), Sense::click()).clicked() {
+                if ui.touch(Rect::from_center_size(q, Vec2::splat(30.0)), Id::new(("pen", n)), Sense::click()).clicked() {
                     s.pen = n;
                 }
             }
@@ -233,7 +234,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, ov: Ov) {
                     pa.rect_filled(q, 15.0, Color32::from_white_alpha(46));
                 }
                 pa.text(q.center(), Align2::CENTER_CENTER, tr(a, b), semi(12.0), Color32::WHITE);
-                if ui.interact(q, Id::new(("tool", n)), Sense::click()).clicked() {
+                if ui.touch(q, Id::new(("tool", n)), Sense::click()).clicked() {
                     s.tool = t;
                 }
             }

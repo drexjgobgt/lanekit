@@ -2,6 +2,7 @@
 //! Search is also a command palette: apps, open windows, LaneKit actions,
 //! settings, folders and sums, in one list.
 
+use crate::widgets::Touch as _;
 use crate::config::Config;
 use crate::shared::{self, ClipItem};
 use crate::motion::{self, enter, nth, Feel};
@@ -342,15 +343,14 @@ fn run_hit(h: &Hit, run: bool) {
     }
 }
 
-fn field(ui: &mut egui::Ui, r: Rect, id: &str, text: &mut String, hint: &str, size: f32, a: f32) -> bool {
-    let c = pal();
+fn field(ui: &mut egui::Ui, r: Rect, id: &str, text: &mut String, hint: &str, size: f32, c: theme::Pal, a: f32, live: bool) -> bool {
     let e = egui::TextEdit::singleline(text).id(Id::new(id)).frame(false).font(reg(size)).text_color(c.text).hint_text(egui::RichText::new(hint).color(c.sub).font(reg(size))).margin(Vec2::ZERO).vertical_align(egui::Align::Center);
     // the cursor and the selection fade too
     let res = ui.scope(|ui| {
         ui.multiply_opacity(a);
         ui.put(r, e)
     }).inner;
-    if !res.has_focus() {
+    if live && !res.has_focus() {
         res.request_focus();
     }
     res.changed()
@@ -447,7 +447,7 @@ pub fn search(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, run: bool) {
     }
     theme::icon(&pa, pos2(r.left() + 30.0, r.top() + head / 2.0), if run { ic::RUN } else { ic::SEARCH }, 17.0, alpha(c.sub, a));
     let hint = if run { tr("Jalankan: nama program, folder, atau alamat", "Run: a program, folder or address") } else { tr("Cari aplikasi, jendela, setelan, atau hitung…", "Search apps, windows, settings, or a sum…") };
-    if field(ui, Rect::from_min_max(pos2(r.left() + 54.0, r.top() + 8.0), pos2(r.right() - 24.0, r.top() + head - 8.0)), "q", &mut q, hint, 18.0, a) {
+    if field(ui, Rect::from_min_max(pos2(r.left() + 54.0, r.top() + 8.0), pos2(r.right() - 24.0, r.top() + head - 8.0)), "q", &mut q, hint, 18.0, c, a, true) {
         sel = 0;
         ctx.request_repaint();
     }
@@ -482,7 +482,7 @@ pub fn search(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, run: bool) {
     for (i, h) in hits.iter().enumerate().skip(first).take(shown) {
         let row = Rect::from_min_size(pos2(r.left() + 8.0, y + 4.0), vec2(r.width() - 16.0, ROW));
         y += ROW;
-        let res = ui.interact(row, Id::new(("hit", i)), Sense::click());
+        let res = ui.touch(row, Id::new(("hit", i)), Sense::click());
         if res.hovered() && ctx.input(|i| i.pointer.delta() != Vec2::ZERO) {
             sel = i;
         }
@@ -535,11 +535,24 @@ pub fn search(ctx: &egui::Context, ui: &mut egui::Ui, age: f32, run: bool) {
 
 // ---------------------------------------------------------------- clipboard
 
-pub fn clips(ctx: &egui::Context, ui: &mut egui::Ui) {
-    let (mut q, mut sel, all) = {
-        let s = shared::get();
-        (s.query.clone(), s.sel, s.clips.clone())
+/// What the list of copies asks for.
+pub enum Asked {
+    Nothing,
+    Close,
+    Paste(ClipItem),
+}
+/// Put it on the clipboard and press Ctrl+V in the window that has the focus by then.
+pub fn paste(item: ClipItem) {
+    let c = match item {
+        ClipItem::Text(t) => p::Clip::Text(t),
+        ClipItem::Image(_, png, _) => match crate::capture::unpng(&png) { Some(i) => p::Clip::Image(i), None => return },
     };
+    p::clipboard_write(&c);
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    p::send_keys(&[(0x11, false), (0x56, false), (0x56, true), (0x11, true)]);
+}
+/// The same list in the middle of the screen, for those who have no Notch.
+pub fn clips(ctx: &egui::Context, ui: &mut egui::Ui) {
     let scr = ctx.screen_rect();
     let a = enter();
     let c = pal();
@@ -548,8 +561,30 @@ pub fn clips(ctx: &egui::Context, ui: &mut egui::Ui) {
     let r = Rect::from_center_size(scr.center() + vec2(0.0, (1.0 - a) * 12.0), vec2(560.0, 560.0f32.min(scr.height() - 60.0)));
     theme::shadow(&pa, r, 18, (170.0 * a) as u8);
     pa.rect(r, CornerRadius::same(18), alpha(c.shell, a), Stroke::new(1.0_f32, alpha(c.border, a)), egui::StrokeKind::Inside);
-    theme::icon(&pa, pos2(r.left() + 28.0, r.top() + 28.0), ic::CLIPBOARD, 16.0, alpha(c.sub, a));
-    if field(ui, Rect::from_min_max(pos2(r.left() + 50.0, r.top() + 8.0), pos2(r.right() - 24.0, r.top() + 48.0)), "cq", &mut q, tr("Cari di riwayat clipboard", "Search clipboard history"), 16.0, a) {
+    let mut asked = clip_list(ctx, ui, &pa, r, c, a, true);
+    if matches!(asked, Asked::Nothing) && ctx.input(|i| i.pointer.primary_clicked()) && !r.contains(ctx.pointer_latest_pos().unwrap_or_default()) {
+        asked = Asked::Close;
+    }
+    match asked {
+        Asked::Nothing => {}
+        Asked::Close => shared::dismiss(true),
+        Asked::Paste(i) => {
+            shared::dismiss(true);
+            std::thread::spawn(move || paste(i));
+        }
+    }
+}
+/// The list itself, inside `r`, in the colours `c`. A narrow one has smaller letters.
+/// Without `live` it takes neither keys nor clicks.
+pub fn clip_list(ctx: &egui::Context, ui: &mut egui::Ui, pa: &egui::Painter, r: Rect, c: theme::Pal, a: f32, live: bool) -> Asked {
+    let (mut q, mut sel, all) = {
+        let s = shared::get();
+        (s.query.clone(), s.sel, s.clips.clone())
+    };
+    let narrow = r.width() < 420.0;
+    let (big, small, row_high) = if narrow { (12.0, 11.0, 52.0) } else { (14.0, 12.0, 62.0) };
+    theme::icon(pa, pos2(r.left() + 28.0, r.top() + 28.0), ic::CLIPBOARD, 16.0, alpha(c.sub, a));
+    if field(ui, Rect::from_min_max(pos2(r.left() + 50.0, r.top() + 8.0), pos2(r.right() - 40.0, r.top() + 48.0)), "cq", &mut q, tr("Cari di riwayat clipboard", "Search clipboard history"), if narrow { 14.0 } else { 16.0 }, c, a, live) {
         sel = 0;
     }
     pa.hline(r.x_range(), r.top() + 56.0, Stroke::new(1.0_f32, alpha(c.border, a)));
@@ -559,26 +594,27 @@ pub fn clips(ctx: &egui::Context, ui: &mut egui::Ui) {
     let n = list.len();
     let (mut go, mut quit, mut pin, mut del) = (None, false, None, None);
     ctx.input(|i| {
-        if n > 0 {
+        if n > 0 && live {
             if i.key_pressed(Key::ArrowDown) { sel = (sel + 1) % n }
             if i.key_pressed(Key::ArrowUp) { sel = (sel + n - 1) % n }
+            // the wheel goes through the list too
+            let d: f32 = i.events.iter().map(|e| if let egui::Event::MouseWheel { delta, .. } = e { delta.y.signum() } else { 0.0 }).sum();
+            if d != 0.0 && i.pointer.latest_pos().is_some_and(|q| r.contains(q)) { sel = (sel as f32 - d).clamp(0.0, n as f32 - 1.0) as usize }
             if i.key_pressed(Key::Enter) { go = Some(sel) }
             if i.modifiers.ctrl && i.key_pressed(Key::P) { pin = Some(sel) }
             if i.key_pressed(Key::Delete) && (sel > 0 || q.is_empty()) { del = Some(sel) }
         }
-        quit = i.key_pressed(Key::Escape);
+        quit = live && i.key_pressed(Key::Escape);
     });
     let body = Rect::from_min_max(pos2(r.left() + 8.0, r.top() + 62.0), pos2(r.right() - 8.0, r.bottom() - 40.0));
-    let clip = pa.with_clip_rect(body);
-    const ROW: f32 = 62.0;
-    let fit = (body.height() / ROW) as usize;
+    let clip = pa.with_clip_rect(body.intersect(pa.clip_rect()));
+    let fit = (body.height() / row_high) as usize;
     let first = sel.saturating_sub(fit.max(1) - 1);
-    let mut hit = false;
+    let sense = if live { Sense::click() } else { Sense::hover() };
     for (k, (_, e)) in list.iter().enumerate().skip(first).take(fit + 1) {
-        let row = Rect::from_min_size(pos2(body.left(), body.top() + (k - first) as f32 * ROW), vec2(body.width(), ROW - 4.0));
-        let res = ui.interact(row.intersect(body), Id::new(("clip", k)), Sense::click());
+        let row = Rect::from_min_size(pos2(body.left(), body.top() + (k - first) as f32 * row_high), vec2(body.width(), row_high - 4.0));
+        let res = ui.touch(row.intersect(body), Id::new(("clip", k)), sense);
         if res.clicked() {
-            hit = true;
             go = Some(k);
         }
         let a = nth(a, k - first);
@@ -590,8 +626,8 @@ pub fn clips(ctx: &egui::Context, ui: &mut egui::Ui) {
             ClipItem::Text(t) => {
                 let one: String = t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
                 theme::icon(&clip, pos2(row.left() + 24.0, row.center().y), ic::TEXT, 16.0, alpha(c.sub, a));
-                theme::text(&clip, pos2(row.left() + 48.0, row.center().y - 9.0), Align2::LEFT_CENTER, &one, semi(14.0), alpha(c.text, a), row.width() - 100.0);
-                theme::text(&clip, pos2(row.left() + 48.0, row.center().y + 10.0), Align2::LEFT_CENTER, &format!("{} · {} {}", e.at, t.chars().count(), tr("huruf", "characters")), reg(12.0), alpha(c.sub, a), 300.0);
+                theme::text(&clip, pos2(row.left() + 48.0, row.center().y - 9.0), Align2::LEFT_CENTER, &one, semi(big), alpha(c.text, a), row.width() - 100.0);
+                theme::text(&clip, pos2(row.left() + 48.0, row.center().y + 10.0), Align2::LEFT_CENTER, &format!("{} · {} {}", e.at, t.chars().count(), tr("huruf", "characters")), reg(small), alpha(c.sub, a), row.width() - 100.0);
             }
             ClipItem::Image(i, png, id) => {
                 let t = ctx.data(|d| d.get_temp::<egui::TextureHandle>(Id::new(("ct", id)))).unwrap_or_else(|| {
@@ -599,16 +635,15 @@ pub fn clips(ctx: &egui::Context, ui: &mut egui::Ui) {
                     ctx.data_mut(|d| d.insert_temp(Id::new(("ct", id)), t.clone()));
                     t
                 });
-                let box_ = Rect::from_min_size(row.left_top() + vec2(10.0, 5.0), vec2(84.0, ROW - 14.0));
+                let box_ = Rect::from_min_size(row.left_top() + vec2(10.0, 5.0), vec2(84.0, row_high - 14.0));
                 theme::image(&clip, box_, t.id(), 6.0, Color32::WHITE.gamma_multiply(a), theme::cover_uv(t.size_vec2(), box_));
-                theme::text(&clip, pos2(row.left() + 106.0, row.center().y - 9.0), Align2::LEFT_CENTER, tr("Gambar", "Picture"), semi(14.0), alpha(c.text, a), 200.0);
-                theme::text(&clip, pos2(row.left() + 106.0, row.center().y + 10.0), Align2::LEFT_CENTER, &format!("{} · {} KB", e.at, png.len() / 1024), reg(12.0), alpha(c.sub, a), 300.0);
+                theme::text(&clip, pos2(row.left() + 106.0, row.center().y - 9.0), Align2::LEFT_CENTER, tr("Gambar", "Picture"), semi(big), alpha(c.text, a), 200.0);
+                theme::text(&clip, pos2(row.left() + 106.0, row.center().y + 10.0), Align2::LEFT_CENTER, &format!("{} · {} KB", e.at, png.len() / 1024), reg(small), alpha(c.sub, a), row.width() - 150.0);
             }
         }
         let b = Rect::from_center_size(pos2(row.right() - 24.0, row.center().y), Vec2::splat(30.0));
-        let pr = ui.interact(b, Id::new(("pin", k)), Sense::click());
+        let pr = ui.touch(b, Id::new(("pin", k)), sense);
         if pr.clicked() {
-            hit = true;
             go = None;
             pin = Some(k);
         }
@@ -617,13 +652,11 @@ pub fn clips(ctx: &egui::Context, ui: &mut egui::Ui) {
         }
     }
     if n == 0 {
-        clip.text(body.center(), Align2::CENTER_CENTER, if all.is_empty() { tr("Belum ada. Salin sesuatu, nanti muncul di sini.", "Nothing yet. Copy something and it shows up here.") } else { tr("Tidak ketemu", "Nothing found") }, reg(14.0), alpha(c.sub, a));
+        theme::text(&clip, body.center(), Align2::CENTER_CENTER, if all.is_empty() { tr("Belum ada. Salin sesuatu, nanti muncul di sini.", "Nothing yet. Copy something and it shows up here.") } else { tr("Tidak ketemu", "Nothing found") }, reg(big), alpha(c.sub, a), body.width() - 16.0);
     }
     pa.hline(r.x_range(), r.bottom() - 36.0, Stroke::new(1.0_f32, alpha(c.border, a)));
-    hints(&pa, r.left() + 18.0, r.bottom() - 18.0, &[("Enter", tr("tempel", "paste")), ("Ctrl+P", tr("sematkan", "pin")), ("Del", tr("hapus", "delete")), ("Esc", tr("tutup", "close"))], a);
-    if !hit && ctx.input(|i| i.pointer.primary_clicked()) && !r.contains(ctx.pointer_latest_pos().unwrap_or_default()) {
-        quit = true;
-    }
+    let keys = [("Enter", tr("tempel", "paste")), ("Ctrl+P", tr("sematkan", "pin")), ("Del", tr("hapus", "delete")), ("Esc", tr("tutup", "close"))];
+    hints(pa, r.left() + if narrow { 14.0 } else { 18.0 }, r.bottom() - 18.0, if narrow { &keys[..3] } else { &keys }, a);
     let at = |k: Option<usize>| k.and_then(|k| list.get(k)).map(|x| x.0);
     let (go, pin, del) = (at(go), at(pin), at(del));
     {
@@ -637,20 +670,10 @@ pub fn clips(ctx: &egui::Context, ui: &mut egui::Ui) {
             s.clips.remove(i);
         }
     }
-    if let Some(i) = go {
-        let item = all[i].item.clone();
-        shared::dismiss(true);
-        std::thread::spawn(move || {
-            let c = match item {
-                ClipItem::Text(t) => p::Clip::Text(t),
-                ClipItem::Image(_, png, _) => match crate::capture::unpng(&png) { Some(i) => p::Clip::Image(i), None => return },
-            };
-            p::clipboard_write(&c);
-            std::thread::sleep(std::time::Duration::from_millis(120));
-            p::send_keys(&[(0x11, false), (0x56, false), (0x56, true), (0x11, true)]);
-        });
-    } else if quit {
-        shared::dismiss(true);
+    match go {
+        Some(i) => Asked::Paste(all[i].item.clone()),
+        None if quit => Asked::Close,
+        None => Asked::Nothing,
     }
 }
 

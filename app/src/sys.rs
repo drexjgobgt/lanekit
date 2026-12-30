@@ -120,10 +120,14 @@ pub struct Media {
     pub pos: f32,
     pub len: f32,
     pub at: Option<std::time::Instant>,
+    /// None: this player cannot do it
+    pub shuffle: Option<bool>,
+    /// 0 off, 1 this song, 2 the list
+    pub repeat: Option<u8>,
 }
 impl Default for Media {
     fn default() -> Self {
-        Media { title: String::new(), artist: String::new(), playing: false, app: String::new(), app_id: String::new(), art: None, accent: Color32::from_rgb(0xE8, 0x4A, 0x45), pos: 0.0, len: 0.0, at: None }
+        Media { title: String::new(), artist: String::new(), playing: false, app: String::new(), app_id: String::new(), art: None, accent: Color32::from_rgb(0xE8, 0x4A, 0x45), pos: 0.0, len: 0.0, at: None, shuffle: None, repeat: None }
     }
 }
 /// Only what the closed Notch shows: a moving time line is no reason to repaint it.
@@ -214,7 +218,11 @@ pub fn media() -> Option<Media> {
     com();
     let s = Manager::RequestAsync().ok()?.get().ok()?.GetCurrentSession().ok()?;
     let p = s.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
-    let playing = s.GetPlaybackInfo().ok()?.PlaybackStatus().ok()? == Status::Playing;
+    let info = s.GetPlaybackInfo().ok()?;
+    let playing = info.PlaybackStatus().ok()? == Status::Playing;
+    let can = info.Controls().ok();
+    let shuffle = can.as_ref().and_then(|c| c.IsShuffleEnabled().ok()).filter(|b| *b).map(|_| info.IsShuffleActive().and_then(|v| v.Value()).unwrap_or(false));
+    let repeat = can.as_ref().and_then(|c| c.IsRepeatEnabled().ok()).filter(|b| *b).map(|_| info.AutoRepeatMode().and_then(|v| v.Value()).map_or(0, |v| v.0.clamp(0, 2) as u8));
     let title = p.Title().ok()?.to_string();
     if title.is_empty() {
         return None;
@@ -222,7 +230,7 @@ pub fn media() -> Option<Media> {
     let artist = p.Artist().map(|a| a.to_string()).unwrap_or_default();
     let app_id = s.SourceAppUserModelId().map(|a| a.to_string()).unwrap_or_default();
     let app = app_id.rsplit(['!', '\\']).next().unwrap_or("").trim_end_matches(".exe").to_string();
-    let mut m = Media { title, artist, playing, app, app_id, ..Default::default() };
+    let mut m = Media { title, artist, playing, app, app_id, shuffle, repeat, ..Default::default() };
     if let Ok(t) = s.GetTimelineProperties() {
         let sec = |t: windows::core::Result<windows::Foundation::TimeSpan>| t.map(|t| t.Duration as f32 / 1e7).unwrap_or(0.0);
         m.len = sec(t.EndTime());
@@ -256,6 +264,59 @@ pub fn seek(secs: f32) -> bool {
     com();
     let f = || -> windows::core::Result<bool> { Manager::RequestAsync()?.get()?.GetCurrentSession()?.TryChangePlaybackPositionAsync((secs as f64 * 1e7) as i64)?.get() };
     f().unwrap_or(false)
+}
+/// Ask the player for another order or another repeat; it answers whether it did it.
+pub fn shuffle(on: bool) -> bool {
+    com();
+    let f = || -> windows::core::Result<bool> { Manager::RequestAsync()?.get()?.GetCurrentSession()?.TryChangeShuffleActiveAsync(on)?.get() };
+    f().unwrap_or(false)
+}
+pub fn repeat(mode: u8) -> bool {
+    com();
+    let f = || -> windows::core::Result<bool> { Manager::RequestAsync()?.get()?.GetCurrentSession()?.TryChangeAutoRepeatModeAsync(windows::Media::MediaPlaybackAutoRepeatMode(mode as i32))?.get() };
+    f().unwrap_or(false)
+}
+
+/// Warm colours in the evening. Windows takes them back by itself when LaneKit ends, however
+/// it ends, and nothing is written anywhere. All of it has to happen on one thread.
+pub fn night(on: bool) {
+    use std::sync::mpsc::{channel, Sender};
+    static TO: Mutex<Option<Sender<bool>>> = Mutex::new(None);
+    let mut to = TO.lock().unwrap();
+    if to.is_none() && !on {
+        return;
+    }
+    let tell = to.get_or_insert_with(|| {
+        let (tx, rx) = channel::<bool>();
+        std::thread::spawn(move || {
+            use windows_sys::Win32::UI::Magnification::{MagInitialize, MagSetFullscreenColorEffect, MagUninitialize, MAGCOLOREFFECT};
+            let set = |t: f32| {
+                let mut m = [0.0f32; 25];
+                for (i, low) in [0.0, 0.17, 0.40, 0.0, 0.0].into_iter().enumerate() {
+                    m[i * 6] = 1.0 - low * t;
+                }
+                unsafe { MagSetFullscreenColorEffect(&MAGCOLOREFFECT { transform: m }) };
+            };
+            let (mut now, mut live) = (0.0f32, false);
+            while let Ok(want) = rx.recv() {
+                if want && !live {
+                    live = unsafe { MagInitialize() } != 0;
+                }
+                let goal = want as u8 as f32;
+                while live && now != goal {
+                    now = if now < goal { (now + 0.07).min(goal) } else { (now - 0.07).max(goal) };
+                    set(now);
+                    crate::platform::next_frame();
+                }
+                if !want && live {
+                    unsafe { MagUninitialize() };
+                    live = false;
+                }
+            }
+        });
+        tx
+    });
+    let _ = tell.send(on);
 }
 /// -1 previous, 0 play/pause, 1 next
 pub fn media_key(k: i32) {

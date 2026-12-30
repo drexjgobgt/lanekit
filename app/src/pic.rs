@@ -228,10 +228,6 @@ pub fn rest(secs: u64) {
         }
     }
 }
-/// There is a picture to show, or there will be in a moment.
-pub fn any(p: &Pic) -> bool {
-    p.on && p.path().is_some() && !ALL.lock().unwrap().iter().any(|e| matches!(e.1, State::Bad) && e.0 == p.key())
-}
 /// Have the pictures ready before somebody opens a panel, and let go of the others.
 pub fn keep(ctx: &egui::Context, cfg: &crate::config::Config) {
     let want: Vec<&Pic> = [&cfg.search_pic, &cfg.notch_pic].into_iter().filter(|p| p.on).collect();
@@ -277,6 +273,13 @@ pub fn part(tex: Vec2, r: Rect, frame: Vec2, p: &Pic, at: Pos2) -> Rect {
 }
 
 impl Shown {
+    pub fn id(&self) -> egui::TextureId {
+        self.tex.id()
+    }
+    /// Its lightest and its darkest parts.
+    pub fn ends(&self) -> [Color32; 2] {
+        [self.light, self.dark]
+    }
     pub fn size(&self) -> Vec2 {
         self.tex.size_vec2()
     }
@@ -291,11 +294,6 @@ impl Shown {
     }
     pub fn paint(&self, pa: &Painter, r: Rect, round: CornerRadius, uv: Rect, a: f32) {
         pa.add(egui::epaint::RectShape::filled(r, round, Color32::WHITE.gamma_multiply(a.clamp(0.0, 1.0))).with_texture(self.tex.id(), uv));
-    }
-    /// How solid the buttons on it have to be, so their small letters can be read.
-    pub fn glass(&self, p: &Pic) -> f32 {
-        let c = pal();
-        self.veil(c.shell_card, c.sub, p.opacity as f32 / 100.0).max(0.72)
     }
     /// How much of `ground` has to lie on the picture before `ink` can be read on every part
     /// of it (4.5 to 1), when the picture itself is `opacity` strong.

@@ -15,9 +15,9 @@ try {
   $s = State
   # ---- snap with the real keys (Win+arrow)
   Keys 0x5B, 0x25; Start-Sleep -Milliseconds 500; $l = Frame $A
-  Keys 0x5B, 0x27; Start-Sleep -Milliseconds 500; $r1 = Frame $A
-  Keys 0x5B, 0x26; Start-Sleep -Milliseconds 500; $u = Frame $A
-  Cmd 'snap_left'; Start-Sleep -Milliseconds 500; $l2 = Frame $A
+  Keys 0x5B, 0x27; Start-Sleep -Milliseconds 1100; $r1 = Frame $A
+  Keys 0x5B, 0x26; Start-Sleep -Milliseconds 1100; $u = Frame $A
+  Cmd 'snap_left'; Start-Sleep -Milliseconds 1100; $l2 = Frame $A
   $L = $l2.Split(',') | % { [int]$_ }
   Check 'Win+Left: left half, padding 36/8/8 px like the original' ($L[0] -eq 8 -and $L[1] -eq 36 -and [Math]::Abs($L[2] - 956) -le 2) $l2
   Check 'Win+Left / Win+Right / Win+Up give 3 places' ((@($l, $r1, $u) | sort -Unique).Count -eq 3) "$l | $r1 | $u"
@@ -56,11 +56,11 @@ try {
   $s = State; "fx_ms: $($s.fx_ms | ConvertTo-Json -Compress -Depth 4)"
   # ---- surfaces: open, take the keyboard, Esc closes, focus returns
   foreach ($o in @('mission', 'Mission'), @('search', 'Search'), @('app_grid', 'Apps'), @('cheat_sheet', 'Cheat'), @('clipboard', 'Clip'), @('wall_picker', 'Wall'), @('run', 'Run')) {
-    Focus $A; Cmd $o[0]; $ok = Until { (State).overlay -match $o[1] }; Start-Sleep -Milliseconds 350
+    Focus $A; Cmd $o[0]; $ok = Until { $s = State; "$($s.overlay) $($s.notch.page)" -match $o[1] }; Start-Sleep -Milliseconds 350
     $f = Fg; $mine = [W]::List($lk.Id) | ? { $_.StartsWith("$f|") }
     [W]::Screen(0, 0, 1920, 1080, "$Out\$($o[0]).png")
     if ($mine) { Raw 0x1B } else { Cmd 'escape' }
-    $closed = Until { -not (State).overlay }; $back = Until { (Fg) -eq $A } 1200
+    $closed = Until { $s = State; -not $s.overlay -and -not $s.notch.panel }; $back = Until { (Fg) -eq $A } 1200
     Check "$($o[0]): opens, has keyboard, Esc closes, focus returns" ($ok -and $mine -and $closed -and $back) "open=$ok kbd=$([bool]$mine) closed=$closed back=$back"
   }
   # ---- typing in search really starts something

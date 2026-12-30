@@ -110,8 +110,6 @@ pub struct Shared {
     pub summoned: Option<Instant>,
     pub panel: bool,
     pub panel_at: Instant,
-    /// the panel shows notifications instead of the Control Center
-    pub notes_page: bool,
     pub notes: Vec<crate::notify::Note>,
     pub notes_ok: bool,
     pub unseen: bool,
@@ -126,6 +124,8 @@ pub struct Shared {
     pub mic: Option<bool>,
     /// the screen may not go dark
     pub awake: bool,
+    /// warm colours, until LaneKit ends
+    pub night: bool,
     /// when it rings, and how many seconds it was set to
     pub timer: Option<(Instant, u32)>,
     pub clips: Vec<ClipEntry>,
@@ -143,7 +143,6 @@ static OPEN: AtomicBool = AtomicBool::new(false);
 
 pub fn init(cfg: Config) {
     let usage = std::fs::read_to_string(Config::dir().join("usage.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-    let notes_page = cfg.notif_panel_open;
     let _ = S.set(Mutex::new(Shared {
         cfg,
         stats: Stats::default(),
@@ -167,7 +166,6 @@ pub fn init(cfg: Config) {
         summoned: None,
         panel: false,
         panel_at: Instant::now(),
-        notes_page,
         notes: vec![],
         notes_ok: true,
         unseen: false,
@@ -179,6 +177,7 @@ pub fn init(cfg: Config) {
         media: None,
         mic: None,
         awake: false,
+        night: false,
         timer: None,
         clips: vec![],
         shelf: vec![],

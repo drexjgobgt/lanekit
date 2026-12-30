@@ -808,6 +808,24 @@ mod ext {
         }
     }
 
+    /// The same, made small by Windows while it copies: a hundredth of the points to fetch.
+    pub fn capture_small(r: Rect, w: i32, t: i32) -> ColorImage {
+        unsafe {
+            let sd = GetDC(std::ptr::null_mut());
+            let dc = CreateCompatibleDC(sd);
+            let bmp = CreateCompatibleBitmap(sd, w, t);
+            let old = SelectObject(dc, bmp as _);
+            SetStretchBltMode(dc, HALFTONE);
+            StretchBlt(dc, 0, 0, w, t, sd, r.l, r.t, r.w(), r.h(), SRCCOPY);
+            SelectObject(dc, old);
+            let img = dib_to_image(dc, bmp, w, t, Rect { l: 0, t: 0, r: w, b: t });
+            DeleteObject(bmp as _);
+            DeleteDC(dc);
+            ReleaseDC(std::ptr::null_mut(), sd);
+            img
+        }
+    }
+
     /// Every monitor as (full rect, work area), primary first.
     pub fn monitors() -> Vec<(Rect, Rect)> {
         unsafe extern "system" fn cb(m: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> BOOL {
@@ -1065,6 +1083,27 @@ mod ext {
             g.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
             let t = GetWindowThreadProcessId(h(w), std::ptr::null_mut());
             GetGUIThreadInfo(t, &mut g) != 0 && !g.hwndCapture.is_null()
+        }
+    }
+    /// The threads that could be dragging something that was picked up at this place.
+    pub fn threads_at(x: i32, y: i32) -> [u32; 2] {
+        unsafe { [WindowFromPoint(POINT { x, y }), GetForegroundWindow()].map(|w| GetWindowThreadProcessId(w, std::ptr::null_mut())) }
+    }
+    /// Is this thread carrying something from one app to another? Windows gives the pointer to
+    /// a hidden window of its own while that goes on: this is the window, or 0.
+    pub fn carries(thread: u32) -> isize {
+        unsafe {
+            let mut g: GUITHREADINFO = std::mem::zeroed();
+            g.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+            let on = thread != 0 && GetGUIThreadInfo(thread, &mut g) != 0 && !g.hwndCapture.is_null() && class_name(g.hwndCapture as isize) == "CLIPBRDWNDCLASS";
+            if on { g.hwndCapture as isize } else { 0 }
+        }
+    }
+    /// Say Esc to one window, wherever the keyboard is.
+    pub fn say_esc(hwnd: isize) {
+        unsafe {
+            PostMessageW(h(hwnd), WM_KEYDOWN, 0x1B, 0x0001_0001);
+            PostMessageW(h(hwnd), WM_KEYUP, 0x1B, 0xC001_0001u32 as i32 as isize);
         }
     }
     pub fn root_at(x: i32, y: i32) -> isize {

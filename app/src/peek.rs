@@ -2,6 +2,7 @@
 //! close. The moving pictures are drawn by Windows itself (DWM thumbnails), so LaneKit
 //! copies nothing and a film in a preview costs it nothing.
 
+use crate::widgets::Touch as _;
 use crate::config::Config;
 use crate::motion::{Feel, Spring};
 use crate::theme::{self, alpha, ic, pal, reg, semi, tr};
@@ -57,6 +58,10 @@ pub struct Peek {
     wins: Vec<Win>,
     live: HashMap<isize, Live>,
     old: HashMap<isize, TextureHandle>,
+    /// something is held over this window, since then
+    aim: Option<(isize, f64)>,
+    /// and that was long enough
+    pub chosen: Option<isize>,
     /// where it is, with the way to its icon
     pub zone: Option<Rect>,
     /// every window with its place
@@ -106,6 +111,10 @@ impl Peek {
     pub fn moves(&self) -> bool {
         self.shown() && !(self.open.still(1.0) && self.at.v == 0.0 && self.long.v == 0.0)
     }
+    /// The icon whose windows are shown.
+    pub fn seat(&self) -> Option<u64> {
+        self.seat
+    }
     pub fn leave(&mut self) {
         self.sent = self.seat.or(self.over.map(|o| o.0));
         self.seat = None;
@@ -113,7 +122,7 @@ impl Peek {
     /// `over`: the icon under the pointer with its windows and its middle along the Dock.
     /// Returns true while it is to be seen.
     #[allow(clippy::too_many_arguments)]
-    pub fn paint(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, cfg: &Config, over: Option<(u64, &[Win])>, middle: impl Fn(u64) -> Option<(f32, Vec<Win>)>, ptr: Option<Pos2>, bar: Rect, gap: f32, now: f64, dt: f32, demo: bool) {
+    pub fn paint(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, cfg: &Config, over: Option<(u64, &[Win])>, middle: impl Fn(u64) -> Option<(f32, Vec<Win>)>, ptr: Option<Pos2>, bar: Rect, gap: f32, now: f64, dt: f32, demo: bool, carry: bool) {
         let c = pal();
         let scr = ctx.screen_rect();
         let side = cfg.dock_position != "bottom";
@@ -227,10 +236,13 @@ impl Peek {
         let mut gone = false;
         let wins = self.wins.clone();
         self.cells.clear();
+        let mut aim = None;
         for (w, (at, s)) in wins.iter().zip(&list) {
             let cell = if side { Rect::from_min_size(r.min + vec2(PAD, at + slip), vec2(deep - 2.0 * PAD, s.y + HEAD)) } else { Rect::from_min_size(r.min + vec2(at + slip, PAD), vec2(s.x, deep - 2.0 * PAD)) };
-            let res = ui.interact(cell.expand(PAD / 2.0), Id::new(("peek", w.hwnd)), Sense::click());
-            let over = !demo && res.contains_pointer() || demo && w.hwnd == wins[0].hwnd;
+            let res = ui.touch(cell.expand(PAD / 2.0), Id::new(("peek", w.hwnd)), Sense::click());
+            // egui hears nothing of a pointer that carries something
+            let held = carry && ptr.is_some_and(|q| cell.expand(PAD / 2.0).contains(q));
+            let over = !demo && !carry && res.contains_pointer() || held || demo && w.hwnd == wins[0].hwnd;
             self.cells.push((w.hwnd, cell));
             if over {
                 pa.rect_filled(cell.expand(4.0), 10.0, c.raised);
@@ -239,8 +251,20 @@ impl Peek {
             theme::text(&pa, pos2(cell.left() + 3.0, cell.top() + 8.5), Align2::LEFT_CENTER, &w.title, semi(11.0), c.text, cell.width() - if over { 26.0 } else { 6.0 });
             let q = Rect::from_center_size(pos2(cell.center().x, cell.top() + HEAD + (cell.height() - HEAD) / 2.0), *s);
             self.picture(ctx, &pa, w, q, o, ppp, demo);
+            if held {
+                let since = self.aim.filter(|a| a.0 == w.hwnd).map_or(now, |a| a.1);
+                aim = Some((w.hwnd, since));
+                let t = ((now - since) / crate::drops::HOLD).min(1.0) as f32;
+                pa.rect_filled(Rect::from_min_size(pos2(cell.left(), cell.bottom() + 1.0), vec2(cell.width() * t, 2.0)), 1.0, c.accent);
+                if t >= 1.0 {
+                    self.chosen = Some(w.hwnd);
+                    gone = true;
+                }
+                ctx.request_repaint();
+                continue;
+            }
             if over {
-                let res = ui.interact(x.expand(2.0), Id::new(("peek-close", w.hwnd)), Sense::click());
+                let res = ui.touch(x.expand(2.0), Id::new(("peek-close", w.hwnd)), Sense::click());
                 let on = res.hovered() || demo;
                 pa.circle_filled(x.center(), 8.5, if on { theme::RED } else { c.off });
                 theme::icon(&pa, x.center(), ic::CLOSE, 8.0, Color32::WHITE);
@@ -256,6 +280,7 @@ impl Peek {
                 wm::send(Action::Close(w.hwnd));
             }
         }
+        self.aim = aim;
         self.live.retain(|h, _| wins.iter().any(|w| w.hwnd == *h));
         if gone {
             self.leave();

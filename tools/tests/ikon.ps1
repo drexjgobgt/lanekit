@@ -2,7 +2,7 @@
 # Java window, whose file says "Java" while the window has a picture of its own. About 25 s.
 param([string]$Exe, [string]$Out)
 if (Get-Process snapylane, lanekit -ErrorAction SilentlyContinue) { 'STOP another LaneKit or SnapyLane is running'; return }
-New-Item -ItemType Directory -Force "$Out\late" | Out-Null
+New-Item -ItemType Directory -Force "$Out\late" | Out-Null; $Out = (Resolve-Path $Out).Path
 . "$PSScriptRoot\..\win.ps1"; . "$PSScriptRoot\common.ps1"
 Add-Type -AssemblyName System.Drawing
 $late = "$Out\late\late.exe"; Remove-Item $late -ErrorAction SilentlyContinue

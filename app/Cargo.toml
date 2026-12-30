@@ -54,8 +54,16 @@ windows-sys = { version = "0.59", features = [
     "Win32_Security",
     "Win32_Devices_HumanInterfaceDevice",
     "Win32_UI_Input",
+    "Win32_UI_Magnification",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_System_Performance",
+    "Win32_System_WindowsProgramming",
+    "Win32_System_Kernel",
+    "Wdk_System_SystemInformation",
 ] }
 windows = { version = "0.61", features = [
+    "Media",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_System_Com",

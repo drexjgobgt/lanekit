@@ -265,6 +265,18 @@ pub mod ic {
     pub const GRID: &str = "\u{F0E2}";
     pub const APPS: &str = "\u{F0E2}";
     pub const LOOP: &str = "\u{E8EE}";
+    pub const PLAY_ON: &str = "\u{F5B0}";
+    pub const PAUSE_ON: &str = "\u{F8AE}";
+    pub const PREV_ON: &str = "\u{F8AC}";
+    pub const NEXT_ON: &str = "\u{F8AD}";
+    pub const LOOP_ONE: &str = "\u{E8ED}";
+    pub const BOARD: &str = "\u{F246}";
+    pub const DRIVE: &str = "\u{EDA2}";
+    pub const CAMERA: &str = "\u{E722}";
+    pub const LEFT: &str = "\u{E76B}";
+    pub const SPEED_LOW: &str = "\u{EC48}";
+    pub const SPEED: &str = "\u{EC49}";
+    pub const SPEED_HIGH: &str = "\u{EC4A}";
     pub const BOLT: &str = "\u{E945}";
     pub const WARN: &str = "\u{E7BA}";
     pub const DOWN: &str = "\u{E70D}";
@@ -277,9 +289,6 @@ pub mod ic {
     pub const REMOVE: &str = "\u{E738}";
     pub const DELETE: &str = "\u{E74D}";
     pub const PLAY: &str = "\u{E768}";
-    pub const PAUSE: &str = "\u{E769}";
-    pub const NEXT: &str = "\u{E893}";
-    pub const PREV: &str = "\u{E892}";
     pub const SHUFFLE: &str = "\u{E8B1}";
     pub const MOVE: &str = "\u{E7C2}";
     pub const PIN: &str = "\u{E718}";
@@ -299,7 +308,6 @@ pub mod ic {
     pub const SAVE: &str = "\u{E74E}";
     pub const GLOBE: &str = "\u{E774}";
     pub const CHAT: &str = "\u{E8BD}";
-    pub const HUSH: &str = "\u{E7ED}";
     pub const CUP: &str = "\u{EC32}";
     pub const MIC: &str = "\u{E720}";
     pub const HEADPHONES: &str = "\u{E7F6}";
@@ -508,8 +516,8 @@ mod tests {
     /// One scale for the whole app: a new size has to be a decision, not an accident.
     #[test]
     fn only_the_agreed_sizes() {
-        const TEXT: [f32; 7] = [10.0, 11.0, 12.0, 14.0, 16.0, 20.0, 38.0]; // the last is the running timer
-        const ROUND: [f32; 4] = [6.0, 10.0, 14.0, 18.0];
+        const TEXT: [f32; 8] = [10.0, 11.0, 12.0, 14.0, 16.0, 20.0, 28.0, 38.0]; // the last two: the clock of the panel, the running timer
+        const ROUND: [f32; 5] = [6.0, 10.0, 12.0, 14.0, 18.0];
         let mut odd = vec![];
         for (f, s) in [("capture", include_str!("capture.rs")), ("control", include_str!("control.rs")), ("dock", include_str!("dock.rs")), ("finder", include_str!("finder.rs")), ("notch", include_str!("notch.rs")), ("overlay", include_str!("overlay.rs")), ("settings", include_str!("settings.rs")), ("wallpaper", include_str!("wallpaper.rs")), ("widgets", include_str!("widgets.rs"))] {
             for (i, l) in s.lines().enumerate() {

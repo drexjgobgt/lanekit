@@ -1,5 +1,6 @@
 //! The Settings window. Layout and sizes follow reference/original/*.png.
 
+use crate::widgets::Touch as _;
 use crate::config::{Config, Launcher, PinnedApp, Remap, Rule};
 use crate::theme::{self, alpha, ic, icon, mix, pal, tr};
 use crate::widgets::{self as w, button, card, combo, field, heading, pill, reg, row, segmented, semi, slider, stepper, toggle, BLUE, GREEN, INDIGO, ORANGE, PINK, PURPLE, SLATE};
@@ -186,7 +187,7 @@ fn header(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Conf
     let c = pal();
     let pa = ui.painter().clone();
     let bar = Rect::from_min_size(r.min, vec2(r.width(), 52.0));
-    let drag = ui.interact(bar, Id::new("title"), Sense::drag());
+    let drag = ui.touch(bar, Id::new("title"), Sense::drag());
     if drag.drag_started() {
         ctx.send_viewport_cmd(ViewportCommand::StartDrag);
     }
@@ -197,7 +198,7 @@ fn header(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Conf
     pa.text(pos2(r.left() + SIDE + 17.5, r.top() + 37.0), Align2::LEFT_CENTER, s, reg(11.0), c.sub);
     let round = |x: f32, g: &str, tip: &str, id: &str| {
         let q = Rect::from_center_size(pos2(r.left() + x, r.top() + 25.8), Vec2::splat(26.4));
-        let res = ui.interact(q, Id::new(id), Sense::click());
+        let res = ui.touch(q, Id::new(id), Sense::click());
         ui.painter().circle(q.center(), 13.2, if res.hovered() { mix(c.raised, c.text, 0.12) } else { mix(c.bg, c.raised, 0.75) }, Stroke::new(1.0_f32, mix(c.border, c.text, 0.04)));
         icon(ui.painter(), q.center(), g, 9.0, c.text);
         res.on_hover_text(tip).clicked()
@@ -222,7 +223,7 @@ fn reset_page(page: usize, cfg: &mut Config) {
     let keys: &[&str] = match page {
         0 => &["theme", "color_mode", "accent_source", "custom_accent_hex", "corner_style", "motion_speed", "animations", "notch_backdrop", "search_pic", "notch_pic"],
         1 => &["wallpaper_transition", "wallpaper_picker", "wallpaper_auto_rotate", "wallpaper_daylight", "daylight_shell"],
-        2 => &["notch_enabled", "notch_visibility", "notch_position", "notch_layout", "low_battery_always_show", "low_battery_threshold", "show_battery", "show_network", "show_clock", "show_cpu", "show_ram", "show_music", "notch_size", "notch_shape", "notch_left", "notch_right", "clock_style", "clock_date", "notch_scroll", "live_song", "live_charge", "cc_items", "hover_expand", "file_shelf", "notifications", "notif_panel_open", "notif_quiet"],
+        2 => &["notch_enabled", "notch_visibility", "notch_position", "notch_layout", "low_battery_always_show", "low_battery_threshold", "show_battery", "show_network", "show_clock", "show_cpu", "show_ram", "show_music", "notch_size", "notch_shape", "notch_left", "notch_right", "clock_style", "clock_date", "notch_scroll", "live_song", "live_charge", "quick_buttons", "hover_expand", "file_shelf", "notifications", "notif_quiet"],
         3 => &["dock_enabled", "hide_taskbar", "dock_position", "reveal_mode", "smart_dodge_dwell_ms", "hide_delay_ms", "win_summon_timeout_secs", "smart_dodge_idle_hide", "generic_icons", "icon_style", "icon_size", "magnification", "magnified_size", "show_indicators", "show_trash", "show_running", "dock_previews", "dock_badges", "pinned"],
         4 => &["initial_count", "remember_focus", "wrap_around", "show_badge", "transition", "overview_style", "dock_all_desktops", "dock_bring", "app_animation", "shortcut_instant_switch", "mission_all_desktops"],
         5 => &["smart_snap", "snap_layout_mode", "snap_down_action", "snap_center_size", "snap_gap_px", "fullscreen_padding", "padding_top_px", "padding_bottom_px", "padding_left_px", "padding_right_px", "focus_border", "alt_drag", "default_placement"],
@@ -257,7 +258,7 @@ fn sidebar(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Con
     for (i, (g, a, b, pages)) in NAV.iter().enumerate() {
         let q = Rect::from_min_size(r.min + vec2(10.4, 87.6 + 40.0 * i as f32), vec2(183.2, 36.0));
         let on = pages.contains(&st.page) && st.query.trim().is_empty();
-        let res = ui.interact(q, Id::new(("nav", i)), Sense::click());
+        let res = ui.touch(q, Id::new(("nav", i)), Sense::click());
         if on {
             ui.painter().rect(q, 10.0, c.raised, Stroke::new(1.0_f32, mix(c.raised, c.text, 0.08)), StrokeKind::Inside);
             ui.painter().rect_filled(Rect::from_center_size(q.left_center() + vec2(4.2, 0.0), vec2(2.8, 15.0)), 1.4, c.accent);
@@ -299,7 +300,7 @@ fn sidebar(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Con
     ui.painter().rect_filled(half, 6.0, c.seg_on);
     for (i, (k, t, tip)) in [("id", "ID", "Bahasa Indonesia"), ("en", "EN", "English")].into_iter().enumerate() {
         let b = Rect::from_min_size(q.min + vec2(2.0 + i as f32 * 54.0, 2.0), vec2(54.0, 20.0));
-        let res = ui.interact(b, Id::new(("lang", k)), Sense::click());
+        let res = ui.touch(b, Id::new(("lang", k)), Sense::click());
         ui.painter().text(b.center(), Align2::CENTER_CENTER, t, semi(10.0), if cfg.language == k { c.text } else { c.sub });
         if res.on_hover_text(tip).clicked() {
             cfg.language = k.into();
@@ -307,7 +308,7 @@ fn sidebar(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Con
     }
     for (x, g, tip, k) in [(145.0, ic::RESET, tr("Mulai ulang LaneKit", "Restart LaneKit"), 0), (179.6, ic::POWER, tr("Tutup LaneKit. Windows kembali seperti semula", "Quit LaneKit. Windows goes back to normal"), 1)] {
         let q = Rect::from_center_size(pos2(r.left() + x, y), Vec2::splat(24.0));
-        let res = ui.interact(q, Id::new(("bottom", k)), Sense::click());
+        let res = ui.touch(q, Id::new(("bottom", k)), Sense::click());
         if res.hovered() {
             ui.painter().rect_filled(q, 6.0, c.raised);
         }
@@ -372,7 +373,7 @@ fn tabs(ui: &mut Ui, st: &mut St, pages: &[usize]) {
     let w = (r.width() - 6.0) / pages.len() as f32;
     for (i, p) in pages.iter().enumerate() {
         let q = Rect::from_min_size(r.min + vec2(3.0 + i as f32 * w, 3.0), vec2(w, r.height() - 6.0));
-        let res = ui.interact(q, Id::new(("tab", p)), Sense::click());
+        let res = ui.touch(q, Id::new(("tab", p)), Sense::click());
         let on = *p == st.page;
         if on {
             ui.painter().rect(q, 6.0, mix(c.card, c.accent, if c.dark { 0.21 } else { 0.14 }), Stroke::new(1.0_f32, mix(c.card, c.accent, 0.62)), StrokeKind::Inside);
@@ -509,7 +510,7 @@ fn choices(ui: &mut Ui, title: &str, info: &str, val: &mut String, opts: &[Choic
     let (r, _) = ui.allocate_exact_size(vec2(h.width(), 82.4 + 52.0), Sense::hover());
     for (i, (k, a, b)) in opts.iter().enumerate() {
         let q = Rect::from_min_size(r.min + vec2(i as f32 * (cw + gap), 2.0), vec2(cw, 82.4));
-        let res = ui.interact(q.expand2(vec2(0.0, 2.0)), ui.id().with(("ch", title, k)), Sense::click());
+        let res = ui.touch(q.expand2(vec2(0.0, 2.0)), ui.id().with(("ch", title, k)), Sense::click());
         let on = val == k;
         scene(ui.ctx(), ui.painter(), q, 8.0);
         draw(&ui.painter().with_clip_rect(q), q, k);
@@ -542,7 +543,7 @@ fn themes(ui: &mut Ui, cfg: &mut Config, ch: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(h.width(), rows * (ch + gy) + 2.0), Sense::hover());
     for (i, t) in theme::PRESETS.iter().enumerate() {
         let q = Rect::from_min_size(r.min + vec2((i % 3) as f32 * (cw + gx), (i / 3) as f32 * (ch + gy)), vec2(cw, ch));
-        let res = ui.interact(q, Id::new(("theme", i)), Sense::click());
+        let res = ui.touch(q, Id::new(("theme", i)), Sense::click());
         let on = cfg.theme == t.0;
         let (bg, ac) = (theme::hex(t.4), theme::hex(t.5));
         ui.painter().rect(q, 10.0, mix(bg, ac, if t.0 == "pure" { 0.0 } else { 0.05 }), Stroke::new(if on { 1.8_f32 } else { 1.0 }, if on { ac } else { mix(bg, Color32::WHITE, if res.hovered() { 0.28 } else { 0.13 }) }), StrokeKind::Inside);
@@ -592,7 +593,7 @@ fn pictures(ctx: &egui::Context, ui: &mut Ui, cfg: &Config, most: usize) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), n.div_ceil(4) as f32 * (ch + 26.0) + 12.0), Sense::hover());
     for (i, it) in lib.iter().take(n).enumerate() {
         let q = Rect::from_min_size(r.min + vec2((i % 4) as f32 * (cw + gap), 10.0 + (i / 4) as f32 * (ch + 26.0)), vec2(cw, ch));
-        let res = ui.interact(q, Id::new(("lib", i)), Sense::click());
+        let res = ui.touch(q, Id::new(("lib", i)), Sense::click());
         let c = pal();
         match wallpaper::thumb(ctx, it, 320) {
             Some(t) => theme::image(ui.painter(), q, t.id(), 10.0, Color32::WHITE, theme::cover_uv(t.size_vec2(), q)),
@@ -786,7 +787,7 @@ fn guide_foot(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &Conf
     }
     for (i, s) in STEPS.iter().enumerate() {
         let q = Rect::from_center_size(pos2(r.center().x + (i as f32 - 2.5) * 22.0, r.center().y), vec2(22.0, 24.0));
-        let res = ui.interact(q, Id::new(("guide-dot", i)), Sense::click());
+        let res = ui.touch(q, Id::new(("guide-dot", i)), Sense::click());
         let on = crate::motion::value(ctx, res.id.with("on"), (i == step) as u8 as f32, crate::motion::Feel::Quick, false);
         let col = mix(if res.hovered() { c.sub } else { c.off }, c.accent, on);
         ui.painter().rect_filled(Rect::from_center_size(q.center(), vec2(7.0 + 10.0 * on, 7.0)), 3.5, col);
@@ -861,54 +862,56 @@ fn picture_view(ctx: &egui::Context, ui: &mut Ui, p: &mut crate::pic::Pic, searc
         }
         q
     } else {
-        let k = 0.5;
-        let head = if got.is_some() && p.layout != "full" { 152.0 } else { 66.0 };
-        let w = crate::control::W * k;
-        // the bar on its own when it has the picture too
-        let x = r.center().x - if bar { w / 2.0 + 84.0 } else { w / 2.0 };
-        let q = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height() - 8.0));
-        let round = CornerRadius { nw: 0, ne: 0, sw: 10, se: 10 };
-        pa.rect_filled(q, round, c.shell);
-        if let Some(s) = &got {
-            crate::pic::notch(&pa, s, p, q, q, head, round, 1.0, 1.0, k);
+        use crate::control::SIZE;
+        let z = ((r.height() - 24.0) / SIZE.y).min((r.width() - 24.0) / SIZE.x);
+        let q = Rect::from_min_size(pos2(r.center().x - SIZE.x * z / 2.0, r.top() + 20.0), SIZE * z);
+        let skin = crate::glass::skin(&crate::shared::get().cfg);
+        // the bar has the picture too when it is asked for (a full-width one never)
+        let b = Rect::from_min_size(pos2(r.center().x - 60.0, r.top()), vec2(120.0, 14.0));
+        crate::notch::capsule(&pa, b, 6.0, c.shell);
+        if let Some(s) = got.as_ref().filter(|_| bar) {
+            let from = Rect::from_min_size(pos2(b.center().x - 99.0, b.top()), vec2(198.0, 240.0));
+            crate::pic::notch(&pa, s, p, b, from, 152.0, CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 }, 0.0, 1.0, 0.5);
         }
-        pa.text(q.min + vec2(9.0, 14.0), Align2::LEFT_CENTER, "15:04", semi(10.0), c.text);
-        line(q.left() + 9.0, q.top() + 24.0, 30.0, 0.4);
-        for i in 0..4 {
-            pa.circle_filled(pos2(q.right() - 14.0 - i as f32 * 17.0, q.top() + 16.5), 7.0, if i == 0 { theme::hex(0x5A1A1E) } else { c.shell_card });
+        line(b.left() + 9.0, b.center().y, 32.0, 0.9);
+        line(b.right() - 42.0, b.center().y, 33.0, 0.9);
+        pa.rect_filled(Rect::from_min_max(pos2(b.center().x - 12.0, b.bottom() - 1.0), pos2(b.center().x + 12.0, q.top() + 1.0)), 0.0, skin.base);
+        pa.rect_filled(q, 6.0, skin.base);
+        let round = CornerRadius::same(6);
+        if let Some(s) = got.as_ref().filter(|_| p.layout == "full") {
+            s.paint(&pa, q, round, crate::pic::part(s.size(), q, q.size(), p, pos2(0.5, 0.4)), 1.0);
+            pa.rect_filled(q, round, alpha(skin.base, 0.76));
         }
-        let see = if p.layout == "full" && got.is_some() { 0.74 } else { 1.0 };
-        let mut y = q.top() + head * k;
-        for h in 0.. {
-            let n = if h < 2 { 2 } else if h < 4 { 1 } else { 4 };
-            if y + 25.0 > q.bottom() - 6.0 {
-                break;
-            }
-            let g = 4.5;
-            let tw = (w - 15.0 - (n - 1) as f32 * g) / n as f32;
-            for i in 0..n {
-                let t = Rect::from_min_size(pos2(q.left() + 7.5 + i as f32 * (tw + g), y), vec2(tw, 25.0));
-                pa.rect(t, 6.0, if h == 0 { c.fill } else { alpha(c.shell_card, see) }, Stroke::new(1.0_f32, alpha(c.border, 0.8)), StrokeKind::Inside);
-                if n == 1 {
-                    pa.rect_filled(Rect::from_min_size(t.min, vec2(tw * 0.6, 25.0)), 6.0, c.fill);
-                }
-            }
-            y += 29.5;
+        pa.rect_stroke(q, round, Stroke::new(1.0_f32, skin.edge), StrokeKind::Inside);
+        let at = |l, t, r, b| crate::control::on(q, l, t, r, b);
+        for x in [753.0, 1247.0] {
+            pa.vline(at(x, 87.0, x, 87.0).left(), q.y_range(), Stroke::new(1.0_f32, skin.edge));
         }
-        if bar {
-            let b = Rect::from_min_size(pos2(q.right() + 24.0, r.top()), vec2(160.0, 18.0));
-            crate::notch::capsule(&pa, b, 7.0, c.shell);
-            if let Some(s) = &got {
-                let from = Rect::from_min_size(pos2(b.center().x - w / 2.0, b.top()), vec2(w, 200.0));
-                crate::pic::notch(&pa, s, p, b, from, head, CornerRadius { nw: 0, ne: 0, sw: 7, se: 7 }, 0.0, 1.0, k);
-            }
-            line(b.left() + 9.0, b.center().y, 44.0, 0.9);
-            line(b.right() - 57.0, b.center().y, 48.0, 0.9);
+        let mut cards = vec![(312.0, 185.0, 727.0, 325.0), (312.0, 342.0, 727.0, 482.0), (312.0, 499.0, 727.0, 639.0), (312.0, 785.0, 727.0, 853.0), (1008.0, 357.0, 1220.0, 415.0), (780.0, 432.0, 992.0, 489.0), (780.0, 511.0, 1220.0, 568.0), (780.0, 586.0, 1220.0, 643.0), (1273.0, 114.0, 1688.0, 164.0), (1273.0, 185.0, 1688.0, 513.0), (1273.0, 535.0, 1688.0, 853.0)];
+        cards.extend((0..8).map(|i| { let (x, y) = (780.0 + (i % 4) as f32 * 114.0, 664.0 + (i / 4) as f32 * 103.0); (x, y, x + 98.0, y + 86.0) }));
+        for (l, t, r, b) in cards {
+            pa.rect(at(l, t, r, b), 3.0, skin.card, Stroke::new(1.0_f32, skin.edge), StrokeKind::Inside);
         }
+        for (l, t, r, b) in [(780.0, 357.0, 992.0, 415.0), (1008.0, 432.0, 1220.0, 489.0), (1277.0, 118.0, 1413.0, 160.0), (837.0, 532.0, 1040.0, 547.0), (837.0, 607.0, 1080.0, 622.0), (1299.0, 410.0, 1420.0, 418.0)] {
+            pa.rect_filled(at(l, t, r, b), 2.0, skin.lav);
+        }
+        for (i, y) in [230.0, 387.0, 544.0].into_iter().enumerate() {
+            let a = at(370.0, y, 370.0, y).min;
+            line(a.x, a.y, 34.0 + i as f32 * 6.0, 0.7);
+            line(a.x, a.y + 8.0, 46.0, 0.3);
+        }
+        let hero = at(780.0, 114.0, 1220.0, 335.0);
+        let dark = theme::hex(0x0E1019);
+        pa.rect_filled(hero, 4.0, dark);
+        if let Some(s) = got.as_ref().filter(|_| p.layout != "full") {
+            s.paint(&pa, hero, CornerRadius::same(6), crate::pic::part(s.size(), hero, hero.size(), p, pos2(0.62, 0.5)), p.opacity as f32 / 100.0);
+            crate::pic::shade(&pa, hero, CornerRadius::same(6), dark, false, |t| 0.6 * (1.0 - crate::pic::soft(t, 0.34, 0.8)));
+        }
+        pa.text(at(799.0, 222.0, 0.0, 0.0).min, Align2::LEFT_CENTER, "15:04", semi(10.0), Color32::WHITE);
         q
     };
     if p.on {
-        let res = ui.interact(q, Id::new("pic-drag"), Sense::drag());
+        let res = ui.touch(q, Id::new("pic-drag"), Sense::drag());
         if res.hovered() || res.dragged() {
             ctx.set_cursor_icon(if res.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
         }
@@ -967,7 +970,7 @@ fn picture_list(ctx: &egui::Context, ui: &mut Ui, p: &mut crate::pic::Pic, searc
     let spot = |i: usize| Rect::from_min_size(r.min + vec2((i % n) as f32 * (cw + gap), 10.0 + (i / n) as f32 * (ch + 22.0)), vec2(cw, ch));
     let tile = |i: usize, one: &crate::pic::Pic, name: &str, tip: &str| -> bool {
         let q = spot(i);
-        let res = ui.interact(q.expand2(vec2(2.0, 8.0)), Id::new(("pic", i)), Sense::click());
+        let res = ui.touch(q.expand2(vec2(2.0, 8.0)), Id::new(("pic", i)), Sense::click());
         let t = if one.file == crate::pic::HOUR { wallpaper::thumb(ctx, &wallpaper::Item::Anime(crate::pic::HOUR_SCENE), 320) } else { one.path().and_then(|f| wallpaper::thumb(ctx, &wallpaper::Item::File(f), 320)) };
         match t {
             Some(t) => theme::image(ui.painter(), q, t.id(), 9.0, Color32::WHITE, crate::pic::part(t.size_vec2(), q, q.size(), one, pos2(0.5, 0.45))),
@@ -992,7 +995,7 @@ fn picture_list(ctx: &egui::Context, ui: &mut Ui, p: &mut crate::pic::Pic, searc
     }
     // the last place: any picture on this PC
     let q = spot(all.len());
-    let res = ui.interact(q, Id::new("pic-add"), Sense::click());
+    let res = ui.touch(q, Id::new("pic-add"), Sense::click());
     ui.painter().rect(q, 9.0, if res.hovered() { c.raised } else { c.seg }, Stroke::new(1.0_f32, c.border), StrokeKind::Inside);
     icon(ui.painter(), q.center(), ic::ADD, 14.0, c.text);
     theme::text(ui.painter(), pos2(q.center().x, q.bottom() + 11.0), Align2::CENTER_CENTER, tr("Pilih gambar", "Choose"), reg(10.0), c.sub, cw + 6.0);
@@ -1154,11 +1157,24 @@ fn notch_page(_ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
     });
     heading(ui, "Control Center");
     card(ui, |ui| {
-        row(ui, (GREEN, ic::EDIT), tr("Atur Isi Control Center", "Arrange the Control Center"), tr("Geser, ubah lebar, tambah, atau lepas tombol langsung di panelnya", "Move, resize, add or remove buttons in the panel itself"), "", |ui| {
-            if button(ui, ic::EDIT, tr("Atur", "Arrange"), 92.0).clicked() {
-                std::thread::spawn(crate::control::arrange);
+        let all: Vec<(String, String)> = crate::control::ALL.iter().map(|q| (q.to_string(), crate::control::quick_name(q).to_string())).collect();
+        let was = crate::control::quick(cfg).map(String::from);
+        let mut now = was.clone();
+        for r in 0..4 {
+            let (a, b) = (r * 2, r * 2 + 1);
+            row(ui, (GREEN, ic::GRID), &format!("{} {} {} {}", tr("Tombol", "Buttons"), a + 1, tr("dan", "and"), b + 1), "", "", |ui| {
+                // from the right to the left
+                combo(ui, &format!("quick{b}"), &mut now[b], &all);
+                combo(ui, &format!("quick{a}"), &mut now[a], &all);
+            });
+        }
+        if let Some(i) = (0..8).find(|i| now[*i] != was[*i]) {
+            // one that is there already changes places with it
+            if let Some(j) = (0..8).find(|j| *j != i && now[*j] == now[i]) {
+                now[j] = was[i].clone();
             }
-        });
+            cfg.quick_buttons = now.to_vec();
+        }
     });
     heading(ui, tr("Yang muncul di Notch", "What the Notch tells you"));
     card(ui, |ui| {
@@ -1214,7 +1230,7 @@ fn lanes(ui: &mut Ui, cfg: &mut Config) {
             q = Rect::from_min_size(h - d.1, q.size());
             theme::shadow(&pa, q, 8, 90);
         }
-        let res = ui.interact(q, id, Sense::drag());
+        let res = ui.touch(q, id, Sense::drag());
         let (glyph, name) = match n.as_str() { "clock" => (ic::CLOCK, tr("Jam", "Clock")), "network" => (ic::WIFI, tr("Jaringan", "Network")), "cpu" => (ic::CPU, "CPU"), "ram" => (ic::RAM, "RAM"), _ => (ic::BATTERY, tr("Baterai", "Battery")) };
         pa.rect(q, 8.0, if res.hovered() || mine.is_some() { mix(c.raised, c.text, 0.08) } else { c.raised }, Stroke::new(1.0_f32, c.border), StrokeKind::Inside);
         let k = if i == 2 && mine.is_none() { 0.55 } else { 1.0 };
@@ -1760,7 +1776,7 @@ fn tour(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, i: usize, cfg: &
         (ic::NOTCH, tr("Notch di atas", "The Notch on top"), tr("Klik Notch untuk Wi-Fi, volume, kecerahan, dan musik.", "Click the Notch for Wi-Fi, volume, brightness and music."), "Win+A"),
         (ic::SHIELD, tr("Aman ditutup kapan saja", "Safe to close any time"), tr("Tombol daya di kiri bawah menutup LaneKit dan mengembalikan Windows seperti semula. Kalau LaneKit berhenti mendadak pun, penjaganya yang membereskan.", "The power button at the bottom left closes LaneKit and puts Windows back. If LaneKit ever stops suddenly, its guardian cleans up."), "Win+/"),
     ];
-    let bg = ui.interact(r, Id::new("tour-bg"), Sense::click_and_drag());
+    let bg = ui.touch(r, Id::new("tour-bg"), Sense::click_and_drag());
     let _ = bg;
     ui.painter().rect_filled(r, 14.0, Color32::from_black_alpha(170));
     let q = Rect::from_center_size(r.center(), vec2(430.0, 270.0));

@@ -1,6 +1,7 @@
 //! The app list (App Grid): every installed app over a soft picture of the
 //! wallpaper. Kinds on top, what you use most first, letters at the side.
 
+use crate::widgets::Touch as _;
 use crate::config::PinnedApp;
 use crate::finder::{self, score};
 use crate::icons::App;
@@ -280,7 +281,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     let mut hit = false;
     if !q.is_empty() {
         let x = Rect::from_center_size(field.right_center() - vec2(24.0, 0.0), Vec2::splat(24.0));
-        let r = ui.interact(x, Id::new("gx"), Sense::click());
+        let r = ui.touch(x, Id::new("gx"), Sense::click());
         pa.circle_filled(x.center(), 10.0, w(if r.hovered() { 0.3 } else { 0.16 }));
         theme::icon(&pa, x.center(), ic::CLOSE, 8.0, w(1.0));
         if r.clicked() {
@@ -353,7 +354,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     for (i, r) in shown.iter().zip(&chips) {
         let s = &SORTS[*i];
         let on = s.0 == sort;
-        let res = ui.interact(*r, Id::new(("chip", i)), Sense::click());
+        let res = ui.touch(*r, Id::new(("chip", i)), Sense::click());
         let lit = motion::value(ctx, Id::new(("chl", i)), on as u8 as f32, Feel::Quick, jump);
         if !on {
             pa.rect_filled(*r, CornerRadius::same(15), w(if res.hovered() { 0.2 } else { 0.09 } * dim)); // pill
@@ -483,7 +484,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         let r = Rect::from_center_size(c, TILE - vec2(12.0, 8.0));
         let mut hov = false;
         if view.contains(c) && !menu_open {
-            let res = ui.interact(r, Id::new(("app", i)), Sense::click());
+            let res = ui.touch(r, Id::new(("app", i)), Sense::click());
             hov = res.hovered();
             if res.clicked() {
                 hit = true;
@@ -499,7 +500,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         // a small bin in the corner of the tile under the pointer
         let can = app.kind != "Tool" && !menu_open;
         let corner = Rect::from_center_size(r.right_top() + vec2(-17.0, 17.0), Vec2::splat(26.0));
-        let bres = (can && view.contains(c) && r.contains(ptr)).then(|| ui.interact(corner, Id::new(("bin", i)), Sense::click()));
+        let bres = (can && view.contains(c) && r.contains(ptr)).then(|| ui.touch(corner, Id::new(("bin", i)), Sense::click()));
         let over = bres.as_ref().is_some_and(|b| b.hovered());
         hov |= over;
         if bres.as_ref().is_some_and(|b| b.clicked()) {
@@ -536,7 +537,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
             let t = tr("Cari di jendela, setelan, dan folder", "Search windows, settings and folders");
             let g = pa.layout_no_wrap(t.into(), semi(12.0), w(1.0));
             let b = Rect::from_center_size(c + vec2(0.0, 40.0), g.size() + vec2(36.0, 18.0));
-            let res = ui.interact(b, Id::new("gmore"), Sense::click());
+            let res = ui.touch(b, Id::new("gmore"), Sense::click());
             pa.rect_filled(b, CornerRadius::same(17), w(if res.hovered() { 0.24 } else { 0.14 })); // pill
             pa.galley(b.center() - g.size() / 2.0, g, w(1.0));
             if res.clicked() || ctx.input(|i| i.key_pressed(Key::Enter)) {
@@ -561,7 +562,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         let h = 18.0f32.min((view.height() - 30.0) / first.len().max(1) as f32);
         let top = view.center().y - h * first.len() as f32 / 2.0;
         let rail = Rect::from_min_size(pos2(x - 24.0, top - 6.0), vec2(48.0, h * first.len() as f32 + 12.0));
-        let res = ui.interact(rail, Id::new("rail"), Sense::click_and_drag());
+        let res = ui.touch(rail, Id::new("rail"), Sense::click_and_drag());
         let near = motion::value(ctx, Id::new("railn"), res.contains_pointer() as u8 as f32, Feel::Quick, jump);
         let row = |i: usize| g.top + ((i - g.from) / cols) as f32 * TILE.y;
         // the letter that is at the top of the list now
@@ -607,7 +608,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         pa.rect(r, CornerRadius::same(14), alpha(c.shell, k), Stroke::new(1.0_f32, alpha(c.border, k)), egui::StrokeKind::Inside);
         for (i, (g, t)) in rows.iter().enumerate() {
             let q = Rect::from_min_size(at + vec2(6.0, 6.0 + 34.0 * i as f32), vec2(size.x - 12.0, 34.0));
-            let res = ui.interact(q, Id::new(("gmenu", i)), Sense::click());
+            let res = ui.touch(q, Id::new(("gmenu", i)), Sense::click());
             if res.hovered() {
                 pa.rect_filled(q, CornerRadius::same(10), alpha(c.raised, k));
             }
@@ -696,11 +697,11 @@ fn question(ctx: &egui::Context, ui: &mut egui::Ui, app: &App, age: f32, a: f32,
     let k = (1.0 - (1.0 - k).powi(3)) * a;
     pa.rect_filled(scr, 0.0, Color32::from_black_alpha((120.0 * k) as u8));
     // the list behind it takes no clicks
-    let back = ui.interact(scr, Id::new("askback"), Sense::click());
+    let back = ui.touch(scr, Id::new("askback"), Sense::click());
     let way = WAY.lock().unwrap().clone().filter(|w| w.0 == app.target).map(|w| w.1);
     let other = match &way { Some(Look::Found(w)) if remove::other_name(app, w) => Some(w.name().to_string()), _ => None };
     let r = Rect::from_center_size(scr.center() - vec2(0.0, 20.0 - 10.0 * k), vec2(400.0, if other.is_some() { 262.0 } else { 236.0 }));
-    ui.interact(r, Id::new("askcard"), Sense::click());
+    ui.touch(r, Id::new("askcard"), Sense::click());
     theme::shadow(&pa, r, 22, (170.0 * k) as u8);
     pa.rect(r, CornerRadius::same(22), alpha(c.shell, k), Stroke::new(1.0_f32, alpha(c.border, k)), egui::StrokeKind::Inside);
     let mid = |y: f32| pos2(r.center().x, r.top() + y);
@@ -738,7 +739,7 @@ fn question(ctx: &egui::Context, ui: &mut egui::Ui, app: &App, age: f32, a: f32,
     let bw = if act.is_some() { (wide - 10.0) / 2.0 } else { wide };
     let button = |x: f32, id: &str, t: &str, fill: Color32, fg: Color32| {
         let b = Rect::from_min_size(pos2(x, y - 18.0), vec2(bw, 36.0));
-        let res = ui.interact(b, Id::new(("ask", id)), Sense::click());
+        let res = ui.touch(b, Id::new(("ask", id)), Sense::click());
         pa.rect_filled(b, CornerRadius::same(12), alpha(if res.hovered() { theme::mix(fill, Color32::WHITE, 0.1) } else { fill }, k));
         pa.text(b.center(), Align2::CENTER_CENTER, t, semi(13.0), alpha(fg, k));
         res.clicked()

@@ -15,11 +15,13 @@ mod dock;
 mod drops;
 mod finder;
 mod fx;
+mod glass;
 mod glide;
 mod glow;
 mod guard;
 mod hotkeys;
 mod macros;
+mod meter;
 mod notify;
 mod icons;
 mod motion;
@@ -79,6 +81,9 @@ fn alive(ctx: &egui::Context) {
         g.push(v);
     }
 }
+/// Pictures of the Notch and its panel for checks.
+const NOTCH_VIEWS: [&str; 5] = ["notch", "song", "note", "charge", "volume"];
+const PANEL_VIEWS: [&str; 11] = ["panel", "sound", "timer", "running", "mode", "off", "clips", "stats", "calendar", "empty", "many"];
 pub static PAINTS: [std::sync::atomic::AtomicU32; 5] = [const { std::sync::atomic::AtomicU32::new(0) }; 5];
 fn gone(id: &str) {
     ALIVE.lock().unwrap().retain(|v| *v != vid(id));
@@ -202,7 +207,7 @@ impl eframe::App for Host {
         }
         if cfg.notch_enabled {
             let full = cfg.notch_layout == "full_width_bar";
-            let s = vec2(if full { screen.x } else { notch::WINDOW.x }, notch::WINDOW.y.min(screen.y));
+            let s = vec2(if full { screen.x } else { notch::WINDOW.x.min(screen.x) }, notch::WINDOW.y.min(screen.y));
             let x = match cfg.notch_position.as_str() {
                 _ if full => 0.0,
                 "top_left" => 0.0,
@@ -316,7 +321,7 @@ impl Host {
                 demo_bg(ctx);
                 dock::paint(ctx, Some(std::env::var("LANEKIT_HOVER").ok().and_then(|v| v.parse().ok()).unwrap_or(3.0)));
             }
-            "notch" | "panel" | "notes" | "sound" | "timer" | "mode" | "off" | "edit" | "song" | "note" | "charge" | "volume" => {
+            v if NOTCH_VIEWS.contains(&v) || PANEL_VIEWS.contains(&v) => {
                 demo_bg(ctx);
                 notch::paint(ctx, true);
             }
@@ -423,18 +428,31 @@ fn demo(view: &str) {
     s.foreground = 1;
     s.switch = s.wins[..4].to_vec();
     s.sel = 0;
-    s.panel = matches!(view, "panel" | "notes" | "sound" | "timer" | "mode" | "off" | "edit");
+    s.panel = PANEL_VIEWS.contains(&view);
     s.mic = Some(false);
-    s.notes_page = view == "notes";
     s.ssid = tr("Rumah 5G", "Home 5G").into();
     for w in &s.wins {
         fx::demo_shot(w.hwnd, demo_window(w.hwnd, w.frame), w.frame);
     }
     s.power = Some(1);
-    s.media = (view != "notch").then(|| sys::Media { title: tr("Lagu Contoh", "Example Song").into(), artist: tr("Musisi Contoh", "Example Artist").into(), playing: true, app: tr("Pemutar", "Player").into(), len: 214.0, pos: 63.0, ..Default::default() });
-    s.notes = [(tr("Kalender", "Calendar"), tr("Rapat tim", "Team meeting"), tr("Mulai 15 menit lagi di ruang 2", "Starts in 15 minutes, room 2"), "14:45", "calc.exe"), ("Paint", tr("Gambar tersimpan", "Picture saved"), "poster-final.png", "14:12", "mspaint.exe"), ("Notepad", tr("Pengingat", "Reminder"), tr("Kirim laporan sebelum jam 5", "Send the report before 5"), "13:30", "notepad.exe")].iter().enumerate().map(|(i, (a, t, b, c, e))| notify::Note { id: i as u32 + 1, app: a.to_string(), target: format!("C:\\Windows\\System32\\{e}"), title: t.to_string(), body: b.to_string(), at: c.to_string() }).collect();
+    s.media = (view != "notch").then(|| sys::Media { title: tr("Lagu Contoh", "Example Song").into(), artist: tr("Musisi Contoh", "Example Artist").into(), playing: true, app: tr("Pemutar", "Player").into(), len: 214.0, pos: 63.0, shuffle: Some(true), repeat: Some(0), ..Default::default() });
+    s.notes = [(tr("Kalender", "Calendar"), tr("Rapat tim", "Team meeting"), tr("Mulai 15 menit lagi di ruang 2", "Starts in 15 minutes, room 2"), "14:45", "calc.exe"), ("Paint", tr("Gambar tersimpan", "Picture saved"), "poster-final.png", "14:12", "charmap.exe"), ("Notepad", tr("Pengingat", "Reminder"), tr("Kirim laporan sebelum jam 5", "Send the report before 5"), "13:30", "notepad.exe")].iter().enumerate().map(|(i, (a, t, b, c, e))| notify::Note { id: i as u32 + 1, app: a.to_string(), target: format!("C:\\Windows\\System32\\{e}"), title: t.to_string(), body: b.to_string(), at: c.to_string() }).collect();
     for (t, p) in [("npm run build -- --release", true), (tr("Rapat dipindah ke jam 3 sore, ruang yang sama.", "The meeting moved to 3 pm, same room."), false), ("https://example.com/guide", false)] {
         s.clips.push(shared::ClipEntry { item: shared::ClipItem::Text(t.into()), at: "14.05".into(), pinned: p });
+    }
+    match view {
+        "running" => s.timer = Some((std::time::Instant::now() + std::time::Duration::from_millis(754_900), 1500)),
+        "empty" => (s.notes, s.media, s.clips, s.brightness, s.stats.battery, s.mic) = (vec![], None, vec![], None, None, None),
+        "many" => {
+            let one = s.notes[0].clone();
+            s.notes = (1..=30).map(|i| notify::Note { id: i, title: format!("{} {i}", tr("Judul notifikasi yang panjang sekali dan tidak muat", "The title of a message that is far too long to fit")), body: tr("Isinya juga panjang. Kalimat ini terus berjalan sampai lebih dari dua baris, supaya kelihatan apa yang terjadi ketika tempatnya habis.", "The text is long too. This sentence goes on for more than two lines, to show what happens when there is no more room for it.").repeat((i % 3) as usize), ..one.clone() }).collect();
+            if let Some(m) = &mut s.media {
+                m.title = tr("Judul lagu yang luar biasa panjang dan tidak akan pernah muat di kartu ini", "A song with an extraordinarily long name that will never fit on this card").into();
+                m.artist = "One Artist, Another Artist, A Third Artist, And The Whole Orchestra Behind Them".into();
+                (m.shuffle, m.repeat) = (None, None);
+            }
+        }
+        _ => {}
     }
     s.hud = match view { "song" => Some(shared::Hud::Song), "note" => Some(shared::Hud::Note(s.notes[0].clone())), "charge" => Some(shared::Hud::Charge(85, true)), "volume" => Some(shared::Hud::Volume(62, false)), _ => None }.map(|h| (h, std::time::Instant::now()));
     s.ov = match view {
@@ -546,7 +564,7 @@ fn main() -> eframe::Result<()> {
         let size = match view.as_str() {
             "" | "settings" => settings::SIZE,
             "dock" => vec2(1536.0, dock::window_size(&cfg, vec2(1536.0, 864.0)).y),
-            "notch" | "panel" | "notes" | "sound" | "timer" | "mode" | "off" | "edit" | "song" | "note" | "charge" | "volume" => vec2(1100.0, 780.0),
+            v if NOTCH_VIEWS.contains(&v) || PANEL_VIEWS.contains(&v) => std::env::var("LANEKIT_SIZE").ok().and_then(|s| { let (w, h) = s.split_once('x')?; Some(vec2(w.parse().ok()?, h.parse().ok()?)) }).unwrap_or(vec2(1200.0, 720.0)),
             _ => vec2(1536.0, 864.0),
         };
         ViewportBuilder::default().with_title("LaneKit check").with_inner_size(size).with_decorations(false).with_transparent(true).with_active(false).with_taskbar(false).with_window_level(WindowLevel::AlwaysOnBottom)

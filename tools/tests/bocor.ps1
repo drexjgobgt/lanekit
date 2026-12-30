@@ -18,6 +18,8 @@ function Nap($ms) { Start-Sleep -Milliseconds $ms }
 $do = [ordered]@{
   search = { Cmd 'search'; Nap 300; Cmd 'escape'; Nap 200 }
   panel = { Cmd 'control_center'; Nap 300; Cmd 'control_center'; Nap 200 }
+  pages = { Cmd 'control_center'; Nap 350; foreach ($n in @('tab1', 'tab2', 'tab0', 'mixer', 'back', 'timer', 'back') + $(if ($i % 5 -eq 0) { 'night', 'night' })) { $q = (State).notch.cc.$n; if ($q) { [G]::Act("c:$([int](($q[0] + $q[2]) / 2)),$([int](($q[1] + $q[3]) / 2))"); Nap 220 } }; Cmd 'control_center'; Nap 200 }
+  copies = { Cmd 'clipboard'; Nap 350; Cmd 'escape'; Nap 200 }
   apps = { Cmd 'app_grid'; Nap 350; Cmd 'escape'; Nap 200 }
   mission = { Cmd 'mission'; Nap 400; Cmd 'mission'; Nap 350 }
   alttab = { [G]::Act('+A4;+09;-09;~220;-A4'); Nap 200 }

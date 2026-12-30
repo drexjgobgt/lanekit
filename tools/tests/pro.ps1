@@ -7,9 +7,9 @@ Begin '{"onboarded":true,"hide_taskbar":true,"touchpad_enabled":false,"auto_take
 try {
   Start-Sleep -Milliseconds 2500
   $s = State; Check 'Windows lets the notification list be read' $s.notes_ok "$($s.notes) items"
-  Focus $A; Keys 0xA4, 0x4E; Check 'Alt+N opens the panel with notifications' (Until { $x = State; $x.notch.panel -and $x.notch.notes_page })
+  Focus $A; Keys 0xA4, 0x4E; Check 'Alt+N opens the panel with notifications' (Until { $x = State; $x.notch.panel -and -not $x.notch.page })
   [W]::Move(960, 300); Start-Sleep -Milliseconds 900; [W]::Screen(280, 0, 1360, 700, "$Out\panel.png")
-  $r = (State).notch.live; Check 'panel has the measured size' ([Math]::Abs($r[2] - $r[0] - 890) -le 4 -and $r[3] -ge 474) ($r -join ',')
+  $r = (State).notch.live; Check 'panel has the measured size' ([Math]::Abs($r[2] - $r[0] - 1371) -le 4 -and $r[3] -ge 800) ($r -join ',')
   Keys 0xA4, 0x42; Check 'Alt+B closes it' (Until { -not (State).notch.panel })
   # macro: text and keys land in the test window's own text box
   Focus $A; Cmd 'launch keys: \"halo, dunia\", 50ms, Shift+1' # PowerShell 5 eats bare quotes

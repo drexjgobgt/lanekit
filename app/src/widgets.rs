@@ -1,7 +1,7 @@
 //! The building blocks of Settings. Sizes follow the measured screenshots.
 
 use crate::theme::{self, alpha, ic, icon, mix, pal};
-use egui::{pos2, vec2, Align2, Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{pos2, vec2, Align2, Color32, CornerRadius, Id, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 /// Settings text: egui draws a little larger than the measured original.
 pub fn reg(s: f32) -> egui::FontId {
@@ -65,7 +65,7 @@ pub fn row(ui: &mut Ui, tile: Tile, title: &str, sub: &str, info: &str, control:
     let w = theme::text(ui.painter(), pos2(x, y), Align2::LEFT_CENTER, title, if sub.is_empty() { reg(12.0) } else { semi(12.0) }, c.text, max - if info.is_empty() { 0.0 } else { 22.0 });
     if !info.is_empty() {
         let q = Rect::from_center_size(pos2(x + w + 15.0, y), Vec2::splat(15.0));
-        let res = ui.interact(q, ui.id().with(("i", title)), Sense::hover());
+        let res = ui.touch(q, ui.id().with(("i", title)), Sense::hover());
         ui.painter().circle(q.center(), 7.5, c.raised, Stroke::new(1.0_f32, mix(c.border, c.text, 0.12)));
         ui.painter().text(q.center(), Align2::CENTER_CENTER, "i", reg(10.0), c.sub);
         res.on_hover_ui(|ui| {
@@ -104,7 +104,7 @@ pub fn segmented(ui: &mut Ui, val: &mut String, opts: &[(&str, &str)]) {
     for ((k, l), w) in opts.iter().zip(w) {
         let q = Rect::from_min_size(pos2(x, r.top() + 2.0), vec2(w, 21.0));
         x += w;
-        let res = ui.interact(q, ui.id().with(("seg", r.min.x as i32, r.min.y as i32, k)), Sense::click());
+        let res = ui.touch(q, ui.id().with(("seg", r.min.x as i32, r.min.y as i32, k)), Sense::click());
         let on = val == k;
         if on {
             ui.painter().rect(q, CornerRadius::same(6), c.seg_on, Stroke::new(1.0_f32, mix(c.seg_on, c.text, 0.1)), StrokeKind::Inside);
@@ -126,7 +126,7 @@ pub fn stepper(ui: &mut Ui, v: &mut u32, min: u32, max: u32, step: u32, unit: &s
     for (i, g) in ["−", "+"].iter().enumerate() {
         let q = Rect::from_min_size(pos2(if i == 0 { r.left() + 3.0 } else { r.right() - 25.0 }, r.top() + 3.0), vec2(22.0, 22.0));
         let can = if i == 0 { *v > min } else { *v < max };
-        let res = ui.interact(q, ui.id().with(("st", r.min.y as i32, i)), Sense::click());
+        let res = ui.touch(q, ui.id().with(("st", r.min.y as i32, i)), Sense::click());
         ui.painter().rect_filled(q, 6.0, if res.hovered() && can { c.seg_on } else { c.raised });
         ui.painter().text(q.center() - vec2(0.0, 0.5), Align2::CENTER_CENTER, g, semi(12.0), if can { c.text } else { c.off });
         if res.clicked() && can {
@@ -147,7 +147,7 @@ pub fn slider(ui: &mut Ui, tile: Tile, title: &str, info: &str, v: &mut u32, min
     };
     let c = pal();
     let t = Rect::from_min_max(pos2(r.left(), r.bottom() - 15.0), pos2(r.right(), r.bottom() - 11.0));
-    let res = ui.interact(t.expand2(vec2(2.0, 7.0)), ui.id().with(("sl", title)), Sense::click_and_drag());
+    let res = ui.touch(t.expand2(vec2(2.0, 7.0)), ui.id().with(("sl", title)), Sense::click_and_drag());
     if let Some(p) = res.interact_pointer_pos() {
         let k = ((p.x - t.left()) / t.width()).clamp(0.0, 1.0);
         let n = min + ((k * (max - min) as f32) / step as f32).round() as u32 * step;
@@ -169,7 +169,7 @@ fn row_tall(ui: &mut Ui, tile: Tile, title: &str, info: &str, value: &str) {
     let w = theme::text(ui.painter(), pos2(r.left() + 32.0, y), Align2::LEFT_CENTER, title, reg(12.0), c.text, 400.0);
     if !info.is_empty() {
         let q = Rect::from_center_size(pos2(r.left() + 47.0 + w, y), Vec2::splat(15.0));
-        let res = ui.interact(q, ui.id().with(("i", title)), Sense::hover());
+        let res = ui.touch(q, ui.id().with(("i", title)), Sense::hover());
         ui.painter().circle(q.center(), 7.5, c.raised, Stroke::new(1.0_f32, mix(c.border, c.text, 0.12)));
         ui.painter().text(q.center(), Align2::CENTER_CENTER, "i", reg(10.0), c.sub);
         res.on_hover_ui(|ui| {
@@ -256,11 +256,71 @@ pub fn info(ui: &mut Ui, at: egui::Pos2, id: &str, text: &str) {
     }
     let c = pal();
     let q = Rect::from_center_size(at, Vec2::splat(15.0));
-    let res = ui.interact(q, ui.id().with(("i", id)), Sense::hover());
+    let res = ui.touch(q, ui.id().with(("i", id)), Sense::hover());
     ui.painter().circle(q.center(), 7.5, c.raised, Stroke::new(1.0_f32, mix(c.border, c.text, 0.12)));
     ui.painter().text(q.center(), Align2::CENTER_CENTER, "i", reg(10.0), c.sub);
     res.on_hover_ui(|ui| {
         ui.set_max_width(260.0);
         ui.label(egui::RichText::new(text).font(reg(12.0)));
     });
+}
+
+/// Every place that hears the mouse goes through here. egui stops the whole app when the
+/// rectangle holds something that is no number (0.9.0 did, on 29 December 2026), and it
+/// does so wherever the pointer is. Such a place hears nothing for that picture, and the
+/// line of code it came from is written down once.
+pub trait Touch {
+    #[track_caller]
+    fn touch(&self, r: Rect, id: Id, sense: Sense) -> egui::Response;
+}
+impl Touch for Ui {
+    #[track_caller]
+    fn touch(&self, r: Rect, id: Id, sense: Sense) -> egui::Response {
+        if !r.any_nan() {
+            return self.interact(r, id, sense);
+        }
+        static TOLD: std::sync::Once = std::sync::Once::new();
+        let at = std::panic::Location::caller();
+        TOLD.call_once(|| {
+            let _ = std::fs::write(crate::config::Config::dir().join("last-odd-place.txt"), format!("{at} {r:?}"));
+        });
+        self.interact(Rect::from_min_size(egui::pos2(-9e6, -9e6), egui::Vec2::ZERO), id, sense)
+    }
+}
+
+#[cfg(test)]
+mod touch_tests {
+    use super::*;
+    use egui::{pos2, vec2};
+
+    /// Two pictures with the pointer far from a place whose rectangle is `r`.
+    fn pictures(r: Rect, guarded: bool) {
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
+                events: vec![egui::Event::PointerMoved(pos2(700.0, 500.0))],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let (id, s) = (Id::new("odd"), Sense::click_and_drag());
+                    let _ = if guarded { ui.touch(r, id, s) } else { ui.interact(r, id, s) };
+                });
+            });
+        }
+    }
+    fn odd() -> Rect {
+        Rect::from_min_max(pos2(f32::NAN, 10.0), pos2(f32::NAN, 550.0))
+    }
+
+    #[test]
+    #[should_panic(expected = "called `Option::unwrap()` on a `None` value")]
+    fn egui_alone_stops_on_a_place_that_is_no_number() {
+        pictures(odd(), false);
+    }
+    #[test]
+    fn a_place_that_is_no_number_hears_nothing() {
+        pictures(odd(), true);
+    }
 }

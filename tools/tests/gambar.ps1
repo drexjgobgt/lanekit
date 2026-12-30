@@ -27,7 +27,7 @@ try {
   Pic 'search_pic' (With @{ file = '@wallpaper' }); Start-Sleep -Milliseconds 1200; $c = Seen $sx $sy; Check 'the wallpaper as the picture' ($c.R + $c.G + $c.B -gt 20) "$c"
   Pic 'search_pic' (With @{ layout = 'cover' }); Start-Sleep -Milliseconds 700; $c = Seen ([int]($w / 2)) ([int](140 * $k)); Check 'cover: above the list' ($c.R -gt 150) "$c"
   Cmd 'search'; Start-Sleep -Milliseconds 700
-  Pop 'control_center'; $c = Seen $nx $ny; Check 'the Control Center has its own' ($c.B -gt 170 -and $c.R -lt 90) "$c"; [W]::Screen(0, 0, $w, 900, "$Out\panel.png")
+  Pop 'control_center'; $c = Seen ($nx + 130) $ny; Check 'the Control Center has its own' ($c.B -gt 170 -and $c.R -lt 90) "$c"; [W]::Screen(0, 0, $w, 900, "$Out\panel.png")
   Pop 'control_center'; $c = Seen ($nx) 3; Check 'the closed bar stays plain' ($c.B -lt 60) "$c"
   Pic 'notch_pic' (With @{ file = $blue; layout = 'cover'; bar = $true }); Start-Sleep -Milliseconds 700; $c = Seen ($nx) 3; Check 'until it is asked to show it too' ($c.B -gt 60) "$c"
   Pic 'search_pic' (With @{ on = $false }); Pic 'notch_pic' (With @{ on = $false }); $m2 = Mem; "     $m2 MB after they are off"

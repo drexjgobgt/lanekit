@@ -2,6 +2,7 @@
 //! Which programs have a tray icon is read from Windows' own list of them; nothing
 //! is put into Explorer. An app's own tray menu opens from here too, see traymenu.rs.
 
+use crate::widgets::Touch as _;
 use crate::motion::{self, enter, nth, Feel};
 use crate::theme::{self, alpha, ic, pal, reg, semi, tr};
 use crate::wm::{self, Action, Win};
@@ -322,7 +323,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
             continue;
         }
         let a = late(i + 1);
-        let res = ui.interact(row.intersect(area), Id::new(("tray", &x.path, &x.icon)), Sense::click());
+        let res = ui.touch(row.intersect(area), Id::new(("tray", &x.path, &x.icon)), Sense::click());
         let over = res.contains_pointer();
         if over && busy && st.sel != Some(i) {
             st.sel = Some(i);
@@ -352,7 +353,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         if on && dots {
             let m0 = p::primary_monitor().0;
             let m = b.translate(vec2(-34.0, 0.0));
-            let mr = ui.interact(m.intersect(area), Id::new(("traym", &x.path, &x.icon)), Sense::click());
+            let mr = ui.touch(m.intersect(area), Id::new(("traym", &x.path, &x.icon)), Sense::click());
             let hot = mr.contains_pointer() || crate::traymenu::asking(&x.path);
             rows.rect_filled(m, CornerRadius::same(14), alpha(if hot { c.fill } else { c.shell_card }, a * lit));
             for k in [-5.0, 0.0, 5.0] {
@@ -369,7 +370,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
             (own, hit) = (Some(i), true);
         }
         if on {
-            let br = ui.interact(b.intersect(area), Id::new(("trayx", &x.path, &x.icon)), Sense::click());
+            let br = ui.touch(b.intersect(area), Id::new(("trayx", &x.path, &x.icon)), Sense::click());
             let hot = br.contains_pointer();
             rows.rect_filled(b, CornerRadius::same(14), if sure || hot { alpha(theme::hex(0xD23B33), a * lit) } else { alpha(c.shell_card, a * lit) });
             let fg = alpha(if sure || hot { egui::Color32::WHITE } else { c.sub }, a * lit);
@@ -388,7 +389,7 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     let t = tr("Buka Task Manager", "Open Task Manager");
     let g = clip.layout_no_wrap(t.into(), semi(12.0), alpha(c.text, a));
     let b = Rect::from_min_size(pos2(r.left() + 10.0, r.bottom() - FOOT + 7.0), vec2(g.size().x + 46.0, FOOT - 14.0));
-    let res = ui.interact(b, Id::new("traytm"), Sense::click());
+    let res = ui.touch(b, Id::new("traytm"), Sense::click());
     if res.hovered() {
         clip.rect_filled(b, CornerRadius::same(10), alpha(c.raised, a));
     }

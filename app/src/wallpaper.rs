@@ -1,6 +1,7 @@
 //! Wallpapers: 4K paintings by David Revoy from the `wallpapers` folder beside
 //! the program, landscapes painted by code, and a folder of your own. Also the picker.
 
+use crate::widgets::Touch as _;
 use crate::day::Sun;
 use crate::shared;
 use crate::motion::{self, enter, Feel};
@@ -242,6 +243,11 @@ pub fn drop_thumbs() {
 static DESK: Mutex<Option<crate::park::Parked>> = Mutex::new(None);
 static CTX: OnceLock<egui::Context> = OnceLock::new();
 static SOFT: Mutex<Option<Option<TextureHandle>>> = Mutex::new(None);
+/// Its lightest and its darkest part.
+static ENDS: Mutex<Option<[Color32; 2]>> = Mutex::new(None);
+pub fn soft_ends() -> Option<[Color32; 2]> {
+    *ENDS.lock().unwrap()
+}
 /// The desktop's picture out of focus, for behind the app list. Small: 0.5 MB.
 pub fn soft(ctx: &egui::Context) -> Option<TextureHandle> {
     let mut g = SOFT.lock().unwrap();
@@ -256,6 +262,7 @@ pub fn soft(ctx: &egui::Context) -> Option<TextureHandle> {
         let rgb = image::RgbImage::from_fn(w as u32, h as u32, |x, y| { let c = img.pixels[y as usize * w + x as usize]; image::Rgb([c.r(), c.g(), c.b()]) });
         let big = image::imageops::resize(&image::imageops::blur(&rgb, 5.0), 480, (480 * h / w.max(1)).max(1) as u32, image::imageops::FilterType::CatmullRom);
         let i = ColorImage::from_rgb([big.width() as usize, big.height() as usize], &big);
+        *ENDS.lock().unwrap() = Some(crate::glass::ends(&i));
         let t = ctx.load_texture("soft", i, egui::TextureOptions::LINEAR);
         *SOFT.lock().unwrap() = Some(Some(t));
         crate::repaint_live(&ctx, vp);
@@ -627,7 +634,7 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
             }
             pa.add(egui::Shape::closed_line(poly.clone(), Stroke::new(if on { 3.0_f32 } else { 1.0 }, if on { accent } else { Color32::from_white_alpha(40) }.gamma_multiply(a))));
         }
-        let res = ui.interact(r, egui::Id::new(("wall", i)), egui::Sense::click());
+        let res = ui.touch(r, egui::Id::new(("wall", i)), egui::Sense::click());
         if res.clicked() {
             hit = true;
             if on { go = true } else { sel = i }
@@ -644,7 +651,7 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         let on = k == style;
         pa.rect_filled(r, 14.0, if on { pal().fill } else { Color32::from_white_alpha(22) }.gamma_multiply(a));
         pa.text(r.center(), Align2::CENTER_CENTER, l, semi(12.0), Color32::WHITE.gamma_multiply(a));
-        if ui.interact(r, egui::Id::new(("ws", k)), egui::Sense::click()).clicked() {
+        if ui.touch(r, egui::Id::new(("ws", k)), egui::Sense::click()).clicked() {
             hit = true;
             new_style = Some(k.into());
         }

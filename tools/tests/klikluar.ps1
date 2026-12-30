@@ -25,12 +25,12 @@ try {
   foreach ($right in $false, $true) { foreach ($ms in 0, 2, 10, 30, 80) {
     if ([G]::Person()) { throw 'STOP a person is back' }
     $shut = 0; $times = @()
-    for ($i = 0; $i -lt $Each; $i++) { [void](Open); Start-Sleep -Milliseconds (420 + 7 * $i); [W]::Move(1650 + 5 * $i, 700); Start-Sleep -Milliseconds 30; [KL]::Press($right, $ms); $t = [KL]::Wait($px[0], $px[1], $true, 700); if ($t -ge 0) { $shut++; $times += $t }; Shut }
+    for ($i = 0; $i -lt $Each; $i++) { [void](Open); Start-Sleep -Milliseconds (420 + 7 * $i); [W]::Move(1760 + 5 * $i, 700); Start-Sleep -Milliseconds 30; [KL]::Press($right, $ms); $t = [KL]::Wait($px[0], $px[1], $true, 700); if ($t -ge 0) { $shut++; $times += $t }; Shut }
     Check "$(if ($right) { 'right' } else { 'left' }) press of $ms ms beside the panel closes it" ($shut -eq $Each) "$shut of $Each, $([int](($times | measure -Average).Average)) ms"
   } }
-  [void](Open); Start-Sleep -Milliseconds 100; [W]::Move(1650, 700); [KL]::Press($false, 5); $t = [KL]::Wait($px[0], $px[1], $true, 900); Start-Sleep -Milliseconds 300; Check 'a press beside it 100 ms after opening closes it' ($t -ge 0 -and [KL]::Bare($px[0], $px[1])); Shut
+  [void](Open); Start-Sleep -Milliseconds 100; [W]::Move(1760, 700); [KL]::Press($false, 5); $t = [KL]::Wait($px[0], $px[1], $true, 900); Start-Sleep -Milliseconds 300; Check 'a press beside it 100 ms after opening closes it' ($t -ge 0 -and [KL]::Bare($px[0], $px[1])); Shut
   [void](Open); Start-Sleep -Milliseconds 500; $r = (State).notch.live; [W]::Move($r[0] + 10, $r[3] - 5); Start-Sleep -Milliseconds 60; [KL]::Press($false, 20); Start-Sleep -Milliseconds 500; Check 'a press on the panel itself leaves it open' (-not [KL]::Bare($px[0], $px[1])); Shut
-  [void](Open); Start-Sleep -Milliseconds 500; [W]::Move(1650, 700); [G]::K(0xA2, $false); [G]::K(0xA4, $false); Start-Sleep -Milliseconds 60; [G]::K(0xA4, $true); [G]::K(0xA2, $true); Start-Sleep -Milliseconds 60; if (-not [KL]::Bare($px[0], $px[1])) { [KL]::Press($false, 2) }; Check 'still so after Alt was held and let go' ([KL]::Wait($px[0], $px[1], $true, 800) -ge 0); Shut
+  [void](Open); Start-Sleep -Milliseconds 500; [W]::Move(1760, 700); [G]::K(0xA2, $false); [G]::K(0xA4, $false); Start-Sleep -Milliseconds 60; [G]::K(0xA4, $true); [G]::K(0xA2, $true); Start-Sleep -Milliseconds 60; if (-not [KL]::Bare($px[0], $px[1])) { [KL]::Press($false, 2) }; Check 'still so after Alt was held and let go' ([KL]::Wait($px[0], $px[1], $true, 800) -ge 0); Shut
   # a click on the bar opens it and does not close it again
   [W]::Move(962, 14); Start-Sleep -Milliseconds 300; [KL]::Press($false, 30); Start-Sleep -Milliseconds 700; Check 'a click on the bar opens it and it stays' (-not [KL]::Bare($px[0], $px[1])); Shut
   Check 'every press reached the window below' ([G]::Hits -ge 10 * $Each) "$([G]::Hits) presses"

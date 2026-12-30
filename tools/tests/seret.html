@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>LKTEST drop</title>
+<style>body{margin:0;height:100vh;font:20px sans-serif;background:#eef}#g{position:absolute;left:40px;top:40px;width:200px;height:120px;background:gold}</style>
+<div id="g" draggable="true">drag me</div>
+<script>
+const hex=async b=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',b))].map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,16)
+let n=0,m=0
+addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect='copy'})
+addEventListener('drop',async e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(!f)return;document.title='LKTEST drop '+(++n)+' '+await hex(await f.arrayBuffer())})
+g.addEventListener('dragstart',e=>{const t='from the page '+(++m)+' '+'x'.repeat(3000);e.dataTransfer.effectAllowed='copy';e.dataTransfer.setData('DownloadURL','application/octet-stream:LKTEST-page-'+m+'.bin:data:application/octet-stream;base64,'+btoa(t));hex(new TextEncoder().encode(t)).then(h=>document.title='LKTEST drag '+m+' '+h)})
+</script>

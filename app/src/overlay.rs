@@ -1,6 +1,7 @@
 //! The one full-screen window: Mission Control, Alt+Tab, the shortcut list.
 //! Search, App Grid, clipboard, capture and the wallpaper picker live next door.
 
+use crate::widgets::Touch as _;
 use crate::shared::{self, Ov};
 use crate::motion::{self, enter, nth, Feel, Spring};
 use crate::theme::{self, alpha, ic, pal, reg, semi, tr, UV};
@@ -417,7 +418,7 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, grid: bool) {
             if cell.expand(8.0).contains(pointer) {
                 drop_on = Some(d);
             }
-            if ui.interact(cell, Id::new(("cell", d)), Sense::click()).clicked() {
+            if ui.touch(cell, Id::new(("cell", d)), Sense::click()).clicked() {
                 hit = true;
                 go = Some(d);
             }
@@ -425,7 +426,7 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, grid: bool) {
             for w in of(d).filter(|w| !w.minimized) {
                 let f = real(w);
                 let f = Rect::from_min_size(cell.min + f.min.to_vec2() * q, f.size() * q).intersect(cell);
-                let res = ui.interact(f, Id::new(("gw", w.hwnd)), Sense::click_and_drag());
+                let res = ui.touch(f, Id::new(("gw", w.hwnd)), Sense::click_and_drag());
                 if res.drag_started() {
                     m.drag = Some((w.hwnd, f.size()));
                 }
@@ -452,7 +453,7 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, grid: bool) {
             if r.expand(10.0).contains(pointer) {
                 drop_on = Some(d);
             }
-            let res = ui.interact(r, Id::new(("strip", d)), Sense::click());
+            let res = ui.touch(r, Id::new(("strip", d)), Sense::click());
             if res.clicked() {
                 hit = true;
                 go = Some(d);
@@ -461,7 +462,7 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, grid: bool) {
                 let b = Rect::from_center_size(r.left_top() + vec2(2.0, 2.0), Vec2::splat(20.0));
                 pa.circle_filled(b.center(), 10.0, Color32::from_gray(70));
                 theme::icon(&pa, b.center(), ic::CLOSE, 8.0, Color32::WHITE);
-                if ui.interact(b, Id::new(("rm", d)), Sense::click()).clicked() {
+                if ui.touch(b, Id::new(("rm", d)), Sense::click()).clicked() {
                     hit = true;
                     wm::send(Action::WsRemove(d));
                     m.view = None;
@@ -472,7 +473,7 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, grid: bool) {
         }
         if count < 9 {
             let r = Rect::from_min_size(pos2(x, y + th / 2.0 - 20.0), Vec2::splat(40.0));
-            let res = ui.interact(r, Id::new("add-desk"), Sense::click());
+            let res = ui.touch(r, Id::new("add-desk"), Sense::click());
             pa.circle_filled(r.center(), 20.0, alpha(if res.hovered() { Color32::from_gray(66) } else { Color32::from_gray(38) }, a));
             theme::icon(&pa, r.center(), ic::ADD, 14.0, alpha(Color32::WHITE, a));
             if res.clicked() {
@@ -501,7 +502,7 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, grid: bool) {
             let seen = w.desktop == cur && to == cur && !w.minimized;
             let r = if seen { Rect::from_min_max(from.min.lerp(cell.min, a), from.max.lerp(cell.max, a)) } else { Rect::from_center_size(cell.center(), cell.size() * (0.86 + 0.14 * a)) };
             let dragging = m.drag.is_some_and(|d| d.0 == w.hwnd);
-            let res = ui.interact(r, Id::new(("win", w.hwnd)), Sense::click_and_drag());
+            let res = ui.touch(r, Id::new(("win", w.hwnd)), Sense::click_and_drag());
             let v = if dragging { 0.25 } else { 1.0 } * if seen { 1.0 } else { a };
             theme::shadow(&pa, r, 10, (110.0 * a * v) as u8);
             match m.tex.get(&w.hwnd) {
@@ -525,7 +526,7 @@ fn mission(ctx: &egui::Context, ui: &mut egui::Ui, grid: bool) {
             let l = Rect::from_center_size(r.center_bottom() + vec2(0.0, 35.0), g.size() + vec2(16.0, 6.0));
             pa.rect_filled(l, 10.0, Color32::from_black_alpha((150.0 * a * v) as u8));
             pa.galley(l.center() - g.size() / 2.0, g, Color32::WHITE);
-            let on_x = ui.interact(Rect::from_center_size(r.right_top() + vec2(-2.0, 2.0), Vec2::splat(26.0)), Id::new(("x", w.hwnd)), Sense::click());
+            let on_x = ui.touch(Rect::from_center_size(r.right_top() + vec2(-2.0, 2.0), Vec2::splat(26.0)), Id::new(("x", w.hwnd)), Sense::click());
             if on_x.clicked() {
                 hit = true;
                 wm::send(Action::Close(w.hwnd));
@@ -833,7 +834,7 @@ fn cheat(ctx: &egui::Context, ui: &mut egui::Ui) {
             y = card.bottom() + 16.0;
         }
     }
-    let click = ui.interact(scr, Id::new("cheat-bg"), Sense::click());
+    let click = ui.touch(scr, Id::new("cheat-bg"), Sense::click());
     if click.clicked() || ctx.input(|i| i.key_pressed(Key::Escape)) {
         shared::dismiss(true);
     }

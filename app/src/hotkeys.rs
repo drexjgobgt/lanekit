@@ -268,6 +268,9 @@ mod imp {
             }
             return CallNextHookEx(null_mut(), code, wp, lp);
         }
+        if code >= 0 && down && k.vkCode as u16 == switch::ESC && crate::drops::give_up() {
+            return 1;
+        }
         if code >= 0 && k.dwExtraInfo != MAGIC && handle(k.vkCode as u16, down, k.time) {
             return 1;
         }

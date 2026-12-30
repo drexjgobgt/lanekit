@@ -95,9 +95,8 @@ config! {
     hover_expand: bool = false;
     file_shelf: bool = false;
     notifications: bool = true;
-    notif_panel_open: bool = true;
-    // the Control Center: "name:columns", in order
-    cc_items: Vec<String> = crate::control::DEFAULT.map(String::from).to_vec();
+    // the eight quick buttons of the panel, in order
+    quick_buttons: Vec<String> = crate::control::QUICK.map(String::from).to_vec();
     notif_quiet: bool = false;                      // no notices in the Notch; the list keeps filling
 
     // dock
