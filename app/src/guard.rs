@@ -15,6 +15,31 @@ pub struct Recovery {
     pub parked: Vec<(isize, [i32; 4])>,
     /// The taskbar state before LaneKit hid it.
     pub taskbar: Option<u32>,
+    pub pins: Vec<Pinned>,
+}
+/// A window that LaneKit keeps in front, and how it was before.
+#[derive(Default, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(default)]
+pub struct Pinned {
+    pub hwnd: isize,
+    /// the handle may belong to another window by now
+    pub pid: u32,
+    pub was_top: bool,
+    pub faded: bool,
+}
+impl Pinned {
+    pub fn undo(&self) {
+        if !p::is_window(self.hwnd) || p::window_pid(self.hwnd) != self.pid {
+            return;
+        }
+        if self.faded {
+            p::fade(self.hwnd, 100);
+        }
+        if !self.was_top {
+            p::set_topmost(self.hwnd, false);
+        }
+        crate::border::plain(self.hwnd);
+    }
 }
 
 static STATE: Mutex<Option<Recovery>> = Mutex::new(None);
@@ -55,6 +80,10 @@ pub fn recover() -> usize {
             p::place_frame(w, to);
             std::thread::sleep(std::time::Duration::from_millis(60));
         }
+        n += 1;
+    }
+    for w in r.pins {
+        w.undo();
         n += 1;
     }
     if let Some(s) = r.taskbar {

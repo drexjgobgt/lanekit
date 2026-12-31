@@ -14,10 +14,20 @@ pub fn update(cfg: &Config) {
     let now = if cfg.focus_border { crate::shared::get().foreground } else { 0 };
     let old = LAST.swap(now, Ordering::Relaxed);
     if old != 0 && old != now {
-        paint(old, 0xFFFF_FFFF); // Windows' own colour
+        pinned(old);
     }
     if now != 0 && crate::platform::is_app_window(now, false) {
-        let a = crate::theme::pal().accent;
-        paint(now, a.r() as u32 | (a.g() as u32) << 8 | (a.b() as u32) << 16);
+        paint(now, rgb(crate::theme::pal().accent));
     }
+}
+fn rgb(a: egui::Color32) -> u32 {
+    a.r() as u32 | (a.g() as u32) << 8 | (a.b() as u32) << 16
+}
+/// The frame of a window that has no other reason for a colour: lavender while it is pinned.
+pub fn pinned(h: isize) {
+    if crate::pin::has(h) { paint(h, rgb(crate::glass::skin(&crate::shared::get().cfg.clone()).lav)) } else { plain(h) }
+}
+/// Windows' own colour.
+pub fn plain(h: isize) {
+    paint(h, 0xFFFF_FFFF);
 }

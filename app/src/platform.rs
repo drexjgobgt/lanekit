@@ -132,7 +132,7 @@ mod imp {
         String::from_utf16_lossy(&buf[..n.max(0) as usize])
     }
 
-    fn is_cloaked(hwnd: isize) -> bool {
+    pub fn is_cloaked(hwnd: isize) -> bool {
         let mut cloaked: u32 = 0;
         let hr = unsafe {
             DwmGetWindowAttribute(
@@ -320,6 +320,32 @@ mod imp {
         }
     }
 
+    /// A window that is already layered paints its own transparency; ours would break it.
+    pub fn fadable(hwnd: isize) -> bool {
+        unsafe { GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE) as u32 & WS_EX_LAYERED == 0 }
+    }
+    /// Give another app's window an opacity in percent. 100 takes the layer away again.
+    /// Changing the style waits for that app, so one that hangs is left alone.
+    pub fn fade(hwnd: isize, percent: u32) -> bool {
+        unsafe {
+            if !answers(hwnd) {
+                return false;
+            }
+            let ex = GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE);
+            let bit = WS_EX_LAYERED as isize;
+            if percent >= 100 {
+                SetLayeredWindowAttributes(h(hwnd), 0, 255, LWA_ALPHA);
+                SetWindowLongPtrW(h(hwnd), GWL_EXSTYLE, ex & !bit);
+                use windows_sys::Win32::Graphics::Gdi::*;
+                RedrawWindow(h(hwnd), std::ptr::null(), std::ptr::null_mut(), RDW_ERASE | RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+                return true;
+            }
+            if ex & bit == 0 {
+                SetWindowLongPtrW(h(hwnd), GWL_EXSTYLE, ex | bit);
+            }
+            SetLayeredWindowAttributes(h(hwnd), 0, (percent * 255 / 100) as u8, LWA_ALPHA) != 0
+        }
+    }
     pub fn show_no_activate(hwnd: isize) {
         unsafe { ShowWindow(h(hwnd), SW_SHOWNA) };
     }
@@ -727,7 +753,11 @@ mod ext {
         });
         match *WAIT {
             // Windows 11; no handles, at most 50 ms
-            Some(f) => unsafe { f(0, std::ptr::null(), 50); },
+            Some(f) if TABS.with_borrow(|t| t.is_empty()) => unsafe { f(0, std::ptr::null(), 50); },
+            // 0: the bell and not the clock
+            Some(f) => while unsafe { f(1, &*RIDE as *const isize as *const *mut c_void, 50) } == 0 {
+                ride_now();
+            },
             None => dwm_flush(),
         }
     }
@@ -920,6 +950,43 @@ mod ext {
         taskbars().iter().any(|&w| is_visible(w))
     }
 
+    /// Tabs that have to move: (tab, the window it follows, upper left corner), the newest wish only.
+    static RIDES: std::sync::Mutex<Vec<(isize, isize, (i32, i32))>> = std::sync::Mutex::new(Vec::new());
+    /// Rung for a thread that waits for the screen, so that a tab moves in the same picture as its
+    /// window even while something else of ours is in motion.
+    static RIDE: std::sync::LazyLock<isize> = std::sync::LazyLock::new(|| unsafe { windows_sys::Win32::System::Threading::CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) as isize });
+    const WM_RIDE: u32 = WM_APP + 77;
+    /// Put our window `tab` at `at` and right above `host` in the pile, without waiting for anybody.
+    pub fn ride(tab: isize, host: isize, at: (i32, i32)) {
+        {
+            let mut l = RIDES.lock().unwrap();
+            l.retain(|r| r.0 != tab);
+            l.push((tab, host, at));
+        }
+        unsafe {
+            PostMessageW(h(tab), WM_RIDE, 0, 0);
+            windows_sys::Win32::System::Threading::SetEvent(*RIDE as _);
+        }
+    }
+    /// On the thread of the windows.
+    pub fn ride_now() {
+        let l = std::mem::take(&mut *RIDES.lock().unwrap());
+        for (tab, host, at) in l {
+            unsafe {
+                let above = GetWindow(h(host), GW_HWNDPREV);
+                let flags = SWP_NOSIZE | SWP_NOACTIVATE | if above as isize == tab { SWP_NOZORDER } else { 0 };
+                SetWindowPos(h(tab), if above.is_null() { HWND_TOPMOST } else { above }, at.0, at.1, 0, 0, flags);
+            }
+        }
+    }
+
+    // Only the thread of the windows adds, removes and asks, so nobody waits for a lock.
+    thread_local!(static TABS: std::cell::RefCell<Vec<isize>> = const { std::cell::RefCell::new(Vec::new()) });
+    /// This window only follows another one: where it is does not matter to its picture.
+    pub fn only_follows(hwnd: isize) {
+        TABS.with_borrow_mut(|t| t.push(hwnd));
+    }
+
     pub fn borderless(hwnd: isize, on: bool, saved: &mut Option<(isize, Rect)>) {
         unsafe {
             if on {
@@ -1020,6 +1087,15 @@ mod ext {
         static OURS: Mutex<Vec<(isize, isize)>> = Mutex::new(Vec::new());
         static INSIDE: AtomicBool = AtomicBool::new(false);
         unsafe extern "system" fn hear(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            if msg == WM_RIDE {
+                ride_now();
+                return 0;
+            }
+            // A tab that only moves needs no new picture. winit would order one for every step, and
+            // the next step then waited for the screen: the tab was up to a refresh late.
+            if msg == WM_WINDOWPOSCHANGED && (*(lp as *const WINDOWPOS)).flags & SWP_NOSIZE != 0 && TABS.with_borrow(|t| t.contains(&(w as isize))) {
+                return 0;
+            }
             let before = OURS.lock().unwrap().iter().find(|o| o.0 == w as isize).map_or(0, |o| o.1);
             if msg == WM_PAINT && !INSIDE.swap(true, Ordering::SeqCst) {
                 let others: Vec<isize> = OURS.lock().unwrap().iter().map(|o| o.0).filter(|o| *o != w as isize).collect();
@@ -1032,6 +1108,7 @@ mod ext {
                 INSIDE.store(false, Ordering::SeqCst);
             }
             if msg == WM_NCDESTROY {
+                TABS.with_borrow_mut(|t| t.retain(|o| *o != w as isize));
                 OURS.lock().unwrap().retain(|o| o.0 != w as isize);
             }
             if before == 0 { DefWindowProcW(w, msg, wp, lp) } else { CallWindowProcW(std::mem::transmute::<isize, WNDPROC>(before), w, msg, wp, lp) }

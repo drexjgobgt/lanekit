@@ -14,7 +14,7 @@ pub enum Action {
     SnapLeft, SnapRight, SnapUp, SnapDown,
     WsPrev, WsNext, WsToggleLast, WsGoto(usize), WsCreate, WsRemove(usize),
     WsMovePrev, WsMoveNext, WsMoveTo(usize), MoveWin(isize, usize), PinAll,
-    CloseActive, Close(isize), Minimize, CycleSize, Fullscreen, PinOnTop, SwapMonitors, MoveMonitor,
+    CloseActive, Close(isize), Minimize, CycleSize, Fullscreen, PinOnTop, Fade, SwapMonitors, MoveMonitor,
     /// Dock click: focus, minimise or restore
     DockClick(isize), Focus(isize),
     /// a window went away by its own minimise button, its picture is on screen
@@ -268,9 +268,12 @@ fn run(a: Action) {
         }
         PinOnTop => {
             if let Some(w) = target() {
-                let on = !p::is_topmost(w);
-                p::set_topmost(w, on);
-                if on { badge("Selalu di depan", "Always on top") } else { badge("Tidak lagi di depan", "No longer on top") }
+                crate::pin::toggle(w);
+            }
+        }
+        Fade => {
+            if let Some(w) = target() {
+                crate::pin::step(w);
             }
         }
         MoveMonitor | SwapMonitors => monitors(a == SwapMonitors),

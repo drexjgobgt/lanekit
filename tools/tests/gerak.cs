@@ -45,7 +45,7 @@ public class G{
   double over=0;for(int i=a;i<=i1;i++)over=Math.Max(over,y[i]-1);
   return new double[]{r.t[a]-from,r.t[z]-from,Math.Abs(y[a]-y[i0])*100,step*100,kink*100,still,gap,over*100,z-a+1};}
  public static void Save(string f,Rec r,double[] y){using(var w=new StreamWriter(f)){foreach(var m in r.marks)w.WriteLine("m,"+m.ToString("F1",CultureInfo.InvariantCulture));for(int i=0;i<r.t.Count;i++)w.WriteLine(r.t[i].ToString("F1",CultureInfo.InvariantCulture)+","+(y==null?"":y[i].ToString("F4",CultureInfo.InvariantCulture)));}}
- static Form Show(string t,Color c,Rectangle b){Form f=null;var ev=new ManualResetEvent(false);var th=new Thread(()=>{f=new Form{Text=t,BackColor=c,StartPosition=FormStartPosition.Manual,FormBorderStyle=FormBorderStyle.None,ShowInTaskbar=false,Bounds=b};f.Shown+=(s,e)=>ev.Set();Application.Run(f);});th.SetApartmentState(ApartmentState.STA);th.IsBackground=true;th.Start();ev.WaitOne();return f;}
+ public static Form Show(string t,Color c,Rectangle b){Form f=null;var ev=new ManualResetEvent(false);var th=new Thread(()=>{f=new Form{Text=t,BackColor=c,StartPosition=FormStartPosition.Manual,FormBorderStyle=FormBorderStyle.None,ShowInTaskbar=false,Bounds=b};f.Shown+=(s,e)=>ev.Set();Application.Run(f);});th.SetApartmentState(ApartmentState.STA);th.IsBackground=true;th.Start();ev.WaitOne();return f;}
  public static Form Mark;
  public static Form Back(string pic){var f=Back();f.Invoke((Action)(()=>{f.BackgroundImage=Image.FromFile(pic);f.BackgroundImageLayout=ImageLayout.Stretch;}));return f;}
  public static Form Back(){return Show("LK backdrop",Color.FromArgb(38,70,120),new Rectangle(4,0,1912,1078));}

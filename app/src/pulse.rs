@@ -95,6 +95,7 @@ pub fn cleanup() {
     LEAVING.store(true, Ordering::SeqCst);
     taskbar(false);
     wm::restore_all();
+    crate::pin::release();
     touchpad::restore_windows_gestures();
 }
 
@@ -162,7 +163,7 @@ pub fn command(s: &str) {
 pub fn ctx() -> Option<egui::Context> {
     CTX.get().cloned()
 }
-fn repaint_root() {
+pub fn repaint_root() {
     if let Some(c) = CTX.get() {
         c.request_repaint_of(egui::ViewportId::ROOT);
     }
@@ -176,6 +177,7 @@ fn write_state(path: &str) {
     let (cc, page, tab) = (crate::control::spots(), crate::control::page_name(), crate::control::tab_name());
     let player = crate::control::player().map(|v| serde_json::json!([v.name, v.volume, v.muted]));
     let rack = crate::rack::state();
+    let pins = crate::pin::state();
     let signs = crate::notch::SIGNS.lock().unwrap().map(|r| [r.l, r.t, r.r, r.b]);
     let v = crate::meter::view();
     let last = |r: &crate::meter::Row| r.back().copied();
@@ -191,7 +193,7 @@ fn write_state(path: &str) {
     let icons: Vec<_> = icons.iter().map(|i| r(i.1)).collect();
     let j = serde_json::json!({
         "desktop": desk.0 + 1, "count": desk.1,
-        "overlay": s.ov.map(|o| format!("{o:?}")), "placed": placed,
+        "pins": pins, "overlay": s.ov.map(|o| format!("{o:?}")), "placed": placed,
         "dock": {"show": s.dock.show, "by": s.dock.by, "rest": r(s.dock.rest), "live": r(s.dock.live), "hover": s.dock.hover, "icons": icons, "peek": peek, "badges": badges, "carry": crate::drops::carrying(), "raised": raised},
         "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "rack": s.rack.is_some(), "shelf": rack, "signs": signs, "cc": cc, "player": player, "page": page, "tab": tab, "meter": meter, "night": s.night, "hud": s.hud.as_ref().map(|h| format!("{:?}", h.0).split(['(', ' ']).next().unwrap_or("").to_string()), "timer": s.timer.map(|t| t.0.saturating_duration_since(Instant::now()).as_secs()), "awake": s.awake, "mic": s.mic, "outs": s.outs.iter().map(|o| serde_json::json!([o.short(&s.outs), o.on, o.made, o.id])).collect::<Vec<_>>()}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
         "settings": s.settings_open, "clips": s.clips.len(), "apps": s.apps.len(), "stats": format!("{:?}", s.stats),
@@ -609,6 +611,7 @@ fn beat() {
             keep_taskbar_hidden();
             touchpad::keep_taken_over();
             crate::border::update(&cfg);
+            crate::pin::check();
         }
         if slow % 25 == 0 && cfg.anticheat_guard {
             let game = p::fullscreen_game();
@@ -620,6 +623,8 @@ fn beat() {
         }
         crate::drops::watch(cursor);
         bars(&cfg, cursor, last_move, &mut td, &mut tn);
+        let (rest, free) = { let s = shared::get(); (s.notch.rest, !s.covered()) };
+        crate::pin::watch(cursor, rest, free);
     }
 }
 

@@ -283,7 +283,7 @@ fn look(d: &hotkeys::Def) -> (u32, u32, &'static str) {
         "close" => ic::CLOSE,
         "minimize" => ic::MIN,
         "cycle_size" | "fullscreen" => ic::RESIZE,
-        "pin_top" => ic::PIN,
+        "pin_top" | "fade" => ic::PIN,
         "snap_up" => ic::ARROW_UP,
         "snap_down" => ic::ARROW_DOWN,
         "swap_monitors" => ic::SWAP,

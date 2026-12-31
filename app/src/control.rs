@@ -313,24 +313,6 @@ impl Panel<'_> {
         self.icon(pa, at, glyph, size * (1.0 + 0.08 * h - 0.1 * d), mix(rest, over, h));
         res.on_hover_text(tip).clicked()
     }
-    /// A bar with round ends whose colour runs from one to the other of `c`.
-    fn run(&self, pa: &Painter, q: Rect, c: [Color32; 2]) {
-        let r = q.height() / 2.0;
-        if q.width() < 2.0 * r {
-            pa.circle_filled(pos2(q.left() + r, q.center().y), r, c[0]);
-            return;
-        }
-        pa.circle_filled(pos2(q.left() + r, q.center().y), r, c[0]);
-        pa.circle_filled(pos2(q.right() - r, q.center().y), r, c[1]);
-        let mut m = Mesh::default();
-        for (x, c) in [(q.left() + r, c[0]), (q.right() - r, c[1])] {
-            m.colored_vertex(pos2(x, q.top()), c);
-            m.colored_vertex(pos2(x, q.bottom()), c);
-        }
-        m.add_triangle(0, 1, 2);
-        m.add_triangle(1, 2, 3);
-        pa.add(m);
-    }
     /// A card that fills like a slider: a sign, the bar, the number. Drag, click, or turn the wheel.
     /// The sign is left to the caller; its place comes back.
     #[allow(clippy::too_many_arguments)]
@@ -360,7 +342,7 @@ impl Panel<'_> {
         let r = self.u(10.0);
         let x = line.left() + r + (line.width() - 2.0 * r) * t;
         let fill = Rect::from_min_max(line.min, pos2(x + line.height() / 2.0, line.bottom()));
-        if dim { pa.rect_filled(fill, line.height() / 2.0, alpha(s.c.sub, 0.5)); } else { self.run(pa, fill, [s.bar[0], mix(s.bar[0], s.bar[1], 0.35 + 0.65 * t)]) };
+        if dim { pa.rect_filled(fill, line.height() / 2.0, alpha(s.c.sub, 0.5)); } else { run(pa, fill, [s.bar[0], mix(s.bar[0], s.bar[1], 0.35 + 0.65 * t)]) };
         // the thumb throws a little light
         pa.circle_filled(pos2(x, line.center().y), r * (1.35 + 0.25 * over), alpha(Color32::WHITE, 0.10 + 0.08 * over));
         pa.circle_filled(pos2(x, line.center().y), r * (1.0 + 0.1 * over), Color32::WHITE);
@@ -388,6 +370,24 @@ impl Panel<'_> {
     }
 }
 
+/// A bar with round ends whose colour runs from one to the other of `c`.
+pub fn run(pa: &Painter, q: Rect, c: [Color32; 2]) {
+    let r = q.height() / 2.0;
+    if q.width() < 2.0 * r {
+        pa.circle_filled(pos2(q.left() + r, q.center().y), r, c[0]);
+        return;
+    }
+    pa.circle_filled(pos2(q.left() + r, q.center().y), r, c[0]);
+    pa.circle_filled(pos2(q.right() - r, q.center().y), r, c[1]);
+    let mut m = Mesh::default();
+    for (x, c) in [(q.left() + r, c[0]), (q.right() - r, c[1])] {
+        m.colored_vertex(pos2(x, q.top()), c);
+        m.colored_vertex(pos2(x, q.bottom()), c);
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(1, 2, 3);
+    pa.add(m);
+}
 /// Points of a line through `v`, the newest at the right end; `top` is the full height.
 fn graph(v: &meter::Row, q: Rect, top: f32) -> Vec<Pos2> {
     let step = q.width() / (meter::LONG - 1) as f32;
@@ -1180,7 +1180,7 @@ impl Panel<'_> {
             pa.text(pos2(at.x + w / 2.0, at.y + self.u(60.0)), Align2::CENTER_CENTER, left((end, all)), self.semi(38.0), c.text);
             let line = Rect::from_min_size(pos2(at.x, at.y + self.u(120.0)), vec2(w, self.u(10.0)));
             pa.rect_filled(line, line.height() / 2.0, s.track);
-            self.run(pa, Rect::from_min_size(line.min, vec2(w * (rest / all as f32).clamp(0.0, 1.0), line.height())), s.bar);
+            run(pa, Rect::from_min_size(line.min, vec2(w * (rest / all as f32).clamp(0.0, 1.0), line.height())), s.bar);
             let y = at.y + self.u(160.0);
             if button(ui, Rect::from_min_size(pos2(at.x, y), vec2(half, high)), "stop", tr("Hentikan", "Stop"), false) {
                 set(None);
@@ -1344,7 +1344,7 @@ impl Panel<'_> {
             }
             let over = self.ease(res.id.with("over"), res.hovered() || res.dragged());
             let x = line.left() + line.width() * at / m.len;
-            self.run(pa, Rect::from_min_max(line.min, pos2(x.max(line.left() + line.height()), line.bottom())), bar);
+            run(pa, Rect::from_min_max(line.min, pos2(x.max(line.left() + line.height()), line.bottom())), bar);
             pa.circle_filled(pos2(x, line.center().y), self.u(9.0) * (1.0 + 0.15 * over), white);
             let say = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
             pa.text(self.p(1299.0, y + 27.0), Align2::LEFT_CENTER, say(at), self.reg(11.0), soft);

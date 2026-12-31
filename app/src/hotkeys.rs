@@ -56,6 +56,7 @@ defs! {
     "cycle_size", "Ganti ukuran jendela", "Cycle window size", "window", "Alt+F", Action::CycleSize;
     "fullscreen", "Layar penuh tanpa bingkai", "Borderless full screen", "window", "Alt+Shift+F", Action::Fullscreen;
     "pin_top", "Selalu di depan", "Always on top", "window", "Alt+T", Action::PinOnTop;
+    "fade", "Ganti opasitas jendela", "Change window opacity", "window", "Alt+Shift+Y", Action::Fade;
     "snap_left", "Snap kiri", "Snap left", "window", "Win+Left", Action::SnapLeft;
     "snap_right", "Snap kanan", "Snap right", "window", "Win+Right", Action::SnapRight;
     "snap_up", "Snap atas / penuh", "Snap up / fill", "window", "Win+Up", Action::SnapUp;
@@ -452,6 +453,7 @@ mod imp {
     unsafe extern "system" fn event_proc(_: HWINEVENTHOOK, ev: u32, hwnd: HWND, obj: i32, _: i32, _: u32, _: u32) {
         if obj == OBJID_WINDOW && !hwnd.is_null() {
             crate::pulse::DIRTY.store(true, Ordering::Relaxed);
+            crate::pin::moved(hwnd as isize);
             if ev == EVENT_SYSTEM_FOREGROUND {
                 crate::native::front_changed(hwnd as isize);
             }

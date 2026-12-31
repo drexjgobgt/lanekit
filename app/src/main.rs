@@ -33,6 +33,7 @@ mod overlay;
 mod park;
 mod peek;
 mod pic;
+mod pin;
 mod platform;
 mod pulse;
 mod rack;
@@ -89,7 +90,7 @@ const NOTCH_VIEWS: [&str; 8] = ["notch", "song", "note", "charge", "volume", "mu
 const SHELF_VIEWS: [&str; 5] = ["shelf", "shelfon", "shelfdrop", "shelfempty", "shelfmany"];
 const PANEL_VIEWS: [&str; 11] = ["panel", "sound", "timer", "running", "mode", "off", "clips", "stats", "calendar", "empty", "many"];
 pub static PAINTS: [std::sync::atomic::AtomicU32; 5] = [const { std::sync::atomic::AtomicU32::new(0) }; 5];
-fn gone(id: &str) {
+pub fn gone(id: &str) {
     ALIVE.lock().unwrap().retain(|v| *v != vid(id));
 }
 
@@ -261,6 +262,14 @@ impl eframe::App for Host {
                 platform::see_past(fx::OVERLAY.load(Ordering::Relaxed));
             }
         });
+        for w in pin::tabs() {
+            ctx.show_viewport_deferred(vid(&pin::name(w)), bare(&pin::title(w)).with_position(far).with_inner_size(pin::WINDOW), move |ctx, _| {
+                alive(ctx);
+                pace(ctx);
+                pin::paint(ctx, w);
+                paced();
+            });
+        }
         if shared::get().settings_open {
             let s = self.settings.clone();
             let b = ViewportBuilder::default().with_title("LaneKit Settings").with_decorations(false).with_transparent(true).with_resizable(false).with_inner_size(settings::SIZE).with_icon(app_icon());
@@ -328,6 +337,10 @@ impl Host {
             v if NOTCH_VIEWS.contains(&v) || PANEL_VIEWS.contains(&v) || SHELF_VIEWS.contains(&v) => {
                 demo_bg(ctx);
                 notch::paint(ctx, true);
+            }
+            v if pin::VIEWS.contains(&v) => {
+                demo_bg(ctx);
+                pin::demo(ctx, v, &cfg);
             }
             v => {
                 if v != "mission" && v != "missiongrid" {
@@ -584,6 +597,7 @@ fn main() -> eframe::Result<()> {
         let size = match view.as_str() {
             "" | "settings" => settings::SIZE,
             "dock" => vec2(1536.0, dock::window_size(&cfg, vec2(1536.0, 864.0)).y),
+            v if pin::VIEWS.contains(&v) => vec2(1000.0, 330.0),
             v if NOTCH_VIEWS.contains(&v) || PANEL_VIEWS.contains(&v) || SHELF_VIEWS.contains(&v) => std::env::var("LANEKIT_SIZE").ok().and_then(|s| { let (w, h) = s.split_once('x')?; Some(vec2(w.parse().ok()?, h.parse().ok()?)) }).unwrap_or(vec2(1200.0, 720.0)),
             _ => vec2(1536.0, 864.0),
         };
