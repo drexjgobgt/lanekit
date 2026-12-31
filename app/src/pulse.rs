@@ -175,6 +175,7 @@ fn write_state(path: &str) {
     let up = crate::update::view();
     let (cc, page, tab) = (crate::control::spots(), crate::control::page_name(), crate::control::tab_name());
     let player = crate::control::player().map(|v| serde_json::json!([v.name, v.volume, v.muted]));
+    let rack = crate::rack::state();
     let v = crate::meter::view();
     let last = |r: &crate::meter::Row| r.back().copied();
     let meter = serde_json::json!({"kind": format!("{:?}", v.kind), "third": last(&v.third), "kept": v.last, "down": last(&v.down), "up": last(&v.up), "cpu": last(&v.cpu), "ram": last(&v.ram), "disk": v.disk, "seconds": v.third.len()});
@@ -191,7 +192,7 @@ fn write_state(path: &str) {
         "desktop": desk.0 + 1, "count": desk.1,
         "overlay": s.ov.map(|o| format!("{o:?}")), "placed": placed,
         "dock": {"show": s.dock.show, "rest": r(s.dock.rest), "live": r(s.dock.live), "hover": s.dock.hover, "icons": icons, "peek": peek, "badges": badges, "carry": crate::drops::carrying(), "raised": raised},
-        "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "cc": cc, "player": player, "page": page, "tab": tab, "meter": meter, "night": s.night, "hud": s.hud.as_ref().map(|h| format!("{:?}", h.0).split(['(', ' ']).next().unwrap_or("").to_string()), "timer": s.timer.map(|t| t.0.saturating_duration_since(Instant::now()).as_secs()), "awake": s.awake, "mic": s.mic}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
+        "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "rack": s.rack.is_some(), "shelf": rack, "cc": cc, "player": player, "page": page, "tab": tab, "meter": meter, "night": s.night, "hud": s.hud.as_ref().map(|h| format!("{:?}", h.0).split(['(', ' ']).next().unwrap_or("").to_string()), "timer": s.timer.map(|t| t.0.saturating_duration_since(Instant::now()).as_secs()), "awake": s.awake, "mic": s.mic}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
         "settings": s.settings_open, "clips": s.clips.len(), "apps": s.apps.len(), "stats": format!("{:?}", s.stats),
         "windows": s.wins.iter().map(|w| serde_json::json!({"hwnd": w.hwnd, "title": w.title, "desktop": w.desktop + 1, "minimized": w.minimized, "frame": r(w.frame), "icon": seats.get(&w.hwnd).map(|q| r(*q))})).collect::<Vec<_>>(),
         "paints": crate::PAINTS.iter().map(|p| p.load(Ordering::Relaxed)).collect::<Vec<_>>(), "refreshes": REFRESHES.load(Ordering::Relaxed),
@@ -212,6 +213,7 @@ pub fn start(ctx: &egui::Context) {
     }).unwrap();
     std::thread::Builder::new().name("status".into()).spawn(status).unwrap();
     std::thread::Builder::new().name("pulse".into()).spawn(beat).unwrap();
+    std::thread::spawn(crate::rack::tidy);
     // so that the first panel has its numbers from the first picture
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(4));
@@ -673,17 +675,33 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
     let nr = s.notch.rest;
     let edge = free && y <= m.t + 1 && x >= nr.l && x <= nr.r;
     let hover = free && s.notch.show && inside(s.notch.live, x, y);
+    // ---- the shelf comes down for what is carried towards it, over a window of any size
+    let now = crate::rack::Now {
+        at: Instant::now(),
+        carry,
+        ours: crate::ole::ours(),
+        // not lower: below begin the address and the bookmarks of a maximized window
+        near: y <= m.t + (36.0 * scale) as i32 && (x - (nr.l + nr.r) / 2).abs() <= (260.0 * scale) as i32,
+        inside: hover,
+        landed: crate::rack::landed(),
+    };
+    let rack = if cfg.rack && cfg.notch_enabled && free && !s.paused { crate::rack::next(s.rack, now) } else { None };
+    let rack_changed = rack.is_some() != s.rack.is_some();
+    s.rack = rack;
+    if rack_changed && rack.is_some() {
+        s.panel = false;
+    }
     let mut notch_changed = hover != s.notch.hover;
     s.notch.hover = hover;
     let hud = s.hud.as_ref().is_some_and(|(h, t)| t.elapsed() < h.time() && (h.urgent() || !fullscreen));
     let low = cfg.low_battery_always_show && s.low_battery();
-    let want = Want { mode: if fullscreen { "hidden" } else { &cfg.notch_visibility }, covered: covers(&s, nr), edge, forced: hud || s.panel || low && !fullscreen, idle: false };
+    let want = Want { mode: if fullscreen { "hidden" } else { &cfg.notch_visibility }, covered: covers(&s, nr), edge, forced: hud || s.panel || s.rack.is_some() || low && !fullscreen, idle: false };
     let show = decide(&s.notch, tn, &want, hide, dwell);
     notch_changed |= show != s.notch.show;
     s.notch.show = show;
     // panel: open on hover when asked to, and then close when the pointer leaves
-    let mut panel_changed = false;
-    if cfg.hover_expand && hover && !s.panel && show {
+    let mut panel_changed = rack_changed;
+    if cfg.hover_expand && hover && !s.panel && show && s.rack.is_none() && !carry {
         s.panel = true;
         s.panel_at = Instant::now();
         panel_changed = true;
@@ -697,7 +715,7 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
         s.panel_at = Instant::now();
         panel_changed = true;
     }
-    hotkeys::watch_panel(s.panel); // also for those who only set the flag
+    hotkeys::watch_panel(s.panel || s.rack.is_some()); // also for those who only set the flag
     if s.hud.as_ref().is_some_and(|(h, t)| t.elapsed() > h.time() && !(hover && matches!(h, Hud::Note(_)))) {
         s.hud = None;
         panel_changed = true;
@@ -724,6 +742,7 @@ fn close_panel() {
     {
         let mut s = shared::get();
         s.panel = false;
+        s.rack = None;
         s.panel_at = Instant::now();
         hotkeys::watch_panel(false);
     }
@@ -739,7 +758,7 @@ fn closes(live: Rect, (x, y): (i32, i32), when: Instant, opened: Instant) -> boo
 pub fn pressed(at: (i32, i32), when: Instant) {
     let hit = {
         let s = shared::get();
-        s.panel && closes(s.notch.live, at, when, s.panel_at)
+        (s.panel || s.rack.is_some()) && closes(s.notch.live, at, when, if s.panel { s.panel_at } else { when })
     };
     if hit {
         close_panel();
@@ -791,6 +810,7 @@ pub fn open_panel() {
     {
         let mut s = shared::get();
         s.panel = !s.panel;
+        s.rack = None;
         s.unseen = false;
         s.panel_at = Instant::now();
         hotkeys::watch_panel(s.panel);
@@ -963,6 +983,7 @@ fn act(a: Action) {
             open(Ov::Wall);
         }
         Action::ControlCenter | Action::Notifications => open_panel(),
+        Action::Rack => crate::rack::toggle(true),
         Action::Settings => {
             let mut s = shared::get();
             s.settings_open = true;
@@ -979,11 +1000,11 @@ fn act(a: Action) {
             // whatever is open goes first, the way Start does it
             let (open_now, grid) = {
                 let mut s = shared::get();
-                let busy = s.ov.is_some() || s.panel;
+                let busy = s.ov.is_some() || s.panel || s.rack.is_some();
                 if busy {
                     s.summoned = None;
                 }
-                (busy.then_some((s.ov.is_some(), s.panel)), s.cfg.solo_win == "app_grid")
+                (busy.then_some((s.ov.is_some(), s.panel || s.rack.is_some())), s.cfg.solo_win == "app_grid")
             };
             match open_now {
                 Some((ov, panel)) => {

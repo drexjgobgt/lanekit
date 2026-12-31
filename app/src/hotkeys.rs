@@ -38,6 +38,7 @@ defs! {
     "app_grid", "App Grid", "App Grid", "system", "Alt+G", Action::AppGrid;
     "control_center", "Control Center", "Control Center", "system", "Alt+B", Action::ControlCenter;
     "notifications", "Notifikasi", "Notifications", "system", "Alt+N", Action::Notifications;
+    "shelf", "Buka rak sementara", "Open the shelf", "system", "Alt+Shift+R", Action::Rack;
     "wall_next", "Wallpaper berikutnya", "Next wallpaper", "system", "Ctrl+Win+W", Action::WallNext;
     "wall_random", "Wallpaper acak", "Random wallpaper", "system", "Ctrl+Win+R", Action::WallRandom;
     "wall_picker", "Pilih wallpaper", "Pick a wallpaper", "system", "Shift+Win+W", Action::WallPicker;
@@ -183,7 +184,7 @@ fn build(cfg: &Config) -> Table {
         v.push((Chord { vk: 0xAF, ..Default::default() }, Action::Volume(2)));
     }
     if !cfg.notch_enabled {
-        v.retain(|(_, a)| !matches!(a, Action::ControlCenter | Action::Notifications)); // they open in the Notch
+        v.retain(|(_, a)| !matches!(a, Action::ControlCenter | Action::Notifications | Action::Rack)); // they open in the Notch
     }
     let remap = if cfg.plugin_remap { cfg.remaps.iter().filter_map(|r| Some((key_vk(&r.from)?, key_vk(&r.to)))).collect() } else { vec![] };
     let solo = cfg.takes_win().then_some(Action::WinKey);

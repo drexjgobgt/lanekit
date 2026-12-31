@@ -60,10 +60,10 @@ pub fn watch((x, y): (i32, i32)) {
         std::thread::spawn(move || p::activate(c.front));
     }
 }
-/// Esc while a window was brought up: the keyboard went with that window, so the app that
-/// carries never hears of it. It is told. True when the key was meant for it.
+/// Esc while a window was brought up, or for something from the shelf, which never has the
+/// keyboard: the app that carries never hears of it. It is told. True when the key was meant for it.
 pub fn give_up() -> bool {
-    let from = if carrying() { CARRY.lock().unwrap().as_ref().filter(|c| c.raised != 0).map(|c| c.from) } else { None };
+    let from = if carrying() { CARRY.lock().unwrap().as_ref().filter(|c| c.raised != 0 || crate::ole::ours()).map(|c| c.from) } else { None };
     let w = from.map_or(0, p::carries);
     if w != 0 {
         p::say_esc(w);

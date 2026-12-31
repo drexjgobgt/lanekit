@@ -24,6 +24,8 @@ pub enum Action {
     /// the Win key on its own
     WinKey,
     Tray,
+    /// the shelf in the Notch
+    Rack,
     ToggleDock, ShowDesktop, Volume(i32),
     /// Touchpad swipe through windows: +1 previous, -1 oldest
     SwitchApp(i32),

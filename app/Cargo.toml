@@ -62,12 +62,16 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Kernel",
     "Wdk_System_SystemInformation",
 ] }
+# the `implement` macro of `windows` names this crate by itself
+windows-core = "0.61"
 windows = { version = "0.61", features = [
     "Media",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
     "Win32_System_Variant",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",

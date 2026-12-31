@@ -129,7 +129,8 @@ pub struct Shared {
     /// when it rings, and how many seconds it was set to
     pub timer: Option<(Instant, u32)>,
     pub clips: Vec<ClipEntry>,
-    pub shelf: Vec<std::path::PathBuf>,
+    /// the shelf is open
+    pub rack: Option<crate::rack::Open>,
     pub paused: bool,
     pub settings_open: bool,
     pub settings_focus: bool,
@@ -180,7 +181,7 @@ pub fn init(cfg: Config) {
         night: false,
         timer: None,
         clips: vec![],
-        shelf: vec![],
+        rack: None,
         paused: false,
         settings_open: false,
         settings_focus: false,
@@ -238,6 +239,7 @@ impl Shared {
         self.query.clear();
         self.sel = 0;
         self.panel = false;
+        self.rack = None;
         OPEN.store(true, Ordering::SeqCst);
         crate::touchpad::set_mission_open(matches!(o, Ov::Mission { .. }));
     }

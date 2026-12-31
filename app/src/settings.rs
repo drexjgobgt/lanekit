@@ -54,7 +54,7 @@ const STEPS: [(&str, &str, &str, &str, usize); 6] = [
 const TOPICS: &[(usize, &str, &str)] = &[
     (0, "Mode warna", "Colour mode"), (0, "Pilihan tema", "Theme choice"), (0, "Warna aksen", "Accent colour"), (0, "Gaya latar Notch", "Notch backdrop"), (0, "Gaya sudut UI", "Corner style"), (0, "Kecepatan animasi", "Animation speed"),
     (1, "Folder wallpaper", "Wallpaper folder"), (1, "Transisi wallpaper", "Wallpaper transition"), (1, "Ganti wallpaper otomatis", "Automatic wallpaper"),
-    (2, "Aktifkan Notch", "Turn on the Notch"), (2, "Posisi Notch", "Notch position"), (2, "Jam CPU RAM baterai di Notch", "Clock CPU RAM battery in the Notch"), (2, "Rak file di Notch", "File shelf in the Notch"),
+    (2, "Aktifkan Notch", "Turn on the Notch"), (2, "Posisi Notch", "Notch position"), (2, "Jam CPU RAM baterai di Notch", "Clock CPU RAM battery in the Notch"), (2, "Rak sementara di Notch", "Shelf in the Notch"),
     (3, "Posisi Dock", "Dock position"), (3, "Cara munculkan Dock", "How the Dock appears"), (3, "Ukuran ikon Dock", "Dock icon size"), (3, "Pembesaran ikon", "Icon magnification"), (3, "Aplikasi di Dock", "Apps in the Dock"), (3, "Sembunyikan taskbar Windows", "Hide the Windows taskbar"), (3, "Panah aplikasi latar", "Arrow for background apps"),
     (4, "Jumlah desktop awal", "Desktops at start"), (4, "Gaya Mission Control", "Mission Control style"), (4, "Animasi pindah desktop", "Desktop animation"), (4, "Animasi minimize genie", "Genie minimise animation"),
     (5, "Smart Snap", "Smart Snap"), (5, "Border fokus", "Focus border"), (5, "Geser jendela pakai Alt klik", "Move windows with Alt click"), (5, "Padding dan jarak snap", "Snap padding and gap"), (5, "Aturan aplikasi", "App rules"),
@@ -223,7 +223,7 @@ fn reset_page(page: usize, cfg: &mut Config) {
     let keys: &[&str] = match page {
         0 => &["theme", "color_mode", "accent_source", "custom_accent_hex", "corner_style", "motion_speed", "animations", "notch_backdrop", "search_pic", "notch_pic"],
         1 => &["wallpaper_transition", "wallpaper_picker", "wallpaper_auto_rotate", "wallpaper_daylight", "sun_city", "daylight_shell"],
-        2 => &["notch_enabled", "notch_visibility", "notch_position", "notch_layout", "low_battery_always_show", "low_battery_threshold", "show_battery", "show_network", "show_clock", "show_cpu", "show_ram", "show_music", "notch_size", "notch_shape", "notch_left", "notch_right", "clock_style", "clock_date", "notch_scroll", "live_song", "live_charge", "quick_buttons", "hover_expand", "file_shelf", "notifications", "notif_quiet"],
+        2 => &["notch_enabled", "notch_visibility", "notch_position", "notch_layout", "low_battery_always_show", "low_battery_threshold", "show_battery", "show_network", "show_clock", "show_cpu", "show_ram", "show_music", "notch_size", "notch_shape", "notch_left", "notch_right", "clock_style", "clock_date", "notch_scroll", "live_song", "live_charge", "quick_buttons", "hover_expand", "rack", "notifications", "notif_quiet"],
         3 => &["dock_enabled", "hide_taskbar", "dock_position", "reveal_mode", "smart_dodge_dwell_ms", "hide_delay_ms", "win_summon_timeout_secs", "smart_dodge_idle_hide", "generic_icons", "icon_style", "icon_size", "magnification", "magnified_size", "show_indicators", "show_trash", "show_running", "dock_previews", "dock_badges", "pinned"],
         4 => &["initial_count", "remember_focus", "wrap_around", "show_badge", "transition", "overview_style", "dock_all_desktops", "dock_bring", "app_animation", "shortcut_instant_switch", "mission_all_desktops"],
         5 => &["smart_snap", "snap_layout_mode", "snap_down_action", "snap_center_size", "snap_gap_px", "fullscreen_padding", "padding_top_px", "padding_bottom_px", "padding_left_px", "padding_right_px", "focus_border", "alt_drag", "default_placement"],
@@ -412,7 +412,7 @@ fn mini_notch(pa: &Painter, r: Rect, k: f32, cfg: &Config, icons_only: bool) {
     let show = Config { show_cpu: cfg.show_cpu && !icons_only, show_ram: cfg.show_ram && !icons_only, clock_date: cfg.clock_date && !icons_only, ..cfg.clone() };
     let time = notch::when(cfg);
     let time = if show.clock_date { format!("{}  {}", time.0, time.1) } else { time.1 };
-    let facts = notch::Facts { st: &fake_stats(), media: None, art: None, clock: &time, bt: false, timer: None, time: None };
+    let facts = notch::Facts { st: &fake_stats(), media: None, art: None, clock: &time, bt: false, shelf: 0, timer: None, time: None };
     let s = h / notch::H;
     let w = if cfg.notch_size == "wide" && !icons_only { crate::control::W * s } else { notch::status(pa, r, s, &show, &facts, c.text, false).max(60.0 * s) };
     let x = match cfg.notch_position.as_str() { "top_left" => r.left() + 10.0, "top_right" => r.right() - w - 10.0, _ => r.center().x - w / 2.0 };
@@ -1184,7 +1184,7 @@ fn notch_page(_ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
     card(ui, |ui| {
         let t = |ui: &mut Ui, tile, a: &str, sub: &str, v: &mut bool| row(ui, tile, a, sub, "", |ui| { toggle(ui, v); });
         t(ui, (PURPLE, ic::RUN), tr("Buka Control Center Saat Disentuh", "Open the Control Center on hover"), tr("Cukup arahkan pointer, tanpa klik", "Just point at it, no click"), &mut cfg.hover_expand);
-        t(ui, (BLUE, ic::FOLDER), tr("Rak File Sementara", "File shelf"), tr("Taruh file di Notch, ambil lagi dari Control Center", "Drop files on the Notch, pick them up in the Control Center"), &mut cfg.file_shelf);
+        t(ui, (BLUE, ic::BOX), tr("Rak Sementara", "Shelf"), tr("Seret file, teks, gambar, atau tautan ke tepi atas layar, lalu tarik lagi ke app mana saja", "Drag files, text, pictures or links to the top edge, then out again into any app"), &mut cfg.rack);
         t(ui, (theme::RED.r() as u32 * 65536 + 0x4440, ic::BELL), tr("Panel Notifikasi", "Notification panel"), tr("Alt+N membuka daftar notifikasi Windows di Notch", "Alt+N opens the Windows notification list in the Notch"), &mut cfg.notifications);
         if cfg.notifications {
             t(ui, (INDIGO, ic::MOON), tr("Jangan Ganggu", "Do not disturb"), tr("Notch diam saat ada notifikasi baru. Pop-up Windows tidak berubah", "The Notch stays quiet. Windows' own pop-ups do not change"), &mut cfg.notif_quiet);

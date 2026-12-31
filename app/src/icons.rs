@@ -660,6 +660,21 @@ pub fn load(key: &str, size: i32) -> Option<ColorImage> {
     }
 }
 
+/// What a file looks like: a picture of what is in it (true), or else the icon of its kind.
+/// Not from the memory of a program that is going to be asked again: files change.
+pub fn thumb(path: &std::path::Path, size: i32) -> Option<(ColorImage, bool)> {
+    asking(|| unsafe {
+        let f: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None).ok()?;
+        let get = |how| {
+            let bmp = f.GetImage(SIZE { cx: size, cy: size }, how).ok()?;
+            let img = bitmap(bmp);
+            let _ = DeleteObject(bmp.into());
+            img
+        };
+        get(SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK).map(|i| (i, true)).or_else(|| get(SIIGBF_ICONONLY).map(|i| (i, false)))
+    })
+}
+
 /// Give every icon the same visual size. Empty borders go, the picture itself
 /// stays. A full square plate gets the corner of LaneKit's own icons.
 fn even(img: ColorImage) -> ColorImage {

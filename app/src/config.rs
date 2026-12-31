@@ -93,7 +93,7 @@ config! {
     live_song: bool = true;                         // a new song shows its cover for a moment
     live_charge: bool = true;                       // so does the charger
     hover_expand: bool = false;
-    file_shelf: bool = false;
+    rack: bool = true;
     notifications: bool = true;
     // the eight quick buttons of the panel, in order
     quick_buttons: Vec<String> = crate::control::QUICK.map(String::from).to_vec();

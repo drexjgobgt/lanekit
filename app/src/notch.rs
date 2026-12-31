@@ -49,6 +49,8 @@ pub struct Facts<'a> {
     pub clock: &'a str,
     pub bt: bool,
     pub timer: Option<(String, f32)>,
+    /// how many things wait on the shelf
+    pub shelf: usize,
     /// seconds, when the bars of the song should move
     pub time: Option<f64>,
 }
@@ -111,6 +113,10 @@ fn item(pa: &Painter, id: &str, x: f32, y: f32, k: f32, cfg: &Config, a: &Facts,
             }
             19.0 * k + label(x + 19.0 * k, s)
         }
+        "shelf" => {
+            sign(x, ic::BOX, c_shelf(cfg));
+            17.0 * k + label(x + 17.0 * k, &a.shelf.to_string())
+        }
         "song" => {
             let Some(m) = a.media else { return 0.0 };
             let mut at = x;
@@ -133,6 +139,10 @@ fn item(pa: &Painter, id: &str, x: f32, y: f32, k: f32, cfg: &Config, a: &Facts,
         _ => 0.0,
     }
 }
+/// The colour of the shelf: the one of the Control Center.
+fn c_shelf(cfg: &Config) -> Color32 {
+    crate::glass::skin(cfg).lav
+}
 /// A ring that is `part` full, from the top clockwise.
 fn ring(pa: &Painter, c: Pos2, r: f32, w: f32, part: f32, on: Color32, off: Color32) {
     pa.circle_stroke(c, r, Stroke::new(w, off));
@@ -154,6 +164,9 @@ fn lay<'a>(pa: &Painter, r: Rect, k: f32, cfg: &'a Config, a: &Facts) -> (Vec<(&
     }
     if a.timer.is_some() {
         right.insert(0, "timer");
+    }
+    if a.shelf > 0 {
+        right.insert(0, "shelf");
     }
     let mut at = vec![];
     let mut put = |l: &[&'a str], from: f32| -> f32 {
@@ -254,6 +267,12 @@ fn veil(lightest: Color32) -> f32 {
     (40..=90).map(|i| i as f32 / 100.0).find(|t| theme::contrast(mix(lightest, theme::hex(NIGHT), *t), theme::hex(SOFT)) >= 4.6).unwrap_or(0.9)
 }
 
+/// The painter for what comes in: only inside `r`, and so strong.
+fn faded_in(pa: &Painter, r: Rect, a: f32) -> Painter {
+    let mut p = pa.with_clip_rect(r);
+    p.set_opacity(a);
+    p
+}
 /// The black capsule with its outward curves.
 pub fn capsule(pa: &Painter, r: Rect, radius: f32, fill: Color32) {
     pa.rect_filled(r, CornerRadius { nw: 0, ne: 0, sw: radius as u8, se: radius as u8 }, fill);
@@ -274,6 +293,9 @@ struct Anim {
     /// the message that is shown or fading, and how far it has come in
     msg: Option<Hud>,
     hud: Spring,
+    /// how far the bar has become the shelf
+    rack: Spring,
+    racked: bool,
     /// the lit dot travels from desktop to desktop; the volume bar glides
     dot: Spring,
     vol: Spring,
@@ -387,12 +409,12 @@ fn message(ctx: &egui::Context, pa: &Painter, r: Rect, h: &Hud, dot: f32, vol: f
 }
 
 pub fn paint(ctx: &egui::Context, demo: bool) {
-    let (cfg, st, media, hud, since, show, hover, panel, desk, bt, low, shelf, timer, unseen) = {
+    let (cfg, st, media, hud, since, show, hover, panel, desk, bt, low, rack, timer, unseen) = {
         let s = shared::get();
         if !demo {
-            crate::hotkeys::watch_panel(s.panel); // a button in the panel may have closed it
+            crate::hotkeys::watch_panel(s.panel || s.rack.is_some()); // a button in the panel may have closed it
         }
-        (s.cfg.clone(), s.stats.clone(), s.media.clone(), s.hud.clone().map(|h| h.0), s.hud.as_ref().map(|h| h.1), s.notch.show, s.notch.hover, s.panel, s.desktops, s.radios.bluetooth == Some(true), s.low_battery(), s.shelf.clone(), s.timer, s.unseen)
+        (s.cfg.clone(), s.stats.clone(), s.media.clone(), s.hud.clone().map(|h| h.0), s.hud.as_ref().map(|h| h.1), s.notch.show, s.notch.hover, s.panel, s.desktops, s.radios.bluetooth == Some(true), s.low_battery(), s.rack, s.timer, s.unseen)
     };
     let cover = cover(ctx, media.as_ref());
     let art = cover.map(|c| c.sharp);
@@ -420,7 +442,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
     // ---- how big the bar wants to be
     let pa0 = ctx.layer_painter(egui::LayerId::background());
     let song = cfg.show_music && media.as_ref().is_some_and(|m| m.playing);
-    let facts = Facts { st: &st, media: media.as_ref(), art, clock: &clock(&cfg), bt, timer: timer.map(|t| (control::left(t), t.0.saturating_duration_since(std::time::Instant::now()).as_secs_f32() / t.1.max(1) as f32)), time: (hover && song).then_some(now) };
+    let facts = Facts { st: &st, media: media.as_ref(), art, clock: &clock(&cfg), bt, shelf: if cfg.rack { crate::rack::count() } else { 0 }, timer: timer.map(|t| (control::left(t), t.0.saturating_duration_since(std::time::Instant::now()).as_secs_f32() / t.1.max(1) as f32)), time: (hover && song).then_some(now) };
     let bar_h = if island { 28.0 } else { H };
     let plain = vec2(if cfg.notch_size == "wide" { W } else { (status(&pa0, Rect::ZERO, 1.0, &cfg, &facts, c.text, false).max(desk.1 as f32 * 14.0 + 60.0) / 4.0).ceil().clamp(30.0, W * 1.25 / 4.0) * 4.0 }, bar_h);
     if let Some(h) = &hud {
@@ -431,9 +453,17 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
         }
         an.msg = Some(h.clone());
     }
-    let talk = hud.is_some() && !panel;
-    let want = match (&an.msg, talk) { (Some(m), true) => size_of(&pa0, m), _ => plain };
-    let lift = hover && !panel && !talk;
+    let racked = rack.is_some() && !panel;
+    let carry = racked && !demo && crate::rack::coming() || demo && std::env::var("LANEKIT_VIEW").is_ok_and(|v| v == "shelfdrop");
+    // it keeps its place for what is held over it while it closes
+    let size = crate::rack::room(carry);
+    if racked && !std::mem::replace(&mut an.racked, racked) && !demo {
+        crate::rack::look_again();
+    }
+    an.racked = racked;
+    let talk = hud.is_some() && !panel && !racked;
+    let want = if racked { size } else { match (&an.msg, talk) { (Some(m), true) => size_of(&pa0, m), _ => plain } };
+    let lift = hover && !panel && !talk && !racked;
     let (dot, vol) = match &an.msg { Some(Hud::Desktop(i, _)) => (*i as f32, an.vol.x), Some(Hud::Volume(v, m)) => (an.dot.x, if *m { 0.0 } else { *v as f32 / 100.0 }), _ => (desk.0 as f32, an.vol.x) };
     let quiet = an.w.x == 0.0 || demo;
     let mut moving = false;
@@ -441,6 +471,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
         (&mut an.w, (want.x + lift as u8 as f32 * 10.0) / 100.0, Feel::Normal),
         (&mut an.h, (want.y + lift as u8 as f32 * 2.0) / 100.0, Feel::Normal),
         (&mut an.hud, talk as u8 as f32, Feel::Normal),
+        (&mut an.rack, racked as u8 as f32, Feel::Normal),
         (&mut an.dot, dot, Feel::Normal),
         (&mut an.vol, vol, Feel::Quick),
         (&mut an.lift, lift as u8 as f32, Feel::Quick),
@@ -520,11 +551,14 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
     if !panel && o == 0.0 && !demo {
         crate::glass::forget();
     }
+    if !racked && an.rack.x == 0.0 && !demo {
+        crate::rack::forget();
+    }
     let mut hot = main.union(rest);
     let round = match cfg.corner_style.as_str() { "pill" => 16.0, "square" => 4.0, _ => 13.0 };
-    let radius = (round + 3.0 * an.hud.x * (bh > 40.0) as u8 as f32).min(bh / 2.0);
+    let radius = (round + 3.0 * an.hud.x * (bh > 40.0) as u8 as f32).min(bh / 2.0).max((round + 9.0 * an.rack.x).min(bh / 2.0));
     // the bar turns into the glass of the panel below it
-    let shell = if full { mix(c.shell, skin.base, o) } else { alpha(c.shell, 1.0 - o) };
+    let shell = if full { mix(c.shell, skin.base, o) } else { alpha(mix(c.shell, skin.base, an.rack.x.clamp(0.0, 1.0)), 1.0 - o) };
     // the bar can follow the theme, the wallpaper, or stay solid
     let fg = c.text;
     let mut acts: Acts = vec![];
@@ -543,7 +577,11 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
                     let uv = Rect::from_min_size(pos2(q, 0.0), vec2(r.width() / 1536.0, h));
                     pa.add(egui::epaint::RectShape::filled(r, corners, Color32::WHITE).with_texture(t.id(), uv));
                 }
-                pa.rect_filled(r, corners, alpha(c.shell, if cfg.notch_backdrop == "frosted" { 0.62 } else { 0.42 }));
+                pa.rect_filled(r, corners, {
+                    // a shelf is read, a bar is only glanced at
+                    let a = if cfg.notch_backdrop == "frosted" { 0.62 } else { 0.42 };
+                    alpha(shell, a + (0.9 - a) * an.rack.x.clamp(0.0, 1.0))
+                });
                 pa.rect_stroke(r, corners, Stroke::new(1.0_f32, alpha(c.text, 0.10)), egui::StrokeKind::Inside);
             } else {
                 let plain = |pa: &Painter| if island { pa.rect_filled(r, corners, shell); } else { capsule(pa, r, radius, shell) };
@@ -571,7 +609,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
                 let cut = 5.0 * ((1.0 - o) * 8.0).min(1.0);
                 let clip = pa.with_clip_rect(r.shrink(cut));
                 ui.set_clip_rect(scr);
-                let on = Panel { ctx, a: lerp(coming(o)..=going(o), away), o, fresh: o < 0.15, cfg: &cfg, st: &st, shelf: &shelf, skin: &skin, live: panel || demo, at: body.min, k, off };
+                let on = Panel { ctx, a: lerp(coming(o)..=going(o), away), o, fresh: o < 0.15, cfg: &cfg, st: &st, skin: &skin, live: panel || demo, at: body.min, k, off };
                 on.paint(ui, &clip, media.as_ref(), cover, picture.as_ref(), &mut acts);
             });
             pa.rect_stroke(r, round, Stroke::new(1.0 / ctx.pixels_per_point(), alpha(skin.edge, there)), egui::StrokeKind::Inside);
@@ -589,7 +627,10 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
         if full {
             pa.rect_filled(Rect::from_min_size(pos2(scr.left(), scr.top() - up), vec2(scr.width(), H)), 0.0, shell);
         }
-        if !full || an.hud.x > 0.0 {
+        if an.rack.x > 0.0 {
+            theme::shadow(&pa, main, radius as u8, (if c.dark { 120.0 } else { 60.0 } * an.rack.x.min(1.0)) as u8);
+        }
+        if !full || an.hud.x > 0.0 || an.rack.x > 0.0 {
             backdrop(main);
         }
         if let Some(g) = glass.filter(|_| !full) {
@@ -605,10 +646,13 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
         let faded = |a: f32| { let mut p = pa.with_clip_rect(if full { scr } else { main }); p.set_opacity(a.clamp(0.0, 1.0)); p };
         // a message pushes the content down and out: their middles stay this far apart, so
         // both can be seen half way without lying on each other
+        let sign;
         let push = match &an.msg { Some(m) if an.hud.x > 0.0 => (size_of(&pa, m).y - 4.0) / 2.0, _ => 0.0 };
         {
             let line = if full { line } else { line.translate(vec2(0.0, an.hud.x * push)) };
             // laid out at the width it is made for, so nothing slides about while the bar grows
+            // the shelf grows out of the bar: what the bar holds stays at the top
+            let line = if an.rack.x > 0.0 && !full { Rect::from_min_size(line.min, vec2(line.width(), plain.y)) } else { line };
             let sit = if full { line } else { Rect::from_center_size(line.center(), vec2(plain.x.min(line.width().max(plain.x * 0.94)), line.height())) };
             let y = sit.center().y - 0.5;
             let mut items: Vec<(&str, Rect)> = lay(&pa, sit, 1.0, &cfg, &facts).0.into_iter().map(|(i, x, w)| (i, Rect::from_min_size(pos2(x, y - 6.0), vec2(w, 12.0)))).collect();
@@ -620,8 +664,9 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
                 let x0 = line.center().x - desk.1 as f32 * w / 2.0;
                 items.push(("desktops", Rect::from_min_size(pos2(x0, line.bottom() - 4.0), vec2(desk.1 as f32 * w, 1.6))));
             }
+            sign = items.iter().find(|i| i.0 == "shelf").map(|i| i.1.expand2(vec2(6.0, 10.0)));
             for (id, q) in items {
-                let p = faded(under(an.hud.x));
+                let p = faded(under(an.hud.x.max(an.rack.x)));
                 match id {
                     "unseen" => { p.circle_filled(pos2(line.left() + 6.5, line.center().y), 2.6, theme::RED); }
                     "desktops" => for k in 0..desk.1 {
@@ -639,8 +684,16 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
             let q = Rect::from_center_size(pos2(main.center().x, main.top() + bh / 2.0), size);
             message(ctx, &faded(said), q.translate(vec2(0.0, (an.hud.x - 1.0) * push)), m, an.dot.x, an.vol.x, &st, media.as_ref(), art, lit);
         }
+        let seen = ((an.rack.x - 0.15) / 0.6).clamp(0.0, 1.0);
+        if seen > 0.0 {
+            let r = Rect::from_min_size(pos2(main.center().x - size.x / 2.0, main.top()), size);
+            crate::rack::View { ctx, pa: faded_in(&pa, main, seen), skin: &skin, r, live: racked && !demo, carry, px: &px }.paint(ui);
+        }
+        if racked && !demo && rack.is_some_and(|o| o.keys) {
+            crate::rack::escape(ctx);
+        }
         if lit {
-            let q = if full && an.hud.x < 0.5 { line.expand2(vec2(6.0, 0.0)) } else { main };
+            let q = if full && an.hud.x < 0.5 && an.rack.x < 0.5 { line.expand2(vec2(6.0, 0.0)) } else { main };
             let mut lie = crate::glow::Lie::of(crate::day::rim());
             // a level is shown by the same light: the sun goes to it and back
             let level = match &an.msg { Some(Hud::Volume(..)) => Some((an.vol.x, None)), Some(Hud::Charge(v, on)) => Some((*v as f32 / 100.0, Some(if *on { theme::GREEN } else { theme::ORANGE }))), _ => None };
@@ -656,17 +709,22 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
             lie.a *= 1.0 - o; // the panel hangs where the string is
             // only the solid surface moves with the string
             let still = Default::default();
-            crate::glow::below(&pa, q, if full && an.hud.x < 0.5 { 0.0 } else { radius }, lie, if cfg.notch_backdrop == "solid" { &an.cord } else { &still }, now);
+            crate::glow::below(&pa, q, if full && an.hud.x < 0.5 && an.rack.x < 0.5 { 0.0 } else { radius }, lie, if cfg.notch_backdrop == "solid" { &an.cord } else { &still }, now);
         }
         if low && o < 0.05 && !lit {
             pa.rect_filled(Rect::from_min_size(line.left_bottom() + vec2(12.0, -2.0), vec2(line.width() - 24.0, 2.0)), 1.0, theme::RED);
         }
-        if !demo && an.shown.x > 0.5 {
+        if !demo && an.shown.x > 0.5 && !racked {
             let res = ui.touch(line.union(if an.hud.x > 0.5 { main } else { line }), Id::new("notch"), Sense::click());
             if res.clicked() {
                 match an.msg.clone().filter(|_| talk) {
                     Some(Hud::Note(n)) if !n.target.is_empty() => control::open_note(n.id, n.target, &mut acts),
                     _ => acts.push(Box::new(|| crate::pulse::open_panel())),
+                }
+            }
+            if let Some(q) = sign.filter(|_| !talk) {
+                if ui.touch(q, Id::new("notch-shelf"), Sense::click()).clicked() {
+                    crate::rack::toggle(false);
                 }
             }
             if res.secondary_clicked() {
@@ -684,19 +742,6 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
                 }
             }
         }
-        // files dropped on the Notch wait on the shelf
-        let drops: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-        if cfg.file_shelf && !drops.is_empty() {
-            let mut s = shared::get();
-            for d in drops {
-                if !s.shelf.contains(&d) {
-                    s.shelf.push(d);
-                }
-            }
-            s.panel = true;
-            s.panel_at = std::time::Instant::now();
-            crate::hotkeys::watch_panel(true);
-        }
     });
     for a in acts {
         std::thread::spawn(a);
@@ -710,8 +755,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
         s.notch.live = px(hot);
         s.notch.hover
     };
-    let dropping = ctx.input(|i| !i.raw.hovered_files.is_empty());
-    let pass = !(hover || dropping || cfg.file_shelf && show && p::key_down(1)) || an.shown.x < 0.3;
+    let pass = !hover || an.shown.x < 0.3;
     let hwnd = fx::NOTCH.load(Ordering::Relaxed);
     if hwnd != 0 && an.pass != Some(pass) {
         an.pass = Some(pass);
@@ -735,6 +779,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
     drop(g);
     if fx::NOTCH.load(Ordering::Relaxed) == 0 {
         crate::adopt("LaneKit Notch", &fx::NOTCH, true, &cfg);
+        crate::ole::open_door(fx::NOTCH.load(Ordering::Relaxed));
         if let Some(a) = AN.lock().unwrap().as_mut() {
             a.pass = None;
         }

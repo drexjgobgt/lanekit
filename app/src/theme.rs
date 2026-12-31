@@ -331,6 +331,10 @@ pub mod ic {
     pub const SHUFFLE: &str = "\u{E8B1}";
     pub const MOVE: &str = "\u{E7C2}";
     pub const PIN: &str = "\u{E718}";
+    pub const PIN_ON: &str = "\u{E841}";
+    pub const BOX: &str = "\u{E7B8}";
+    pub const FILE: &str = "\u{E8A5}";
+    pub const DROP: &str = "\u{E896}";
     pub const CROP: &str = "\u{E7A8}";
     pub const TEXT: &str = "\u{E8D2}";
     pub const DROPPER: &str = "\u{EF3C}";

@@ -28,12 +28,14 @@ mod jot;
 mod motion;
 mod native;
 mod notch;
+mod ole;
 mod overlay;
 mod park;
 mod peek;
 mod pic;
 mod platform;
 mod pulse;
+mod rack;
 mod remove;
 mod settings;
 mod shared;
@@ -84,6 +86,7 @@ fn alive(ctx: &egui::Context) {
 }
 /// Pictures of the Notch and its panel for checks.
 const NOTCH_VIEWS: [&str; 5] = ["notch", "song", "note", "charge", "volume"];
+const SHELF_VIEWS: [&str; 5] = ["shelf", "shelfon", "shelfdrop", "shelfempty", "shelfmany"];
 const PANEL_VIEWS: [&str; 11] = ["panel", "sound", "timer", "running", "mode", "off", "clips", "stats", "calendar", "empty", "many"];
 pub static PAINTS: [std::sync::atomic::AtomicU32; 5] = [const { std::sync::atomic::AtomicU32::new(0) }; 5];
 fn gone(id: &str) {
@@ -216,7 +219,7 @@ impl eframe::App for Host {
                 _ => (screen.x - s.x) / 2.0,
             };
             notch_at = Some((at(m.l, m.t) + vec2(x, 0.0), s));
-            ctx.show_viewport_deferred(vid(NOTCH_ID), bare("LaneKit Notch").with_position(at(m.l, m.t) + vec2(x, 0.0)).with_inner_size(s).with_drag_and_drop(true), |ctx, _| {
+            ctx.show_viewport_deferred(vid(NOTCH_ID), bare("LaneKit Notch").with_position(at(m.l, m.t) + vec2(x, 0.0)).with_inner_size(s).with_drag_and_drop(false), |ctx, _| {
                 alive(ctx);
                 pace(ctx);
                 notch::paint(ctx, false);
@@ -322,7 +325,7 @@ impl Host {
                 demo_bg(ctx);
                 dock::paint(ctx, Some(std::env::var("LANEKIT_HOVER").ok().and_then(|v| v.parse().ok()).unwrap_or(3.0)));
             }
-            v if NOTCH_VIEWS.contains(&v) || PANEL_VIEWS.contains(&v) => {
+            v if NOTCH_VIEWS.contains(&v) || PANEL_VIEWS.contains(&v) || SHELF_VIEWS.contains(&v) => {
                 demo_bg(ctx);
                 notch::paint(ctx, true);
             }
@@ -489,8 +492,14 @@ fn demo(view: &str) {
     if let Ok(q) = std::env::var("LANEKIT_QUERY") {
         s.query = q;
     }
+    if SHELF_VIEWS.contains(&view) {
+        s.rack = Some(Default::default());
+    }
     drop(s);
     control::demo(view);
+    if SHELF_VIEWS.contains(&view) || view == "panel" || view == "notch" {
+        rack::demo(view);
+    }
     if view == "grid" || view == "search" {
         // real Windows tools, and made-up apps that show LaneKit's own letter tiles
         let app = |n: &str, t: String| icons::App { name: n.to_string(), target: t, kind: "App" };
@@ -574,7 +583,7 @@ fn main() -> eframe::Result<()> {
         let size = match view.as_str() {
             "" | "settings" => settings::SIZE,
             "dock" => vec2(1536.0, dock::window_size(&cfg, vec2(1536.0, 864.0)).y),
-            v if NOTCH_VIEWS.contains(&v) || PANEL_VIEWS.contains(&v) => std::env::var("LANEKIT_SIZE").ok().and_then(|s| { let (w, h) = s.split_once('x')?; Some(vec2(w.parse().ok()?, h.parse().ok()?)) }).unwrap_or(vec2(1200.0, 720.0)),
+            v if NOTCH_VIEWS.contains(&v) || PANEL_VIEWS.contains(&v) || SHELF_VIEWS.contains(&v) => std::env::var("LANEKIT_SIZE").ok().and_then(|s| { let (w, h) = s.split_once('x')?; Some(vec2(w.parse().ok()?, h.parse().ok()?)) }).unwrap_or(vec2(1200.0, 720.0)),
             _ => vec2(1536.0, 864.0),
         };
         ViewportBuilder::default().with_title("LaneKit check").with_inner_size(size).with_decorations(false).with_transparent(true).with_active(false).with_taskbar(false).with_window_level(WindowLevel::AlwaysOnBottom)

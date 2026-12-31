@@ -13,7 +13,7 @@ $c = @{ onboarded = $true; language = 'id'; color_mode = 'dark'; hide_taskbar = 
 $esc = 'escape'
 # name, the line that is read, how to get ready, start, way back
 $list = @(
-  @('dock', (960,880,2,200), '', 'dock', 'dock'), @('panel', (1000,0,2,700), '', 'control_center', 'control_center'), @('mission', (0,560,1920,2), 'A', 'mission', 'mission'),
+  @('dock', (960,880,2,200), '', 'dock', 'dock'), @('shelf', (900,0,2,240), '', 'shelf', 'shelf'), @('panel', (1000,0,2,700), '', 'control_center', 'control_center'), @('mission', (0,560,1920,2), 'A', 'mission', 'mission'),
   @('alttab', (500,475,920,2), 'A', '+A4;+09;-09', '-A4'), @('search', (960,120,2,760), '', 'search', $esc), @('apps', (0,540,1920,2), '', 'app_grid', $esc), @('clipboard', (960,120,2,840), '', 'clipboard', $esc), @('cheat', (200,540,1520,2), '', 'cheat_sheet', $esc),
   @('tray', (400,800,1300,2), '', 'tray', $esc), @('wallpick', (0,540,1920,2), '', 'wall_picker', $esc), @('snap', (0,540,1920,2), 'A', 'snap_left', 'snap_right'), @('genie', (1400,0,2,1080), 'A', 'minimize', 'FOCUS'), @('settings', (200,540,1520,2), '', 'settings', ''), @('close', (400,420,1000,2), 'C', 'close HWND', '')
 )

@@ -208,7 +208,6 @@ pub struct Panel<'a> {
     pub fresh: bool,
     pub cfg: &'a Config,
     pub st: &'a Stats,
-    pub shelf: &'a [std::path::PathBuf],
     pub skin: &'a Skin,
     /// it takes clicks
     pub live: bool,
@@ -505,12 +504,7 @@ impl Panel<'_> {
             shared::get().panel = false;
             acts.push(Box::new(|| { p::launch_with("ms-settings:notifications", ""); }));
         }
-        // ---- files that wait take a piece from the lower end of the list
-        let shelf = self.cfg.file_shelf && !self.shelf.is_empty();
-        if shelf {
-            self.files(ui, pa, self.q(312.0, 690.0, 727.0, 768.0));
-        }
-        let area = self.q(312.0, 185.0, 727.0, if shelf { 674.0 } else { 768.0 });
+        let area = self.q(312.0, 185.0, 727.0, 768.0);
         if !self.cfg.notifications || list.is_empty() || !ok {
             let (t, sub) = if !self.cfg.notifications {
                 (tr("Daftar notifikasi dimatikan", "The list is turned off"), tr("Nyalakan di Pengaturan, bagian Notch", "Turn it on in Settings, under Notch"))
@@ -624,30 +618,6 @@ impl Panel<'_> {
         if !away.is_empty() {
             shared::get().notes.retain(|x| !away.contains(&x.id));
             self.ctx.request_repaint();
-        }
-    }
-
-    /// Files dropped on the Notch.
-    fn files(&self, ui: &mut egui::Ui, pa: &Painter, q: Rect) {
-        let c = self.skin.c;
-        self.card(pa, q);
-        let w = self.u(88.0);
-        for (i, f) in self.shelf.iter().take(4).enumerate() {
-            let b = Rect::from_min_size(q.min + vec2(self.u(8.0) + i as f32 * w, self.u(6.0)), vec2(w - 4.0, q.height() - self.u(12.0)));
-            let res = self.press(ui, b, ("shelf", i), &format!("file{i}"));
-            pa.rect_filled(b, 10.0, alpha(self.skin.over, self.ease(res.id.with("over"), res.hovered())));
-            crate::overlay::win_icon(self.ctx, pa, Rect::from_center_size(b.center() - vec2(0.0, 8.0 * self.k), Vec2::splat(24.0 * self.k)), &f.to_string_lossy(), "F", 1.0);
-            theme::text(pa, b.center_bottom() - vec2(0.0, 8.0 * self.k), Align2::CENTER_CENTER, &f.file_name().unwrap_or_default().to_string_lossy(), self.reg(10.0), c.sub, b.width() - 4.0);
-            if res.clicked() {
-                p::launch_soon(f.to_string_lossy());
-            }
-            if res.secondary_clicked() {
-                shared::get().shelf.remove(i);
-                break;
-            }
-        }
-        if self.sign(ui, pa, pos2(q.right() - self.u(28.0), q.center().y), ic::DELETE, 13.0, "shelf-clear", tr("Kosongkan rak", "Empty the shelf"), [c.sub, c.text]) {
-            shared::get().shelf.clear();
         }
     }
 

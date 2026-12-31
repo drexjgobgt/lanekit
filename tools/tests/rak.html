@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>LKTEST page</title>
+<style>body{margin:0;height:100vh;font:26px sans-serif;background:#eef}div,a,img{position:absolute;left:40px}#t{top:40px}#l{top:120px}img{top:200px}</style>
+<div id="t">LKTEST words to carry</div><a id="l" href="https://example.com/lktest?a=1">LKTEST link text</a>
+<img id="i" alt="LKTEST picture" width="200" height="140">
+<script>
+// things to drag away, and a place that says in the title what was let go on it
+const hex=async b=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',b))].map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,16)
+const c=document.createElement('canvas');c.width=400;c.height=280;const g=c.getContext('2d');g.fillStyle='#c33';g.fillRect(0,0,400,280);g.fillStyle='#fd4';g.fillRect(60,60,120,120);i.src=c.toDataURL()
+let n=0
+addEventListener('mousedown',e=>{if(e.target==t&&!getSelection().toString()){getSelection().selectAllChildren(t)}});addEventListener('load',()=>getSelection().selectAllChildren(t))
+addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect='copy'})
+addEventListener('drop',async e=>{e.preventDefault();const d=e.dataTransfer,f=[...d.files],u=d.getData('text/uri-list'),s=d.getData('text/plain')
+ const h=await Promise.all(f.map(async f=>await hex(await f.arrayBuffer())))
+ document.title='LKTEST got '+(++n)+' '+(f.length?'files '+f.length+' '+h.sort().join(' '):u?'link '+u:'text '+s)})
+</script>
