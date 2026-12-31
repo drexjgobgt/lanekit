@@ -21,7 +21,8 @@ On the same page: **Notch backdrop**, **Corner style**.
 *Settings → Appearance & Wallpaper → Wallpaper*
 
 - Click a picture to apply it. There are 20 paintings and 14 scenes.
-- **Your own picture** (in the guide): choose any JPG, PNG or WebP. For a whole collection, put the files into the **Picture folder**. They show up on the page by themselves.
+- **Your own picture** (in the guide): choose any JPG, PNG, WebP or video. For a whole collection, put the files into the **Picture folder**. They show up on the page by themselves.
+- **Live wallpaper** (at the top of the page): choose rain, snow, petals, leaves, fireflies or stars, or **Choose a video** of your own. Amount, speed, wind and dim change while you drag. *None* and **Stop** bring the still picture back.
 - **Transition**: *Grow*, *Fade*, *Slices* or *Random*.
 - **Change by itself**: *Off*, *15 min*, *1 hour* or *Per desktop*.
 

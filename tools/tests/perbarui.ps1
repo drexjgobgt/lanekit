@@ -14,7 +14,7 @@ function Until($sb, $ms) { $t = [Diagnostics.Stopwatch]::StartNew(); while ($t.E
 function State { $f = "$Out\state.json"; Remove-Item $f -ErrorAction SilentlyContinue; & "$dir\lanekit.exe" --cmd "state $f" | Out-Null; for ($i = 0; $i -lt 40; $i++) { if (Test-Path $f) { try { $j = Get-Content $f -Raw | ConvertFrom-Json; if ($j) { return $j } } catch {} }; Start-Sleep -Milliseconds 25 } }
 $dir = [IO.Path]::GetFullPath($dir)
 # the shell and its guardian; the helpers that ask for icons come and go
-function Up { @(Get-CimInstance Win32_Process -Filter "Name='lanekit.exe'" | ? { $_.ExecutablePath -eq "$dir\lanekit.exe" -and $_.CommandLine -notmatch '--(ask|icons|gpu)' }).Count }
+function Up { @(Get-CimInstance Win32_Process -Filter "Name='lanekit.exe'" | ? { $_.ExecutablePath -eq "$dir\lanekit.exe" -and $_.CommandLine -notmatch '--(ask|icons|gpu|live|still)' }).Count }
 Add-Type -Name B -Namespace T -MemberDefinition '[DllImport("user32",CharSet=CharSet.Unicode)]public static extern IntPtr FindWindow(string a,string b);[DllImport("user32")]public static extern bool IsWindowVisible(IntPtr h);' -ErrorAction SilentlyContinue
 function Bar { [T.B]::IsWindowVisible([T.B]::FindWindow('Shell_TrayWnd', $null)) }
 # the same setup under another id, name and folder
@@ -22,7 +22,7 @@ New-Item -ItemType Directory -Force "$Out\home\LaneKit", "$Out\srv" | Out-Null
 $iss = (Get-Content "$root\tools\setup.iss" -Raw).Replace('{{6E0D1B5C-3B0A-4C57-9E43-1F4B7A2C8D90}', "{{$id}").Replace('{autopf}\LaneKit', '{autopf}\LaneKitTest').Replace('{autoprograms}\LaneKit', '{autoprograms}\LaneKitTest').Replace('{autodesktop}\LaneKit', '{autodesktop}\LaneKitTest').Replace('ValueName: "LaneKit"', 'ValueName: "LaneKitTest"').Replace("'LaneKit', V", "'LaneKitTest', V").Replace("'{#Run}', 'LaneKit')", "'{#Run}', 'LaneKitTest')").Replace('{userappdata}\LaneKit', '{userappdata}\LaneKitTest').Replace('AppName=LaneKit', 'AppName=LaneKitTest').Replace('lzma2/ultra64', 'lzma2/fast')
 $iss | Out-File "$root\tools\setup-test.iss" -Encoding utf8
 function Build($exe, $v, $to) { $s = "$Out\stage$v"; New-Item -ItemType Directory -Force $s | Out-Null; Copy-Item $exe "$s\lanekit.exe"; & $Iscc /Q "/DVersion=$v" "/DStage=$s" "/DOut=$Out\srv" "/F$to" "$root\tools\setup-test.iss" | Out-Null; if ($LASTEXITCODE) { throw "ISCC $LASTEXITCODE" } }
-$vo = '1.0.0'; $vn = '1.0.1'
+$vo, $vn = $Old, $New | % { (Get-Item $_).VersionInfo.ProductVersion }
 try { Build $Old $vo 'old'; Build $New $vn 'LaneKit-Setup'; 'rebuilt' | Out-File "$Out\stage$vn\rebuilt.txt"; Build $New $vn 'again' } finally { Remove-Item "$root\tools\setup-test.iss" }
 Copy-Item "$env:WINDIR\System32\where.exe" "$Out\srv\fails.exe" # runs, does nothing, ends with an error
 'good' | Out-File "$Out\srv\mode" -Encoding ascii
@@ -30,13 +30,13 @@ $js = @'
 const h=require('http'),fs=require('fs'),c=require('crypto'),d=process.argv[2]+'/',log=[];
 h.createServer((q,r)=>{const m=fs.readFileSync(d+'mode','utf8').trim();fs.appendFileSync(d+'asked',q.url+' | '+q.headers['user-agent']+' | '+Object.keys(q.headers).sort()+'\n');
 if(q.url=='/latest'){if(m=='busy'){r.statusCode=403;return r.end('{}')}const f=m=='fails'?'fails.exe':m=='again'?'again.exe':'LaneKit-Setup.exe',b=fs.readFileSync(d+f);let s=c.createHash('sha256').update(b).digest('hex');if(m=='bad')s='0'.repeat(64);
-return r.end(JSON.stringify({tag_name:'v1.0.1',draft:false,prerelease:false,assets:[{name:'LaneKit-Setup.exe',browser_download_url:'http://127.0.0.1:18432/'+f,size:b.length,digest:'sha256:'+s}]}))}
+return r.end(JSON.stringify({tag_name:process.argv[3],draft:false,prerelease:false,assets:[{name:'LaneKit-Setup.exe',browser_download_url:'http://127.0.0.1:18432/'+f,size:b.length,digest:'sha256:'+s}]}))}
 r.end(fs.readFileSync(d+q.url.replace(/[^\w.-]/g,'')))}).listen(18432,'127.0.0.1');
 '@
 $js | Out-File "$Out\srv.js" -Encoding ascii
-$srv = Start-Process node -ArgumentList "`"$Out\srv.js`"", "`"$Out\srv`"" -PassThru -WindowStyle Hidden
+$srv = Start-Process node -ArgumentList "`"$Out\srv.js`"", "`"$Out\srv`"", "v$vn" -PassThru -WindowStyle Hidden
 $env:LANEKIT_HOME = "$Out\home"; $env:LANEKIT_UPDATE_URL = 'http://127.0.0.1:18432/latest'
-'{"onboarded":true,"language":"en","hide_taskbar":true,"touchpad_enabled":false,"auto_takeover_windows_gestures":false,"notifications":false,"notch_visibility":"always_show"}' | Out-File "$Out\home\LaneKit\config.json" -Encoding ascii
+'{"onboarded":true,"language":"en","hide_taskbar":true,"touchpad_enabled":false,"auto_takeover_windows_gestures":false,"notifications":false,"notch_visibility":"always_show","live_effect":"petals"}' | Out-File "$Out\home\LaneKit\config.json" -Encoding ascii
 function Mode($m) { $m | Out-File "$Out\srv\mode" -Encoding ascii }
 function Press { & "$dir\lanekit.exe" --cmd update | Out-Null }
 try {

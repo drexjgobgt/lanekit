@@ -42,10 +42,23 @@
     <td width="33%" valign="top"><img src="docs/icons/wallpaper.svg" width="44" alt=""><br><b>4K wallpapers</b><br><sub>20 hand-painted pictures, 14 scenes painted by code, and your own folder.</sub></td>
     <td width="33%" valign="top"><img src="docs/icons/motion.svg" width="44" alt=""><br><b>Motion</b><br><sub>Three springs behind every animation. Turn any of them round halfway, or switch them all off.</sub></td>
   </tr>
+  <tr>
+    <td width="33%" valign="top"><img src="docs/icons/live.svg" width="44" alt=""><br><b>Live wallpaper</b><br><sub>A video of your own, or rain, snow, petals, leaves, fireflies and stars over any wallpaper.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/shelf.svg" width="44" alt=""><br><b>Shelf</b><br><sub>Drag files, words, links or pictures to the top edge. They wait there until you drag them out.</sub></td>
+    <td width="33%" valign="top"><img src="docs/icons/pin.svg" width="44" alt=""><br><b>Pinned windows</b><br><sub>Keep a window in front and see through it, with <kbd>Alt</kbd> + <kbd>T</kbd> and a slider on its tab.</sub></td>
+  </tr>
 </table>
 
 > [!TIP]
 > LaneKit speaks **English** and **Indonesian**. Switch in Settings, no restart needed.
+
+### New in 1.0.2
+
+- **Live wallpaper**: play a video of your own behind the desktop icons, or let rain, snow, petals, leaves, fireflies or stars fall over any wallpaper. You set how much, how fast, the wind and how dark. It stands still while windows cover the desktop, while the screen is off, and on battery if you like.
+- **Shelf**: drag something to the top edge and the Notch opens to hold it. Drag it out into another app when you need it. Pin what should stay.
+- **Pinned windows**: <kbd>Alt</kbd> + <kbd>T</kbd> keeps a window in front and puts a small tab on it with a slider for its opacity. Quit LaneKit and the window is as it was before.
+- **Speaker and microphone keys**: <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>O</kbd> goes to the next speaker, <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd> mutes every microphone, and the Notch shows it.
+- **A Dock that hides only for a reason**: windows you cannot see or click no longer push it away.
 
 ### New in 1.0.1
 
@@ -156,6 +169,21 @@ Ten anime-style paintings come with LaneKit. You can also use any picture on you
 
 Settings → Appearance & Wallpaper → Pictures in Search & Notch. One switch turns them off.
 
+### Live wallpaper
+
+<img src="docs/images/live.gif" width="760" alt="Petals, rain, snow and fireflies over four wallpapers">
+
+Settings → Appearance & Wallpaper → Wallpaper shows every change at once in a small copy of your desktop. Videos can be MP4, MOV, WebM or WMV. Put them in your wallpaper folder and they join the collection.
+
+### Shelf and pinned windows
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/shelf.png" alt="The shelf under the Notch with a file, a picture, words, a link and a folder"><br><b>Shelf</b><br><sub>Drag to the top edge, or press <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd></sub></td>
+    <td width="50%"><img src="docs/images/pin.png" alt="A pinned window with its tab and the slider for its opacity"><br><b>Pinned windows</b><br><sub><kbd>Alt</kbd> + <kbd>T</kbd> pins, <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Y</kbd> changes the opacity</sub></td>
+  </tr>
+</table>
+
 ### 4K wallpapers
 
 <img src="docs/images/wallpapers.jpg" alt="The 20 paintings that come with LaneKit">
@@ -219,6 +247,9 @@ If you used the 0.8.0 zip, turn off **Start at sign-in**, quit with the power bu
 | <kbd>Win</kbd> + arrows | Snap a window |
 | <kbd>Alt</kbd> + <kbd>1</kbd>…<kbd>9</kbd> | Go to a desktop |
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd>…<kbd>9</kbd> | Send a window to a desktop |
+| <kbd>Alt</kbd> + <kbd>T</kbd> / <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Y</kbd> | Keep a window in front / change its opacity |
+| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd> | Shelf |
+| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>O</kbd> / <kbd>M</kbd> | Next speaker / mute every microphone |
 | <kbd>Shift</kbd> + <kbd>Win</kbd> + <kbd>W</kbd> | Pick a wallpaper |
 | <kbd>Win</kbd> + <kbd>/</kbd> | Show all shortcuts |
 
@@ -236,6 +267,9 @@ Measured from outside the app on an Intel i5-1235U laptop with a 60 Hz screen, o
 | Desktop slide, time between frames | 16.7 ms median, 20.3 ms worst |
 | Processor use at rest | 0.3 to 1 % of one core |
 | Private memory at rest | 50 MB |
+| Live wallpaper with an effect, 60 pictures a second | 7 to 14 % of one core, 70 MB more |
+| Live wallpaper with a Full HD video | about 12 % of one core, 200 MB more |
+| Live wallpaper behind windows | 0 % |
 | Private memory after every panel was opened and closed | 80 to 100 MB |
 | Size of the program | 12 MB, plus 25 MB of pictures |
 
@@ -306,9 +340,11 @@ Yes. Set **Animations** to *Off* and nothing moves.
 - Files dragged over the Dock were tried between Explorer, Chrome, VS Code and Discord. Windows that run as administrator do not accept them.
 - The volume on the song card is the one Windows keeps for each app. A slider inside the player is separate, and the two multiply. The card has no slider while Windows knows no sound of that player.
 - Emoji are drawn in one colour.
+- The live wallpaper covers the main screen only. An MP4 stops for about a tenth of a second when it starts over. Which videos play depends on Windows: HEVC needs its extension from the Store.
+- Windows that run as administrator cannot be pinned.
 - Notification counts come from Windows' own list. An app that sends no Windows notifications has no count.
 - Choosing a speaker uses a Windows interface that Microsoft has not documented. A Windows update could break it.
-- Not tested yet: several monitors, touchpad gestures with real fingers, 120 Hz screens, switching speakers on a PC with more than one.
+- Not tested yet: several monitors, touchpad gestures with real fingers, 120 Hz screens, the live wallpaper on a graphics card other than Intel.
 
 ## How it is built
 
@@ -322,6 +358,8 @@ Yes. Set **Animations** to *Off* and nothing moves.
 | `dock.rs`, `notch.rs`, `control.rs` | Dock, Notch, Control Center |
 | `peek.rs`, `drops.rs`, `badge.rs` | Live windows over an icon, files dropped on it, its number |
 | `day.rs`, `glow.rs` | Where the sun stands, and its light on the Dock and the Notch |
+| `live.rs`, `living.rs` | What falls in a live wallpaper, and the process that paints it behind the icons |
+| `rack.rs`, `pin.rs` | The shelf in the Notch, and pinned windows |
 | `glass.rs`, `meter.rs` | The frosted glass, and the readings in the system monitor |
 | `sound.rs` | Speakers, microphone and volume per app |
 | `motion.rs`, `fx.rs` | The three springs behind every animation, and the full-screen effects |

@@ -15,6 +15,11 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 fn main() {
     println!("cargo:rerun-if-changed=assets/lanekit.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // only the living wallpaper needs these: not in memory without it, and Windows N has no mf*.dll
+        for dll in ["mfplat", "mfreadwrite", "d3d11", "d2d1"] {
+            println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}.dll");
+        }
+        println!("cargo:rustc-link-arg-bins=delayimp.lib");
         let mut r = winresource::WindowsResource::new();
         r.set_icon("assets/lanekit.ico").set("ProductName", "LaneKit").set("FileDescription", "LaneKit").set("LegalCopyright", "MIT License").set_manifest(MANIFEST);
         if let Err(e) = r.compile() {

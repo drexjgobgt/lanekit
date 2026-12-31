@@ -1,7 +1,7 @@
 # The living wallpaper: behind the icons, videos too, still when nobody sees it, and gone without a
 # trace. Needs a clear desktop (windows are minimised and brought back) and no mouse.
 # -Film: a folder with one .mp4 and one .webm. The wallpaper of this PC is put back at the end.
-param([string]$Exe, [string]$Out, [string]$Film = 'D:\Projek\lk-gauntlet\out\live\film')
+param([string]$Exe, [string]$Out, [string]$Film)
 if (Get-Process snapylane, lanekit -ErrorAction SilentlyContinue) { 'STOP another LaneKit or SnapyLane is running'; return }
 New-Item -ItemType Directory -Force $Out | Out-Null; $Out = (Resolve-Path $Out).Path
 . "$PSScriptRoot\..\win.ps1"; . "$PSScriptRoot\common.ps1"; Add-Type -AssemblyName System.Drawing

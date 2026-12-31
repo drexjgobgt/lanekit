@@ -319,6 +319,12 @@ impl Gpu {
     }
 }
 
+/// Windows N plays no videos until its media pack is there; calling into a missing DLL would end us.
+fn plays() -> Result<()> {
+    use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
+    let all = ["mfplat.dll", "mfreadwrite.dll"].iter().all(|d| unsafe { !LoadLibraryW(p::wide(d).as_ptr()).is_null() });
+    if all { Ok(()) } else { Err(windows::core::Error::from_win32()) }
+}
 #[implement(IMFMediaEngineNotify)]
 struct Notes;
 static BROKEN: AtomicBool = AtomicBool::new(false);
@@ -343,6 +349,7 @@ struct Video {
 }
 impl Video {
     unsafe fn new(g: &Gpu, path: &str, mute: bool) -> Result<Self> {
+        plays()?;
         unsafe {
             MFStartup(MF_VERSION, MFSTARTUP_FULL)?;
             let (mut token, mut shared) = (0, None);
@@ -596,6 +603,7 @@ fn paint() -> Result<()> {
 
 /// Body of `lanekit --still <video> <file>`: one picture from a little after the beginning.
 pub fn still(video: &str, into: &str) -> Result<()> {
+    plays()?;
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         MFStartup(MF_VERSION, MFSTARTUP_LITE)?;

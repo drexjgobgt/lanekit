@@ -70,7 +70,13 @@ begin
     Sleep(100);
   end;
   Result := not CheckForMutexes('LaneKitShell');
-  if Result then Sleep(400); // its guardian leaves a moment later
+  if not Result then exit;
+  // a living wallpaper goes over into the still one first; it is the same file
+  for I := 1 to 40 do begin
+    if FindWindowByClassName('LaneKitLive') = 0 then break;
+    Sleep(100);
+  end;
+  Sleep(400); // the guardian leaves a moment later
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
