@@ -53,6 +53,7 @@ const STEPS: [(&str, &str, &str, &str, usize); 6] = [
 ];
 const TOPICS: &[(usize, &str, &str)] = &[
     (0, "Mode warna", "Colour mode"), (0, "Pilihan tema", "Theme choice"), (0, "Warna aksen", "Accent colour"), (0, "Gaya latar Notch", "Notch backdrop"), (0, "Gaya sudut UI", "Corner style"), (0, "Kecepatan animasi", "Animation speed"),
+    (1, "Wallpaper hidup", "Live wallpaper"), (1, "Video jadi wallpaper", "Video as wallpaper"), (1, "Efek hujan salju sakura daun kunang-kunang bintang", "Rain snow petals leaves fireflies stars"),
     (1, "Folder wallpaper", "Wallpaper folder"), (1, "Transisi wallpaper", "Wallpaper transition"), (1, "Ganti wallpaper otomatis", "Automatic wallpaper"),
     (2, "Aktifkan Notch", "Turn on the Notch"), (2, "Posisi Notch", "Notch position"), (2, "Jam CPU RAM baterai di Notch", "Clock CPU RAM battery in the Notch"), (2, "Rak sementara di Notch", "Shelf in the Notch"),
     (3, "Posisi Dock", "Dock position"), (3, "Cara munculkan Dock", "How the Dock appears"), (3, "Ukuran ikon Dock", "Dock icon size"), (3, "Pembesaran ikon", "Icon magnification"), (3, "Aplikasi di Dock", "Apps in the Dock"), (3, "Sembunyikan taskbar Windows", "Hide the Windows taskbar"), (3, "Panah aplikasi latar", "Arrow for background apps"),
@@ -222,7 +223,7 @@ fn header(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Conf
 fn reset_page(page: usize, cfg: &mut Config) {
     let keys: &[&str] = match page {
         0 => &["theme", "color_mode", "accent_source", "custom_accent_hex", "corner_style", "motion_speed", "animations", "notch_backdrop", "search_pic", "notch_pic"],
-        1 => &["wallpaper_transition", "wallpaper_picker", "wallpaper_auto_rotate", "wallpaper_daylight", "sun_city", "daylight_shell"],
+        1 => &["wallpaper_transition", "wallpaper_picker", "wallpaper_auto_rotate", "wallpaper_daylight", "sun_city", "daylight_shell", "live_effect", "live_amount", "live_speed", "live_wind", "live_left", "live_dim", "live_fps", "live_rate", "live_volume", "live_battery"],
         2 => &["notch_enabled", "notch_visibility", "notch_position", "notch_layout", "low_battery_always_show", "low_battery_threshold", "show_battery", "show_network", "show_clock", "show_cpu", "show_ram", "show_music", "notch_size", "notch_shape", "notch_left", "notch_right", "clock_style", "clock_date", "notch_scroll", "live_song", "live_charge", "quick_buttons", "hover_expand", "rack", "notifications", "notif_quiet"],
         3 => &["dock_enabled", "hide_taskbar", "dock_position", "reveal_mode", "smart_dodge_dwell_ms", "hide_delay_ms", "win_summon_timeout_secs", "smart_dodge_idle_hide", "generic_icons", "icon_style", "icon_size", "magnification", "magnified_size", "show_indicators", "show_trash", "show_running", "dock_previews", "dock_badges", "pinned"],
         4 => &["initial_count", "remember_focus", "wrap_around", "show_badge", "transition", "overview_style", "dock_all_desktops", "dock_bring", "app_animation", "shortcut_instant_switch", "mission_all_desktops"],
@@ -599,6 +600,9 @@ fn pictures(ctx: &egui::Context, ui: &mut Ui, cfg: &Config, most: usize) {
             Some(t) => theme::image(ui.painter(), q, t.id(), 10.0, Color32::WHITE, theme::cover_uv(t.size_vec2(), q)),
             None => { ui.painter().rect_filled(q, 10.0, c.raised); }
         }
+        if it.moves() {
+            wallpaper::play_sign(ui.painter(), q, 1.0);
+        }
         let on = cfg.current_wallpaper == it.key();
         if on || res.hovered() {
             ui.painter().rect_stroke(q.expand(3.0), CornerRadius::same(13), Stroke::new(1.8_f32, if on { c.accent } else { c.off }), StrokeKind::Inside);
@@ -710,9 +714,9 @@ fn guide_page(ctx: &egui::Context, ui: &mut Ui, st: &mut St, cfg: &mut Config) {
         1 => card(ui, |ui| {
             w::line(ui);
             pictures(ctx, ui, cfg, 8);
-            row(ui, (GREEN, ic::FOLDER), tr("Gambar Sendiri", "Your own picture"), tr("JPG, PNG, atau WebP dari PC ini", "A JPG, PNG or WebP from this PC"), "", |ui| {
+            row(ui, (GREEN, ic::FOLDER), tr("Gambar Sendiri", "Your own picture"), tr("JPG, PNG, WebP, atau video dari PC ini", "A JPG, PNG, WebP or a video from this PC"), "", |ui| {
                 if button(ui, "", tr("Pilih file", "Choose a file"), 110.0).clicked() {
-                    std::thread::spawn(own_picture);
+                    std::thread::spawn(|| own_picture(false));
                 }
             });
             transition_row(ui, cfg);
@@ -808,22 +812,14 @@ fn guide_foot(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &Conf
     }
 }
 
-/// Any picture on this PC as the wallpaper. The file stays where it is.
-fn own_picture() {
-    let Some(f) = sys::choose_file(p::own_window("LaneKit Settings"), tr("Pilih gambar", "Choose a picture")) else { return };
-    let path = std::path::Path::new(&f);
-    let first = Config::dir().join("original-wallpaper.txt"); // what Settings can bring back
-    if !first.exists() {
-        let _ = std::fs::write(first, p::desktop_wallpaper());
+const PICTURES: &str = "*.png;*.jpg;*.jpeg;*.webp";
+const VIDEOS: &str = "*.mp4;*.m4v;*.mov;*.webm;*.wmv";
+/// Any picture or video on this PC as the wallpaper.
+fn own_picture(video: bool) {
+    let (title, kinds) = if video { (tr("Pilih video", "Choose a video"), VIDEOS.to_string()) } else { (tr("Pilih gambar atau video", "Choose a picture or a video"), format!("{PICTURES};{VIDEOS}")) };
+    if let Some(f) = sys::choose_file(p::own_window("LaneKit Settings"), title, &kinds) {
+        wallpaper::own(f.into());
     }
-    let good = path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "webp"].contains(&e.to_ascii_lowercase().as_str()));
-    if !good || !p::set_desktop_wallpaper(&f) {
-        return wm::push_ui(wm::UiEvent::Badge(tr("File ini tidak bisa jadi wallpaper", "This file cannot be a wallpaper").into()));
-    }
-    wallpaper::forget();
-    let mut c = shared::get().cfg.clone();
-    c.current_wallpaper = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    shared::apply(&c);
 }
 
 // ------------------------------------------------------------------- pages
@@ -1005,7 +1001,7 @@ fn picture_list(ctx: &egui::Context, ui: &mut Ui, p: &mut crate::pic::Pic, searc
     theme::text(ui.painter(), pos2(q.center().x, q.bottom() + 11.0), Align2::CENTER_CENTER, tr("Pilih gambar", "Choose"), reg(10.0), c.sub, cw + 6.0);
     if res.on_hover_text(tr("Gambar apa saja di PC ini: PNG, JPG, atau WebP. Gambar di folder wallpaper kamu juga muncul di sini", "Any picture on this PC: PNG, JPG or WebP. The pictures in your wallpaper folder show up here too")).clicked() {
         std::thread::spawn(move || {
-            let Some(f) = sys::choose_file(p::own_window("LaneKit Settings"), tr("Pilih gambar", "Choose a picture")) else { return };
+            let Some(f) = sys::choose_file(p::own_window("LaneKit Settings"), tr("Pilih gambar", "Choose a picture"), PICTURES) else { return };
             crate::pic::again();
             let mut cfg = shared::get().cfg.clone();
             let p = if search { &mut cfg.search_pic } else { &mut cfg.notch_pic };
@@ -1069,10 +1065,116 @@ fn theme_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
     picture_card(ctx, ui, cfg);
 }
 
+/// A round rectangle from one colour to another below it.
+fn sky(pa: &Painter, r: Rect, radius: f32, top: Color32, low: Color32) {
+    let mut path = vec![];
+    egui::epaint::tessellator::path::rounded_rectangle(&mut path, r, egui::epaint::CornerRadiusF32::same(radius));
+    let mut m = egui::Mesh::default();
+    for q in &path {
+        m.colored_vertex(*q, mix(top, low, (q.y - r.top()) / r.height()));
+    }
+    for i in 1..path.len() as u32 - 1 {
+        m.add_triangle(0, i, i + 1);
+    }
+    pa.add(m);
+}
+/// The wallpaper in small with everything that moves over it, and how it moves.
+fn live_card(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
+    use crate::live;
+    let c = pal();
+    heading(ui, tr("Wallpaper hidup", "Live wallpaper"));
+    let back = |pa: &Painter, r: Rect, radius: f32| match wallpaper::current(ctx) {
+        Some(t) => theme::image(pa, r, t.id(), radius, Color32::WHITE, theme::cover_uv(t.size_vec2(), r)),
+        None => { pa.rect_filled(r, radius, c.raised); }
+    };
+    card(ui, |ui| {
+        let o = live::Order::of(cfg, String::new());
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 252.0), Sense::hover());
+        let r = r.shrink2(vec2(0.0, 6.0));
+        back(ui.painter(), r, 10.0);
+        if o.dim > 0 {
+            ui.painter().rect_filled(r, 10.0, Color32::from_black_alpha((o.dim as f32 * 2.55) as u8));
+        }
+        live::preview(ctx, ui.painter(), r, &o, r.height() / 864.0 * 1.5, true);
+        // a chip tells what it is; the corners belong to the card again
+        let name = live::EFFECTS.iter().find(|e| e.0 == cfg.live_effect).map_or("", |e| tr(e.1, e.2));
+        let video = !cfg.live_video.is_empty();
+        let tag = match (video, o.moves()) { (true, true) => format!("Video  ·  {name}"), (true, false) => "Video".into(), (false, true) => name.into(), _ => tr("Diam", "Still").into() };
+        let g = ui.painter().layout_no_wrap(tag, semi(11.0), Color32::WHITE);
+        let q = Rect::from_min_size(r.left_bottom() + vec2(10.0, -34.0), g.size() + vec2(20.0, 10.0));
+        ui.painter().rect_filled(q, q.height() / 2.0, Color32::from_black_alpha(140));
+        ui.painter().galley(q.center() - g.size() / 2.0, g, Color32::WHITE);
+
+        // each effect at work, over your own wallpaper
+        let n = live::EFFECTS.len() as f32;
+        let gap = 9.0;
+        let cw = (ui.available_width() - gap * (n - 1.0)) / n;
+        let ch = (cw * 0.66).round();
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), ch + 34.0), Sense::hover());
+        for (i, (key, id, en)) in live::EFFECTS.iter().enumerate() {
+            let q = Rect::from_min_size(r.min + vec2(i as f32 * (cw + gap), 6.0), vec2(cw, ch));
+            let res = ui.touch(q.expand2(vec2(0.0, 3.0)), Id::new(("live", key)), Sense::click());
+            let on = cfg.live_effect == *key;
+            if i == 0 {
+                ui.painter().rect_filled(q, 8.0, c.raised);
+                theme::icon(ui.painter(), q.center(), ic::CLOSE, 11.0, c.sub);
+            } else {
+                // a sky it belongs under
+                let (top, low, many) = [(0x3A4A60, 0x71859A, 420), (0x24375E, 0x7E9CC4, 300), (0x7C6BA6, 0xF1B9C8, 950), (0x5A3F3A, 0xC98F5A, 1100), (0x0B2027, 0x2B5444, 1000), (0x090E26, 0x35407A, 330)][i - 1];
+                sky(ui.painter(), q, 8.0, theme::hex(top), theme::hex(low));
+                let small = live::Order { effect: key.to_string(), amount: many, speed: 60, wind: 20, ..Default::default() };
+                live::preview(ctx, ui.painter(), q, &small, 0.42, on || res.hovered());
+            }
+            if on || res.hovered() || res.has_focus() {
+                ui.painter().rect_stroke(q.expand(3.0), CornerRadius::same(11), Stroke::new(1.8_f32, if on { c.accent } else { c.off }), StrokeKind::Inside);
+            }
+            theme::text(ui.painter(), pos2(q.center().x, q.bottom() + 14.0), Align2::CENTER_CENTER, tr(id, en), if on { semi(11.0) } else { reg(11.0) }, if on { c.text } else { c.sub }, cw + gap);
+            if res.clicked() {
+                cfg.live_effect = key.to_string();
+            }
+        }
+        if o.moves() {
+            w::slider(ui, (PURPLE, ic::GRID), tr("Jumlah", "Amount"), "", &mut cfg.live_amount, 5, 100, 5, "%");
+            w::slider(ui, (ORANGE, ic::SPEED), tr("Kecepatan", "Speed"), "", &mut cfg.live_speed, 20, 200, 10, "%");
+            w::slider(ui, (BLUE, ic::SHUFFLE), tr("Angin", "Wind"), "", &mut cfg.live_wind, 0, 100, 5, "%");
+            if cfg.live_wind > 0 {
+                row(ui, (BLUE, if cfg.live_left { ic::ARROW_LEFT } else { ic::ARROW_RIGHT }), tr("Arah Angin", "Wind direction"), "", "", |ui| {
+                    let mut to = if cfg.live_left { "left" } else { "right" }.to_string();
+                    segmented(ui, &mut to, &[("left", tr("Kiri", "Left")), ("right", tr("Kanan", "Right"))]);
+                    cfg.live_left = to == "left";
+                });
+            }
+        }
+        let file = std::path::Path::new(&cfg.live_video).file_name().map(|f| f.to_string_lossy().into_owned());
+        row(ui, (PINK, ic::VIDEO), tr("Video Sendiri", "Your own video"), file.as_deref().unwrap_or("MP4, MOV, WebM, WMV"), tr("Video diputar berulang di belakang ikon desktop. Video juga boleh ditaruh di folder wallpaper, nanti muncul di koleksi.", "The video plays in a loop behind the desktop icons. Videos in the wallpaper folder show up in the collection too."), |ui| {
+            if button(ui, "", tr("Pilih video", "Choose a video"), 110.0).clicked() {
+                std::thread::spawn(|| own_picture(true));
+            }
+            if video && button(ui, "", tr("Hentikan", "Stop"), 84.0).clicked() {
+                cfg.live_video.clear();
+            }
+        });
+        if video {
+            w::slider(ui, (ORANGE, ic::SPEED), tr("Kecepatan Video", "Video speed"), "", &mut cfg.live_rate, 25, 200, 5, "%");
+            w::slider(ui, (PURPLE, ic::VOLUME), tr("Suara Video", "Video sound"), "", &mut cfg.live_volume, 0, 100, 5, "%");
+        }
+        if o.some() {
+            w::slider(ui, (INDIGO, ic::MOON), tr("Redupkan", "Dim"), tr("Wallpaper dibuat lebih gelap supaya ikon dan tulisan di desktop gampang dibaca.", "Makes the wallpaper darker, so icons and names on the desktop are easy to read."), &mut cfg.live_dim, 0, 80, 5, "%");
+            row(ui, (GREEN, ic::PLAY), tr("Kehalusan Gerak", "Smoothness"), "", tr("60 gambar per detik paling halus. 30 lebih hemat daya.", "60 pictures a second are the smoothest. 30 use less power."), |ui| {
+                let mut f = cfg.live_fps.to_string();
+                segmented(ui, &mut f, &[("30", "30 fps"), ("60", "60 fps")]);
+                cfg.live_fps = f.parse().unwrap_or(60);
+            });
+            row(ui, (GREEN, ic::BATTERY), tr("Diam Saat Pakai Baterai", "Stand still on battery"), tr("Selalu berhenti saat desktop tertutup jendela atau layar mati", "It always stops while windows cover the desktop or the screen is off"), "", |ui| { toggle(ui, &mut cfg.live_battery); });
+        }
+    });
+}
+
 fn wall_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
+    live_card(ctx, ui, cfg);
     heading(ui, tr("Koleksi wallpaper", "Wallpapers"));
     card(ui, |ui| {
-        row(ui, (GREEN, ic::FOLDER), tr("Folder Gambar", "Picture folder"), tr("PNG, JPG, dan WebP di folder ini ikut masuk koleksi", "PNG, JPG and WebP files in this folder join the collection"), "", |ui| {
+        row(ui, (GREEN, ic::FOLDER), tr("Folder Gambar", "Picture folder"), tr("Gambar dan video di folder ini ikut masuk koleksi", "Pictures and videos in this folder join the collection"), "", |ui| {
             if field(ui, &mut cfg.wallpaper_folder, "Pictures\\LaneKit Wallpaper", 230.0).changed() {
                 std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_millis(300)); wallpaper::rescan() });
             }

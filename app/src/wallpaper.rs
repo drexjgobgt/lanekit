@@ -160,6 +160,9 @@ impl Item {
     pub fn credit(&self) -> Option<&'static str> {
         matches!(self, Item::Art(_)).then_some(ART_CREDIT)
     }
+    pub fn moves(&self) -> bool {
+        matches!(self, Item::File(f) if crate::live::is_video(f))
+    }
     /// What is saved: it stays the same in every language.
     pub fn key(&self) -> String {
         match self {
@@ -177,12 +180,15 @@ pub fn folder() -> String {
     let d = shared::get().cfg.wallpaper_folder.clone();
     p::expand_env(if d.trim().is_empty() { "%USERPROFILE%\\Pictures\\LaneKit Wallpaper" } else { d.trim() })
 }
+pub fn is_picture(p: &std::path::Path) -> bool {
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp"))
+}
 pub fn rescan() {
     let dir = folder();
     let mut v = vec![];
     if !dir.is_empty() {
         if let Ok(rd) = std::fs::read_dir(&dir) {
-            v = rd.flatten().map(|e| e.path()).filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp"))).take(300).collect();
+            v = rd.flatten().map(|e| e.path()).filter(|p| is_picture(p) || crate::live::is_video(p)).take(300).collect();
             v.sort();
         }
     }
@@ -221,7 +227,7 @@ pub fn thumb(ctx: &egui::Context, it: &Item, w: usize) -> Option<TextureHandle> 
                 // a full-size picture takes 30 MB or more while it is read: one at a time
                 static ONE: Mutex<()> = Mutex::new(());
                 let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-                load(f, w as u32)
+                if it.moves() { crate::live::still(f).and_then(|s| load(&s, w as u32)) } else { load(f, w as u32) }
             }
         };
         if let Some(i) = img {
@@ -286,7 +292,7 @@ pub fn file_now() -> Option<PathBuf> {
 }
 /// Your own pictures in the folder.
 pub fn files() -> Vec<PathBuf> {
-    FILES.lock().unwrap().clone()
+    FILES.lock().unwrap().iter().filter(|f| is_picture(f)).cloned().collect()
 }
 fn look(ctx: egui::Context) {
     static LAST: Mutex<Option<(String, Option<std::time::SystemTime>)>> = Mutex::new(None);
@@ -304,6 +310,13 @@ fn look(ctx: egui::Context) {
         let img = load(std::path::Path::new(&path), 1600).unwrap_or_else(|| scene(0, 960, 540, None));
         *DESK.lock().unwrap() = Some(crate::park::Parked::new(&ctx, "desktop", img));
         *last = now;
+        // somebody chose another picture: that is what they want to see, and not the film
+        let mut c = shared::get().cfg.clone();
+        if !c.live_video.is_empty() && !crate::live::is_still(&path) {
+            c.live_video.clear();
+            shared::apply(&c);
+        }
+        crate::live::sync();
         crate::pulse::repaint(crate::OVERLAY_ID);
         crate::pulse::repaint(crate::NOTCH_ID);
     });
@@ -380,6 +393,7 @@ pub fn relight() {
 
 fn apply(it: &Item) -> Result<(), String> {
     let path = match it {
+        Item::File(f) if it.moves() => crate::live::still(f).ok_or(tr("Windows tidak bisa memutar video ini", "Windows cannot play this video"))?,
         Item::File(f) => f.clone(),
         Item::Art(i) => art_dir().ok_or(tr("Folder wallpapers tidak ada", "The wallpapers folder is missing"))?.join(format!("{}.jpg", ART[*i].0)),
         Item::Anime(i) | Item::Scene(i) => {
@@ -418,17 +432,46 @@ pub fn set(i: usize) {
         _ => 0,
     };
     let mut r = Ok(());
-    fx::wallpaper(mode, &cfg, || r = apply(it));
-    forget();
-    match r {
-        Ok(()) => {
-            let mut c = shared::get().cfg.clone();
-            c.current_wallpaper = it.key();
-            shared::apply(&c);
-            shared::log('i', format!("wallpaper: {}", it.name()));
-        }
-        Err(e) => shared::log('e', format!("wallpaper: {e}")),
+    // a living wallpaper goes over into the next one by itself, and what falls keeps falling
+    if crate::living::find() != 0 && (it.moves() || cfg.live_effect != "none") {
+        r = place(it);
+    } else {
+        fx::wallpaper(mode, &cfg, || r = place(it));
     }
+    match r {
+        Ok(()) => shared::log('i', format!("wallpaper: {}", it.name())),
+        Err(e) => {
+            shared::log('e', format!("wallpaper: {e}"));
+            crate::wm::push_ui(crate::wm::UiEvent::Badge(e));
+        }
+    }
+}
+/// On the desktop and in the settings.
+fn place(it: &Item) -> Result<(), String> {
+    apply(it)?;
+    let mut c = shared::get().cfg.clone();
+    c.current_wallpaper = it.key();
+    c.live_video = match it {
+        Item::File(f) if it.moves() => f.to_string_lossy().into_owned(),
+        _ => String::new(),
+    };
+    shared::apply(&c);
+    forget();
+    Ok(())
+}
+/// Any picture or video on this PC. The file stays where it is.
+pub fn own(f: PathBuf) {
+    remember_original();
+    let good = is_picture(&f) || crate::live::is_video(&f);
+    if let Err(e) = if good { place(&Item::File(f)) } else { Err(tr("File ini tidak bisa jadi wallpaper", "This file cannot be a wallpaper").into()) } {
+        crate::wm::push_ui(crate::wm::UiEvent::Badge(e));
+    }
+}
+/// The sign on a video.
+pub fn play_sign(pa: &egui::Painter, r: Rect, a: f32) {
+    let q = r.right_top() + vec2(-15.0, 15.0);
+    pa.circle_filled(q, 9.5, Color32::from_black_alpha(150).gamma_multiply(a));
+    theme::icon(pa, q + vec2(0.5, 0.0), theme::ic::PLAY_ON, 9.0, Color32::WHITE.gamma_multiply(a));
 }
 /// The picture from before LaneKit changed it, so Settings can bring it back.
 fn remember_original() {
@@ -614,6 +657,9 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
                         theme::image(&pa, r, t.id(), 14.0, tint.gamma_multiply(ready), theme::cover_uv(t.size_vec2(), r));
                     }
                 }
+            }
+            if lib[i].moves() {
+                play_sign(&pa, r, a * seen);
             }
             if on {
                 pa.rect_stroke(r.expand(4.0), CornerRadius::same(18), Stroke::new(2.5_f32, accent.gamma_multiply(a * seen)), egui::StrokeKind::Inside);

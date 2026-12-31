@@ -187,6 +187,17 @@ config! {
     wallpaper_folder: String = String::new();
     wallpaper_auto_rotate: String = "off".into();   // off | 15m | 1h | workspace
     current_wallpaper: String = String::new();
+    live_video: String = String::new();             // a film of your own behind the icons
+    live_effect: String = "none".into();            // what falls over the wallpaper, see live::EFFECTS
+    live_amount: u32 = 50;                          // percent
+    live_speed: u32 = 100;                          // percent
+    live_wind: u32 = 30;                            // percent
+    live_left: bool = false;                        // the wind blows to the left
+    live_dim: u32 = 0;                              // percent of darkness over the wallpaper
+    live_fps: u32 = 60;                             // 30 | 60
+    live_rate: u32 = 100;                           // speed of the film, percent
+    live_volume: u32 = 0;                           // sound of the film, percent
+    live_battery: bool = true;                      // stand still on battery
     wallpaper_daylight: bool = true;                // painted landscapes follow the real hour
     sun_city: String = String::new();               // a name from day::CITIES; empty = from the country and time zone
     daylight_shell: bool = true;                    // the Dock and the Notch catch that light

@@ -25,6 +25,8 @@ mod meter;
 mod notify;
 mod icons;
 mod jot;
+mod live;
+mod living;
 mod motion;
 mod native;
 mod notch;
@@ -540,6 +542,16 @@ fn main() -> eframe::Result<()> {
     let after = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     if let Some(pid) = after("--guard").and_then(|p| p.parse().ok()) {
         guard::run(pid);
+        return Ok(());
+    }
+    if let Some(pid) = after("--live").and_then(|p| p.parse().ok()) {
+        living::run(pid);
+        return Ok(());
+    }
+    if let Some(i) = args.iter().position(|a| a == "--still") {
+        if args.len() > i + 2 && living::still(&args[i + 1], &args[i + 2]).is_err() {
+            std::process::exit(1);
+        }
         return Ok(());
     }
     if let Some(i) = args.iter().position(|a| a == "--install") {

@@ -50,6 +50,7 @@ pub fn configure(cfg: &Config) {
     taskbar(cfg.hide_taskbar && cfg.dock_enabled);
     let c = cfg.clone();
     std::thread::spawn(move || touchpad::apply_takeover(&c));
+    std::thread::spawn(crate::live::sync);
     DIRTY.store(true, Ordering::Relaxed);
     wake();
     repaint_root(); // it opens, closes and places the other windows
@@ -90,6 +91,9 @@ pub fn taskbar(hide: bool) {
     }
 }
 
+pub fn leaving() -> bool {
+    LEAVING.load(Ordering::SeqCst)
+}
 /// Leave Windows exactly as it was.
 pub fn cleanup() {
     LEAVING.store(true, Ordering::SeqCst);
@@ -97,6 +101,7 @@ pub fn cleanup() {
     wm::restore_all();
     crate::pin::release();
     touchpad::restore_windows_gestures();
+    crate::living::say(crate::living::find(), crate::living::END);
 }
 
 /// `lanekit --cmd "<action> [argument]"`
@@ -312,6 +317,9 @@ fn status() {
                 crate::pic::rest(10);
                 crate::wallpaper::rest(10);
                 crate::wallpaper::drop_thumbs();
+                if let Some(c) = CTX.get() {
+                    crate::live::forget(c);
+                }
                 crate::overlay::rest();
                 fx::rest();
                 // the drawing side frees what is gone with its next picture; then Windows may have the room back

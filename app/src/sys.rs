@@ -326,16 +326,19 @@ pub fn media_key(k: i32) {
 
 /// Windows' own window to choose a file, starting in Pictures. It waits for the answer,
 /// so call it on a thread of its own.
-pub fn choose_file(owner: isize, title: &str) -> Option<String> {
+/// `kinds` as Windows writes them: `*.png;*.jpg`.
+pub fn choose_file(owner: isize, title: &str, kinds: &str) -> Option<String> {
     use windows::core::HSTRING;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED};
-    use windows::Win32::UI::Shell::{FOLDERID_Pictures, FileOpenDialog, IFileOpenDialog, IShellItem, SHGetKnownFolderItem, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, KF_FLAG_DEFAULT, SIGDN_FILESYSPATH};
+    use windows::Win32::UI::Shell::{Common::COMDLG_FILTERSPEC, FOLDERID_Pictures, FileOpenDialog, IFileOpenDialog, IShellItem, SHGetKnownFolderItem, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, KF_FLAG_DEFAULT, SIGDN_FILESYSPATH};
     let ask = || -> windows::core::Result<String> {
         unsafe {
             let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
             d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST)?;
             d.SetTitle(&HSTRING::from(title))?;
+            let (name, spec) = (HSTRING::from(title), HSTRING::from(kinds));
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: windows::core::PCWSTR(name.as_ptr()), pszSpec: windows::core::PCWSTR(spec.as_ptr()) }])?;
             if let Ok(f) = SHGetKnownFolderItem::<IShellItem>(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None) {
                 d.SetDefaultFolder(&f)?;
             }
