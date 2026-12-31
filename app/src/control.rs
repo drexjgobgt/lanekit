@@ -85,7 +85,7 @@ struct State {
     next: Vec<(String, p::Rect)>,
 }
 static STATE: Mutex<Option<State>> = Mutex::new(None);
-static SOUND: Mutex<(Vec<Output>, Vec<Voice>)> = Mutex::new((Vec::new(), Vec::new()));
+static SOUND: Mutex<Vec<Voice>> = Mutex::new(Vec::new());
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     f(STATE.lock().unwrap().get_or_insert_with(Default::default))
@@ -130,9 +130,12 @@ pub fn demo(view: &str) {
         crate::jot::set(d(30), tr("Kirim laporan ke tim, lalu telepon Ibu", "Send the report to the team, then call Mum"));
         crate::jot::set(d(24), tr("Beli kado", "Buy a present"));
     }
-    let o = |n: &str, on| Output { id: n.into(), name: n.into(), on };
     let v = |n: &str, e: &str, volume, playing| Voice { path: e.into(), name: n.into(), volume, muted: false, playing };
-    *SOUND.lock().unwrap() = (vec![o("Speakers", true), o("Headphones", false)], vec![v("Ember Music", "demo:e", 80, true), v("Raven Browser", "demo:r", 45, true), v("Comet Chat", "demo:c", 100, false), v(tr("Suara Windows", "Windows sounds"), "", 60, false)]);
+    *SOUND.lock().unwrap() = vec![v("Ember Music", "demo:e", 80, true), v("Raven Browser", "demo:r", 45, true), v("Comet Chat", "demo:c", 100, false), v(tr("Suara Windows", "Windows sounds"), "", 60, false)];
+}
+pub fn demo_outs() -> Vec<Output> {
+    let o = |n: &str, on, glyph| Output { id: n.into(), name: n.into(), on, glyph, made: false };
+    vec![o("Speakers", true, ic::SPEAKER), o("Headphones", false, ic::HEADPHONES)]
 }
 /// The sound of the player whose song is shown, and when it was last moved here.
 static PLAYER: Mutex<(Option<Voice>, Option<Instant>)> = Mutex::new((None, None));
@@ -165,7 +168,7 @@ fn set_player(volume: Option<u32>, muted: bool, acts: &mut Acts) {
 }
 fn load_sound() {
     std::thread::spawn(|| {
-        let l = (sound::outputs(), sound::voices());
+        let l = sound::voices();
         *SOUND.lock().unwrap() = l;
         crate::pulse::repaint(crate::NOTCH_ID);
     });
@@ -775,7 +778,7 @@ impl Panel<'_> {
             "settings" => go(ic::GEAR, tr("Pengaturan", "Settings"), tr("Pengaturan LaneKit", "LaneKit settings")),
             "dark" => { let d = self.skin.c.dark; go(if d { ic::MOON } else { ic::SUN }, if d { tr("Gelap", "Dark") } else { tr("Terang", "Light") }, tr("Tampilan", "Appearance")) }
             "game" => l(ic::GAME, tr("Mode Game", "Game mode"), if self.cfg.shortcuts_enabled { tr("Jeda semua pintasan", "Pause every shortcut") } else { tr("Pintasan dijeda", "Shortcuts paused") }, !self.cfg.shortcuts_enabled, true),
-            "mic" => l(ic::MIC, tr("Mikrofon", "Microphone"), match mic { None => none, Some(true) => tr("Dibisukan", "Muted"), _ => tr("Nyala", "On") }, mic == Some(true), mic.is_some()),
+            "mic" => l(ic::MIC, tr("Mikrofon", "Microphone"), match mic { None => none, Some((true, true)) => tr("Dibisukan", "Muted"), Some((true, _)) => tr("Bisu, mic lain nyala", "Muted, others on"), _ => tr("Nyala", "On") }, mic.is_some_and(|m| m.0), mic.is_some()),
             "timer" => l(ic::TIMER, "Timer", &timer.map(left).unwrap_or(tr("Hitung mundur", "Count down").into()), timer.is_some(), true),
             "capture" => go(ic::CAMERA, tr("Tangkap", "Capture"), tr("Pilih area layar", "Pick an area")),
             "clipboard" => go(ic::CLIPBOARD, "Clipboard", tr("Riwayat salinan", "What you copied")),
@@ -835,9 +838,7 @@ impl Panel<'_> {
             }
             "dashboard" => with(|s| s.tab = Tab::Stats),
             "mic" => {
-                let on = shared::get().mic != Some(true);
-                shared::get().mic = Some(on);
-                acts.push(Box::new(move || sound::mute_mic(on)));
+                acts.push(Box::new(sound::swap_mic));
             }
             "game" => { let v = !self.cfg.shortcuts_enabled; change(acts, move |n| n.shortcuts_enabled = v) }
             "dark" => { let v = if self.skin.c.dark { "light" } else { "dark" }; change(acts, move |n| n.color_mode = v.into()) }
@@ -959,9 +960,34 @@ impl Panel<'_> {
             if self.sign(ui, pa, at, glyph, 16.0, "mixer", tr("Speaker dan suara tiap aplikasi", "Speakers, and how loud each app is"), [c.sub, c.text]) {
                 self.open(Page::Sound, q);
             }
+            self.speaker(ui, pa, q, acts);
         } else if self.sign(ui, pa, at, glyph, 16.0, "mute", tr("Bisukan", "Mute"), [c.sub, c.text]) {
             shared::get().volume.1 = !muted;
             acts.push(Box::new(sys::toggle_mute));
+        }
+    }
+
+    /// The speaker in use, beside the word Volume. One click plays on the other one.
+    fn speaker(&self, ui: &mut egui::Ui, pa: &Painter, q: Rect, acts: &mut Acts) {
+        let (s, c) = (self.skin, self.skin.c);
+        let (outs, chosen) = { let s = shared::get(); (s.outs.clone(), s.cfg.speakers.clone()) };
+        let Some(now) = outs.iter().find(|o| o.on) else { return };
+        let to = sound::other(&outs, &chosen).map(|i| outs[i].short(&outs).to_string());
+        let name = now.short(&outs);
+        let end = if to.is_some() { self.u(55.0) } else { self.u(41.0) };
+        let w = (crate::notch::wide(pa, name, &self.reg(11.0)) + end).min(q.width() * 0.48);
+        let at = Rect::from_min_size(pos2(q.right() - self.u(17.0) - w, q.top() + q.height() * 0.28 - self.u(12.0)), vec2(w, self.u(24.0)));
+        self.spot("speaker", at);
+        // it hears drags too, or the slider behind it would
+        let res = ui.touch(at, Id::new("panel-speaker"), if self.live { Sense::click_and_drag() } else { Sense::hover() });
+        let (f, _) = self.surface(pa, at, CornerRadius::same((at.height() / 2.0) as u8), false, &res);
+        let over = self.ease(res.id.with("over"), res.hovered());
+        self.icon(pa, f.left_center() + vec2(self.u(14.5), 0.0), now.glyph, 11.0, mix(c.sub, s.lav, over));
+        theme::text(pa, f.left_center() + vec2(self.u(28.0), 0.0), Align2::LEFT_CENTER, name, self.reg(11.0), mix(c.sub, c.text, 0.4 + 0.6 * over), f.width() - end + 1.0);
+        let Some(to) = to else { return };
+        self.icon(pa, f.right_center() - vec2(self.u(14.0), 0.0), ic::SWAP, 9.5, mix(c.sub, s.lav, over));
+        if res.on_hover_text(format!("{} {to}", tr("Pindah ke", "Switch to"))).clicked() {
+            acts.push(Box::new(sound::swap));
         }
     }
 
@@ -1054,7 +1080,9 @@ impl Panel<'_> {
 
     fn sound(&self, ui: &mut egui::Ui, pa: &Painter, r: Rect, st: &State, acts: &mut Acts) {
         let (s, c) = (self.skin, self.skin.c);
-        let (outs, voices) = SOUND.lock().unwrap().clone();
+        let voices = SOUND.lock().unwrap().clone();
+        let (outs, chosen) = { let s = shared::get(); (s.outs.clone(), s.cfg.speakers.clone()) };
+        let two = sound::pair(&outs, &chosen);
         let (line, big) = (self.u(48.0), self.u(57.0));
         self.volume(ui, pa, Rect::from_min_size(r.min, vec2(r.width(), big)), false, acts);
         // the rest moves when there is more than fits
@@ -1077,20 +1105,24 @@ impl Panel<'_> {
             let q = Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), line));
             let res = live(q).press(ui, q, ("out", i), &format!("out{i}"));
             let (f, on) = self.surface(pa, q, ROUND, o.on, &res);
-            let low = o.name.to_lowercase();
-            self.icon(pa, f.left_center() + vec2(self.u(26.0), 0.0), if low.contains("head") || low.contains("ear") { ic::HEADPHONES } else { ic::VOLUME }, 14.0, mix(c.sub, s.lav, on));
-            theme::text(pa, f.left_center() + vec2(self.u(52.0), 0.0), Align2::LEFT_CENTER, &o.name, self.semi(12.0), c.text, f.width() - self.u(100.0));
+            self.icon(pa, f.left_center() + vec2(self.u(26.0), 0.0), o.glyph, 14.0, mix(c.sub, s.lav, on));
+            let more = outs.len() > 2;
+            theme::text(pa, f.left_center() + vec2(self.u(52.0), 0.0), Align2::LEFT_CENTER, &o.name, self.semi(12.0), c.text, f.width() - self.u(if more { 128.0 } else { 100.0 }));
             self.icon(pa, f.right_center() - vec2(self.u(24.0), 0.0), ic::CHECK, 11.0, alpha(s.lav, on));
+            // with three or more, this says which two the quick switch goes between
+            if more {
+                let mine = two.contains(&i);
+                let ink = if mine { [s.lav, c.text] } else { [alpha(c.sub, 0.45), c.text] };
+                if live(q).sign(ui, pa, f.right_center() - vec2(self.u(54.0), 0.0), ic::SWAP, 11.0, &format!("swap{i}"), if mine { tr("Ikut tombol ganti speaker", "Part of the quick switch") } else { tr("Pakai di tombol ganti speaker", "Use it for the quick switch") }, ink) && !mine {
+                    // the new one, and of the two before the one that plays or else the first
+                    let keep = two.iter().find(|t| outs[**t].on).or(two.first()).map(|t| outs[*t].id.clone());
+                    let l: Vec<String> = keep.into_iter().chain([o.id.clone()]).collect();
+                    change(acts, move |n| n.speakers = l);
+                }
+            }
             if res.clicked() && !o.on {
-                SOUND.lock().unwrap().0.iter_mut().for_each(|x| x.on = x.id == o.id);
                 let id = o.id.clone();
-                acts.push(Box::new(move || {
-                    sound::use_output(&id);
-                    if let Some(v) = sys::volume() {
-                        shared::get().volume = v;
-                    }
-                    load_sound();
-                }));
+                acts.push(Box::new(move || { sound::use_output(&id); }));
             }
             y += line + self.u(8.0);
         }
@@ -1109,7 +1141,7 @@ impl Panel<'_> {
             let me = live(q);
             let (new, at) = me.level(ui, pa, q, &mut x, &format!("voice{i}"), v.muted, "", Face::Card);
             if new {
-                if let Some(s) = SOUND.lock().unwrap().1.get_mut(i) {
+                if let Some(s) = SOUND.lock().unwrap().get_mut(i) {
                     (s.volume, s.muted) = (x, false);
                 }
                 let path = v.path.clone();
@@ -1118,7 +1150,7 @@ impl Panel<'_> {
             }
             if me.sign(ui, pa, at, if v.muted || x == 0 { ic::MUTE } else { ic::VOLUME }, 14.0, &format!("voicemute{i}"), tr("Bisukan", "Mute"), [c.sub, c.text]) {
                 let (path, on) = (v.path.clone(), !v.muted);
-                if let Some(s) = SOUND.lock().unwrap().1.get_mut(i) {
+                if let Some(s) = SOUND.lock().unwrap().get_mut(i) {
                     s.muted = on;
                 }
                 acts.push(Box::new(move || sound::set_voice(&path, None, Some(on))));

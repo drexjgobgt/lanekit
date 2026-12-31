@@ -94,6 +94,8 @@ config! {
     live_charge: bool = true;                       // so does the charger
     hover_expand: bool = false;
     rack: bool = true;
+    // the two speakers one click goes between; empty = the first two real ones
+    speakers: Vec<String> = vec![];
     notifications: bool = true;
     // the eight quick buttons of the panel, in order
     quick_buttons: Vec<String> = crate::control::QUICK.map(String::from).to_vec();

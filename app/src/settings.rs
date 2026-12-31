@@ -412,7 +412,7 @@ fn mini_notch(pa: &Painter, r: Rect, k: f32, cfg: &Config, icons_only: bool) {
     let show = Config { show_cpu: cfg.show_cpu && !icons_only, show_ram: cfg.show_ram && !icons_only, clock_date: cfg.clock_date && !icons_only, ..cfg.clone() };
     let time = notch::when(cfg);
     let time = if show.clock_date { format!("{}  {}", time.0, time.1) } else { time.1 };
-    let facts = notch::Facts { st: &fake_stats(), media: None, art: None, clock: &time, bt: false, shelf: 0, timer: None, time: None };
+    let facts = notch::Facts { st: &fake_stats(), media: None, art: None, clock: &time, bt: false, mute: None, shelf: 0, timer: None, time: None };
     let s = h / notch::H;
     let w = if cfg.notch_size == "wide" && !icons_only { crate::control::W * s } else { notch::status(pa, r, s, &show, &facts, c.text, false).max(60.0 * s) };
     let x = match cfg.notch_position.as_str() { "top_left" => r.left() + 10.0, "top_right" => r.right() - w - 10.0, _ => r.center().x - w / 2.0 };

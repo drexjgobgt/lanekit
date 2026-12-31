@@ -26,6 +26,8 @@ pub enum Action {
     Tray,
     /// the shelf in the Notch
     Rack,
+    Mic,
+    Speaker,
     ToggleDock, ShowDesktop, Volume(i32),
     /// Touchpad swipe through windows: +1 previous, -1 oldest
     SwitchApp(i32),
@@ -36,6 +38,8 @@ pub enum Action {
 /// Things the screen has to show.
 #[derive(Clone, Debug)]
 pub enum UiEvent {
+    /// a sign and a word in the Notch, true: in red
+    Sign(&'static str, String, bool),
     Badge(String),
     /// like Badge, but private: never written to the log
     Note(crate::notify::Note),

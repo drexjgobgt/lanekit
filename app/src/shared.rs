@@ -45,6 +45,8 @@ pub enum Hud {
     Song,
     /// the charger came or went
     Charge(u8, bool),
+    /// a sign and a word: which speaker, or the microphone (true: in red)
+    Sign(&'static str, String, bool),
 }
 impl Hud {
     /// How long it stays.
@@ -122,8 +124,10 @@ pub struct Shared {
     /// 0 saver, 1 balanced, 2 performance
     pub power: Option<u8>,
     pub media: Option<Media>,
-    /// the microphone is muted; None = there is none
-    pub mic: Option<bool>,
+    /// the microphone apps listen to is muted, and so are all others; None = there is none
+    pub mic: Option<(bool, bool)>,
+    /// every speaker
+    pub outs: Vec<crate::sound::Output>,
     /// the screen may not go dark
     pub awake: bool,
     /// warm colours, until LaneKit ends
@@ -179,6 +183,7 @@ pub fn init(cfg: Config) {
         power: None,
         media: None,
         mic: None,
+        outs: vec![],
         awake: false,
         night: false,
         timer: None,

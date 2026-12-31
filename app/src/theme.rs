@@ -353,6 +353,9 @@ pub mod ic {
     pub const CHAT: &str = "\u{E8BD}";
     pub const CUP: &str = "\u{EC32}";
     pub const MIC: &str = "\u{E720}";
+    pub const MIC_OFF: &str = "\u{F781}";
+    pub const SPEAKER: &str = "\u{E7F5}";
+    pub const SCREEN: &str = "\u{E7F4}";
     pub const HEADPHONES: &str = "\u{E7F6}";
     pub const COPY: &str = "\u{E8C8}";
 }

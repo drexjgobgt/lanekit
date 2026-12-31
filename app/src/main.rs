@@ -85,7 +85,7 @@ fn alive(ctx: &egui::Context) {
     }
 }
 /// Pictures of the Notch and its panel for checks.
-const NOTCH_VIEWS: [&str; 5] = ["notch", "song", "note", "charge", "volume"];
+const NOTCH_VIEWS: [&str; 8] = ["notch", "song", "note", "charge", "volume", "mute", "muted", "speaker"];
 const SHELF_VIEWS: [&str; 5] = ["shelf", "shelfon", "shelfdrop", "shelfempty", "shelfmany"];
 const PANEL_VIEWS: [&str; 11] = ["panel", "sound", "timer", "running", "mode", "off", "clips", "stats", "calendar", "empty", "many"];
 pub static PAINTS: [std::sync::atomic::AtomicU32; 5] = [const { std::sync::atomic::AtomicU32::new(0) }; 5];
@@ -433,7 +433,8 @@ fn demo(view: &str) {
     s.switch = s.wins[..4].to_vec();
     s.sel = 0;
     s.panel = PANEL_VIEWS.contains(&view);
-    s.mic = Some(false);
+    s.mic = Some(if view.starts_with("mute") { (true, true) } else { (false, false) });
+    s.outs = control::demo_outs();
     s.ssid = tr("Rumah 5G", "Home 5G").into();
     for w in &s.wins {
         fx::demo_shot(w.hwnd, demo_window(w.hwnd, w.frame), w.frame);
@@ -463,7 +464,7 @@ fn demo(view: &str) {
         }
         _ => {}
     }
-    s.hud = match view { "song" => Some(shared::Hud::Song), "note" => Some(shared::Hud::Note(s.notes[0].clone())), "charge" => Some(shared::Hud::Charge(85, true)), "volume" => Some(shared::Hud::Volume(62, false)), _ => None }.map(|h| (h, std::time::Instant::now()));
+    s.hud = match view { "song" => Some(shared::Hud::Song), "note" => Some(shared::Hud::Note(s.notes[0].clone())), "charge" => Some(shared::Hud::Charge(85, true)), "volume" => Some(shared::Hud::Volume(62, false)), "mute" => Some(shared::Hud::Sign(theme::ic::MIC_OFF, theme::tr("Mikrofon bisu", "Microphone muted").into(), true)), "speaker" => Some(shared::Hud::Sign(theme::ic::HEADPHONES, "Headphones".into(), false)), _ => None }.map(|h| (h, std::time::Instant::now()));
     s.ov = match view {
         "mission" => Some(Ov::Mission { grid: false }),
         "missiongrid" => Some(Ov::Mission { grid: true }),
@@ -497,7 +498,7 @@ fn demo(view: &str) {
     }
     drop(s);
     control::demo(view);
-    if SHELF_VIEWS.contains(&view) || view == "panel" || view == "notch" {
+    if SHELF_VIEWS.contains(&view) || view == "panel" || view == "notch" || view == "muted" {
         rack::demo(view);
     }
     if view == "grid" || view == "search" {

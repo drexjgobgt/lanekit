@@ -49,6 +49,8 @@ pub struct Facts<'a> {
     pub clock: &'a str,
     pub bt: bool,
     pub timer: Option<(String, f32)>,
+    /// the microphone is muted; false: only the one apps listen to
+    pub mute: Option<bool>,
     /// how many things wait on the shelf
     pub shelf: usize,
     /// seconds, when the bars of the song should move
@@ -113,6 +115,10 @@ fn item(pa: &Painter, id: &str, x: f32, y: f32, k: f32, cfg: &Config, a: &Facts,
             }
             19.0 * k + label(x + 19.0 * k, s)
         }
+        "mic" => {
+            sign(x, ic::MIC_OFF, if a.mute == Some(true) { theme::RED } else { theme::ORANGE });
+            13.0 * k
+        }
         "shelf" => {
             sign(x, ic::BOX, c_shelf(cfg));
             17.0 * k + label(x + 17.0 * k, &a.shelf.to_string())
@@ -167,6 +173,9 @@ fn lay<'a>(pa: &Painter, r: Rect, k: f32, cfg: &'a Config, a: &Facts) -> (Vec<(&
     }
     if a.shelf > 0 {
         right.insert(0, "shelf");
+    }
+    if a.mute.is_some() {
+        right.insert(0, "mic");
     }
     let mut at = vec![];
     let mut put = |l: &[&'a str], from: f32| -> f32 {
@@ -267,6 +276,8 @@ fn veil(lightest: Color32) -> f32 {
     (40..=90).map(|i| i as f32 / 100.0).find(|t| theme::contrast(mix(lightest, theme::hex(NIGHT), *t), theme::hex(SOFT)) >= 4.6).unwrap_or(0.9)
 }
 
+/// Where the signs of the shelf and the microphone are on the screen, for the tests.
+pub static SIGNS: Mutex<[p::Rect; 2]> = Mutex::new([p::Rect { l: 0, t: 0, r: 0, b: 0 }; 2]);
 /// The painter for what comes in: only inside `r`, and so strong.
 fn faded_in(pa: &Painter, r: Rect, a: f32) -> Painter {
     let mut p = pa.with_clip_rect(r);
@@ -344,6 +355,7 @@ fn size_of(pa: &Painter, h: &Hud) -> Vec2 {
         Hud::Volume(..) => vec2(300.0, H + 2.0),
         Hud::Charge(..) => vec2(236.0, H + 4.0),
         Hud::Note(_) => vec2(W, 62.0),
+        Hud::Sign(_, t, _) => vec2((wide(pa, t, &semi(12.0)) + 76.0).clamp(150.0, W), H + 4.0),
         Hud::Song => vec2(340.0, 60.0),
     }
 }
@@ -355,6 +367,13 @@ fn message(ctx: &egui::Context, pa: &Painter, r: Rect, h: &Hud, dot: f32, vol: f
     let (y, cx) = (r.center().y, r.center().x);
     match h {
         Hud::Badge(t) => { theme::text(pa, r.center(), Align2::CENTER_CENTER, t, semi(12.0), c.text, r.width() - 24.0); }
+        Hud::Sign(g, t, red) => {
+            let at = pos2(r.left() + 25.0, y);
+            let tint = if *red { theme::RED } else { c.accent };
+            pa.circle_filled(at, 11.0, alpha(tint, 0.2));
+            theme::icon(pa, at, g, 12.0, if *red { theme::RED } else { c.text });
+            theme::text(pa, pos2(r.left() + 46.0, y), Align2::LEFT_CENTER, t, semi(12.0), c.text, r.width() - 60.0);
+        }
         Hud::Desktop(_, n) => {
             let x0 = cx - (*n as f32 - 1.0) * 13.0;
             for k in 0..*n {
@@ -409,12 +428,12 @@ fn message(ctx: &egui::Context, pa: &Painter, r: Rect, h: &Hud, dot: f32, vol: f
 }
 
 pub fn paint(ctx: &egui::Context, demo: bool) {
-    let (cfg, st, media, hud, since, show, hover, panel, desk, bt, low, rack, timer, unseen) = {
+    let (cfg, st, media, hud, since, show, hover, panel, desk, bt, low, rack, timer, unseen, mic) = {
         let s = shared::get();
         if !demo {
             crate::hotkeys::watch_panel(s.panel || s.rack.is_some()); // a button in the panel may have closed it
         }
-        (s.cfg.clone(), s.stats.clone(), s.media.clone(), s.hud.clone().map(|h| h.0), s.hud.as_ref().map(|h| h.1), s.notch.show, s.notch.hover, s.panel, s.desktops, s.radios.bluetooth == Some(true), s.low_battery(), s.rack, s.timer, s.unseen)
+        (s.cfg.clone(), s.stats.clone(), s.media.clone(), s.hud.clone().map(|h| h.0), s.hud.as_ref().map(|h| h.1), s.notch.show, s.notch.hover, s.panel, s.desktops, s.radios.bluetooth == Some(true), s.low_battery(), s.rack, s.timer, s.unseen, s.mic)
     };
     let cover = cover(ctx, media.as_ref());
     let art = cover.map(|c| c.sharp);
@@ -442,7 +461,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
     // ---- how big the bar wants to be
     let pa0 = ctx.layer_painter(egui::LayerId::background());
     let song = cfg.show_music && media.as_ref().is_some_and(|m| m.playing);
-    let facts = Facts { st: &st, media: media.as_ref(), art, clock: &clock(&cfg), bt, shelf: if cfg.rack { crate::rack::count() } else { 0 }, timer: timer.map(|t| (control::left(t), t.0.saturating_duration_since(std::time::Instant::now()).as_secs_f32() / t.1.max(1) as f32)), time: (hover && song).then_some(now) };
+    let facts = Facts { st: &st, media: media.as_ref(), art, clock: &clock(&cfg), bt, mute: mic.filter(|m| m.0).map(|m| m.1), shelf: if cfg.rack { crate::rack::count() } else { 0 }, timer: timer.map(|t| (control::left(t), t.0.saturating_duration_since(std::time::Instant::now()).as_secs_f32() / t.1.max(1) as f32)), time: (hover && song).then_some(now) };
     let bar_h = if island { 28.0 } else { H };
     let plain = vec2(if cfg.notch_size == "wide" { W } else { (status(&pa0, Rect::ZERO, 1.0, &cfg, &facts, c.text, false).max(desk.1 as f32 * 14.0 + 60.0) / 4.0).ceil().clamp(30.0, W * 1.25 / 4.0) * 4.0 }, bar_h);
     if let Some(h) = &hud {
@@ -496,6 +515,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
                 Hud::Song => (0.12, 5.0),
                 Hud::Charge(v, _) => (*v as f32 / 100.0, 5.0),
                 Hud::Badge(_) => (0.5, 3.0),
+                Hud::Sign(..) => (0.1, 4.0),
             };
             an.cord.pluck(now, p, amp);
         }
@@ -664,7 +684,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
                 let x0 = line.center().x - desk.1 as f32 * w / 2.0;
                 items.push(("desktops", Rect::from_min_size(pos2(x0, line.bottom() - 4.0), vec2(desk.1 as f32 * w, 1.6))));
             }
-            sign = items.iter().find(|i| i.0 == "shelf").map(|i| i.1.expand2(vec2(6.0, 10.0)));
+            sign = ["shelf", "mic"].map(|n| items.iter().find(|i| i.0 == n).map(|i| i.1.expand2(vec2(5.5, 10.0))));
             for (id, q) in items {
                 let p = faded(under(an.hud.x.max(an.rack.x)));
                 match id {
@@ -722,9 +742,10 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
                     _ => acts.push(Box::new(|| crate::pulse::open_panel())),
                 }
             }
-            if let Some(q) = sign.filter(|_| !talk) {
-                if ui.touch(q, Id::new("notch-shelf"), Sense::click()).clicked() {
-                    crate::rack::toggle(false);
+            for (i, q) in sign.into_iter().enumerate().filter_map(|(i, q)| Some((i, q.filter(|_| !talk)?))) {
+                SIGNS.lock().unwrap()[i] = px(q);
+                if ui.touch(q, Id::new(("notch-sign", i)), Sense::click()).clicked() {
+                    if i == 0 { crate::rack::toggle(false) } else { acts.push(Box::new(|| crate::sound::mute_mic(false))) }
                 }
             }
             if res.secondary_clicked() {

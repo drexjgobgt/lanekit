@@ -39,6 +39,8 @@ defs! {
     "control_center", "Control Center", "Control Center", "system", "Alt+B", Action::ControlCenter;
     "notifications", "Notifikasi", "Notifications", "system", "Alt+N", Action::Notifications;
     "shelf", "Buka rak sementara", "Open the shelf", "system", "Alt+Shift+R", Action::Rack;
+    "mic", "Bisukan semua mikrofon", "Mute every microphone", "system", "Alt+Shift+M", Action::Mic;
+    "speaker", "Ganti speaker", "Switch speakers", "system", "Alt+Shift+O", Action::Speaker;
     "wall_next", "Wallpaper berikutnya", "Next wallpaper", "system", "Ctrl+Win+W", Action::WallNext;
     "wall_random", "Wallpaper acak", "Random wallpaper", "system", "Ctrl+Win+R", Action::WallRandom;
     "wall_picker", "Pilih wallpaper", "Pick a wallpaper", "system", "Shift+Win+W", Action::WallPicker;

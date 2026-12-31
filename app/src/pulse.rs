@@ -176,6 +176,7 @@ fn write_state(path: &str) {
     let (cc, page, tab) = (crate::control::spots(), crate::control::page_name(), crate::control::tab_name());
     let player = crate::control::player().map(|v| serde_json::json!([v.name, v.volume, v.muted]));
     let rack = crate::rack::state();
+    let signs = crate::notch::SIGNS.lock().unwrap().map(|r| [r.l, r.t, r.r, r.b]);
     let v = crate::meter::view();
     let last = |r: &crate::meter::Row| r.back().copied();
     let meter = serde_json::json!({"kind": format!("{:?}", v.kind), "third": last(&v.third), "kept": v.last, "down": last(&v.down), "up": last(&v.up), "cpu": last(&v.cpu), "ram": last(&v.ram), "disk": v.disk, "seconds": v.third.len()});
@@ -192,7 +193,7 @@ fn write_state(path: &str) {
         "desktop": desk.0 + 1, "count": desk.1,
         "overlay": s.ov.map(|o| format!("{o:?}")), "placed": placed,
         "dock": {"show": s.dock.show, "by": s.dock.by, "rest": r(s.dock.rest), "live": r(s.dock.live), "hover": s.dock.hover, "icons": icons, "peek": peek, "badges": badges, "carry": crate::drops::carrying(), "raised": raised},
-        "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "rack": s.rack.is_some(), "shelf": rack, "cc": cc, "player": player, "page": page, "tab": tab, "meter": meter, "night": s.night, "hud": s.hud.as_ref().map(|h| format!("{:?}", h.0).split(['(', ' ']).next().unwrap_or("").to_string()), "timer": s.timer.map(|t| t.0.saturating_duration_since(Instant::now()).as_secs()), "awake": s.awake, "mic": s.mic}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
+        "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "rack": s.rack.is_some(), "shelf": rack, "signs": signs, "cc": cc, "player": player, "page": page, "tab": tab, "meter": meter, "night": s.night, "hud": s.hud.as_ref().map(|h| format!("{:?}", h.0).split(['(', ' ']).next().unwrap_or("").to_string()), "timer": s.timer.map(|t| t.0.saturating_duration_since(Instant::now()).as_secs()), "awake": s.awake, "mic": s.mic, "outs": s.outs.iter().map(|o| serde_json::json!([o.short(&s.outs), o.on, o.made, o.id])).collect::<Vec<_>>()}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
         "settings": s.settings_open, "clips": s.clips.len(), "apps": s.apps.len(), "stats": format!("{:?}", s.stats),
         "windows": s.wins.iter().map(|w| serde_json::json!({"hwnd": w.hwnd, "title": w.title, "desktop": w.desktop + 1, "minimized": w.minimized, "frame": r(w.frame), "icon": seats.get(&w.hwnd).map(|q| r(*q))})).collect::<Vec<_>>(),
         "paints": crate::PAINTS.iter().map(|p| p.load(Ordering::Relaxed)).collect::<Vec<_>>(), "refreshes": REFRESHES.load(Ordering::Relaxed),
@@ -214,6 +215,7 @@ pub fn start(ctx: &egui::Context) {
     std::thread::Builder::new().name("status".into()).spawn(status).unwrap();
     std::thread::Builder::new().name("pulse".into()).spawn(beat).unwrap();
     std::thread::spawn(crate::rack::tidy);
+    std::thread::Builder::new().name("ears".into()).spawn(crate::sound::listen).unwrap();
     // so that the first panel has its numbers from the first picture
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(4));
@@ -834,7 +836,7 @@ fn numbers() {
         s.brightness = b;
     }
     repaint(crate::NOTCH_ID);
-    let (r, n, w, m, mic) = (sys::radios(), sys::wifi_name(), sys::power_mode(), sys::media(), crate::sound::mic_muted());
+    let (r, n, w, m) = (sys::radios(), sys::wifi_name(), sys::power_mode(), sys::media());
     crate::control::ask_player(m.as_ref().map(|m| m.app_id.as_str()));
     {
         let mut s = shared::get();
@@ -842,7 +844,6 @@ fn numbers() {
         s.ssid = n;
         s.power = w;
         s.media = m;
-        s.mic = mic;
     }
     repaint(crate::NOTCH_ID);
 }
@@ -952,6 +953,7 @@ fn events() {
                 hud(Hud::Badge(b));
             }
             UiEvent::Note(b) => hud(Hud::Note(b)),
+            UiEvent::Sign(g, t, red) => hud(Hud::Sign(g, t, red)),
             UiEvent::Desktop(i, n) => {
                 shared::get().desktops = (i, n);
                 shared::log('i', format!("desktop {}", i + 1));
@@ -991,6 +993,8 @@ fn act(a: Action) {
         }
         Action::ControlCenter | Action::Notifications => open_panel(),
         Action::Rack => crate::rack::toggle(true),
+        Action::Mic => drop(std::thread::spawn(crate::sound::swap_mic)),
+        Action::Speaker => drop(std::thread::spawn(crate::sound::swap)),
         Action::Settings => {
             let mut s = shared::get();
             s.settings_open = true;
