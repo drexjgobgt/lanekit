@@ -225,6 +225,17 @@ mod imp {
             .collect()
     }
 
+    /// A window that nobody can see, or that lets every click through, such as the
+    /// layer a game or a recorder lays over the whole screen. It is no reason to make way.
+    pub fn unseen(hwnd: isize) -> bool {
+        unsafe {
+            let ex = GetWindowLongPtrW(h(hwnd), GWL_EXSTYLE) as u32;
+            let (mut a, mut how, mut r) = (255u8, 0u32, std::mem::zeroed::<RECT>());
+            ex & WS_EX_LAYERED != 0 && (ex & WS_EX_TRANSPARENT != 0 || GetLayeredWindowAttributes(h(hwnd), std::ptr::null_mut(), &mut a, &mut how) != 0 && how & LWA_ALPHA != 0 && a == 0)
+                || windows_sys::Win32::Graphics::Gdi::GetWindowRgnBox(h(hwnd), &mut r) == 1
+        }
+    }
+
     pub fn is_window(hwnd: isize) -> bool {
         unsafe { IsWindow(h(hwnd)) != 0 }
     }

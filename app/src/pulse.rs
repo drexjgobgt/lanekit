@@ -191,7 +191,7 @@ fn write_state(path: &str) {
     let j = serde_json::json!({
         "desktop": desk.0 + 1, "count": desk.1,
         "overlay": s.ov.map(|o| format!("{o:?}")), "placed": placed,
-        "dock": {"show": s.dock.show, "rest": r(s.dock.rest), "live": r(s.dock.live), "hover": s.dock.hover, "icons": icons, "peek": peek, "badges": badges, "carry": crate::drops::carrying(), "raised": raised},
+        "dock": {"show": s.dock.show, "by": s.dock.by, "rest": r(s.dock.rest), "live": r(s.dock.live), "hover": s.dock.hover, "icons": icons, "peek": peek, "badges": badges, "carry": crate::drops::carrying(), "raised": raised},
         "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "rack": s.rack.is_some(), "shelf": rack, "cc": cc, "player": player, "page": page, "tab": tab, "meter": meter, "night": s.night, "hud": s.hud.as_ref().map(|h| format!("{:?}", h.0).split(['(', ' ']).next().unwrap_or("").to_string()), "timer": s.timer.map(|t| t.0.saturating_duration_since(Instant::now()).as_secs()), "awake": s.awake, "mic": s.mic}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
         "settings": s.settings_open, "clips": s.clips.len(), "apps": s.apps.len(), "stats": format!("{:?}", s.stats),
         "windows": s.wins.iter().map(|w| serde_json::json!({"hwnd": w.hwnd, "title": w.title, "desktop": w.desktop + 1, "minimized": w.minimized, "frame": r(w.frame), "icon": seats.get(&w.hwnd).map(|q| r(*q))})).collect::<Vec<_>>(),
@@ -633,7 +633,7 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
     let scale = CTX.get().map_or(1.0, |c| c.pixels_per_point());
     let mut s = shared::get();
     let cur = s.desktops.0;
-    let covers = |s: &shared::Shared, r: Rect| s.wins.iter().any(|w| !w.minimized && w.desktop == cur && w.frame.intersects(&r));
+    let covers = |s: &shared::Shared, r: Rect| s.wins.iter().find(|w| !w.minimized && w.desktop == cur && w.frame.intersects(&r) && !p::unseen(w.hwnd)).map_or(0, |w| w.hwnd);
     // the pointer belongs to whatever covers both
     let free = !s.covered();
     // ---- dock
@@ -659,9 +659,10 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
     let fullscreen = fullscreen(&s, m);
     let mut dock_changed = hover != s.dock.hover;
     s.dock.hover = hover;
+    let by = covers(&s, rest);
     let want = Want {
         mode: if fullscreen { "hidden" } else { &cfg.reveal_mode },
-        covered: covers(&s, rest),
+        covered: by != 0,
         edge: edge && !fullscreen,
         forced: s.summoned.is_some() || s.ov == Some(Ov::Tray) || carry && edge && !fullscreen,
         idle: cfg.smart_dodge_idle_hide && last_move.elapsed().as_secs() >= 5,
@@ -670,6 +671,12 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
     let stay = if p::key_down(1) { hide } else { linger(hide, s.dock.live, (x, y), scale) };
     let show = decide(&s.dock, td, &want, stay, dwell);
     dock_changed |= show != s.dock.show;
+    if s.dock.show && !show && cfg.reveal_mode == "smart_dodge" {
+        // who made it go, for the page of messages
+        let who = s.wins.iter().find(|w| w.hwnd == if fullscreen { s.foreground } else { by }).map(|w| w.title.clone());
+        s.log('i', format!("Dock: {}", who.as_deref().unwrap_or("-")));
+    }
+    s.dock.by = by;
     s.dock.show = show;
     // ---- notch
     let nr = s.notch.rest;
@@ -695,7 +702,7 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
     s.notch.hover = hover;
     let hud = s.hud.as_ref().is_some_and(|(h, t)| t.elapsed() < h.time() && (h.urgent() || !fullscreen));
     let low = cfg.low_battery_always_show && s.low_battery();
-    let want = Want { mode: if fullscreen { "hidden" } else { &cfg.notch_visibility }, covered: covers(&s, nr), edge, forced: hud || s.panel || s.rack.is_some() || low && !fullscreen, idle: false };
+    let want = Want { mode: if fullscreen { "hidden" } else { &cfg.notch_visibility }, covered: covers(&s, nr) != 0, edge, forced: hud || s.panel || s.rack.is_some() || low && !fullscreen, idle: false };
     let show = decide(&s.notch, tn, &want, hide, dwell);
     notch_changed |= show != s.notch.show;
     s.notch.show = show;

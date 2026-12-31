@@ -76,6 +76,8 @@ pub struct Bar {
     pub show: bool,
     /// pointer is over it
     pub hover: bool,
+    /// the window that lies over its place
+    pub by: isize,
     /// its rectangle at rest, in screen pixels
     pub rest: p::Rect,
     /// what must react to the pointer right now, in screen pixels
@@ -224,14 +226,16 @@ pub fn overlay_open() -> bool {
 }
 
 pub fn log(kind: char, msg: impl Into<String>) {
-    let mut s = get();
-    s.logs.push((kind, chrono::Local::now().format("%H:%M:%S").to_string(), msg.into()));
-    if s.logs.len() > 400 {
-        s.logs.remove(0);
-    }
+    get().log(kind, msg.into());
 }
 
 impl Shared {
+    pub fn log(&mut self, kind: char, msg: String) {
+        self.logs.push((kind, chrono::Local::now().format("%H:%M:%S").to_string(), msg));
+        if self.logs.len() > 400 {
+            self.logs.remove(0);
+        }
+    }
     pub fn open(&mut self, o: Ov) {
         self.ov = Some(o);
         self.leaving = None;
