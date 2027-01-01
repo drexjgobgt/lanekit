@@ -333,8 +333,7 @@ impl Panel<'_> {
         if let Some(h) = res.interact_pointer_pos().filter(|_| self.live) {
             *v = ((h.x - line.left()) / line.width() * 100.0).round().clamp(0.0, 100.0) as u32;
         } else if self.live && ui.rect_contains_pointer(q) {
-            let d: f32 = self.ctx.input(|i| i.events.iter().map(|e| if let egui::Event::MouseWheel { delta, .. } = e { delta.y.signum() } else { 0.0 }).sum());
-            *v = (*v as f32 + d * 4.0).clamp(0.0, 100.0) as u32;
+            *v = (*v as i32 + crate::wheel::steps(self.ctx, id, 0.25, false)).clamp(0, 100) as u32;
         }
         let over = self.ease(res.id.with("over"), res.hovered() || res.dragged());
         // under the finger it is exact, from elsewhere it glides

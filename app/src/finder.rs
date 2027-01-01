@@ -597,13 +597,13 @@ pub fn clip_list(ctx: &egui::Context, ui: &mut egui::Ui, pa: &egui::Painter, r: 
     list.sort_by_key(|(i, e)| (!e.pinned, *i));
     let n = list.len();
     let (mut go, mut quit, mut pin, mut del) = (None, false, None, None);
+    let wheel = crate::wheel::steps(ctx, "finder", 1.0, false);
     ctx.input(|i| {
         if n > 0 && live {
             if i.key_pressed(Key::ArrowDown) { sel = (sel + 1) % n }
             if i.key_pressed(Key::ArrowUp) { sel = (sel + n - 1) % n }
             // the wheel goes through the list too
-            let d: f32 = i.events.iter().map(|e| if let egui::Event::MouseWheel { delta, .. } = e { delta.y.signum() } else { 0.0 }).sum();
-            if d != 0.0 && i.pointer.latest_pos().is_some_and(|q| r.contains(q)) { sel = (sel as f32 - d).clamp(0.0, n as f32 - 1.0) as usize }
+            if wheel != 0 && i.pointer.latest_pos().is_some_and(|q| r.contains(q)) { sel = (sel as i32 - wheel).clamp(0, n as i32 - 1) as usize }
             if i.key_pressed(Key::Enter) { go = Some(sel) }
             if i.modifiers.ctrl && i.key_pressed(Key::P) { pin = Some(sel) }
             if i.key_pressed(Key::Delete) && (sel > 0 || q.is_empty()) { del = Some(sel) }

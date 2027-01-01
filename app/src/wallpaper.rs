@@ -557,6 +557,7 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
     let cols = if style == "grid" { 5 } else if style == "hex" { 6 } else { 1 };
     let first = age < 0.05;
     let (mut go, mut quit, mut new_style) = (false, false, None);
+    let wheel = crate::wheel::steps(ctx, "walls", 1.0, true);
     ctx.input(|i| {
         use egui::Key::*;
         let mut d = 0;
@@ -564,7 +565,7 @@ pub fn picker(ctx: &egui::Context, ui: &mut egui::Ui, age: f32) {
         if i.key_pressed(ArrowLeft) { d = -1 }
         if i.key_pressed(ArrowDown) { d = cols }
         if i.key_pressed(ArrowUp) { d = -cols }
-        d -= i.raw_scroll_delta.y.signum() as i32 * (i.raw_scroll_delta.y != 0.0) as i32;
+        d -= wheel;
         sel = (sel as i32 + d).rem_euclid(n) as usize;
         go = i.key_pressed(Enter);
         quit = i.key_pressed(Escape);

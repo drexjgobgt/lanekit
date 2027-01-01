@@ -795,10 +795,11 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
                 acts.push(Box::new(|| sys::media_key(0)));
             }
             if res.hovered() {
-                let d: f32 = ctx.input(|i| i.events.iter().map(|e| if let egui::Event::MouseWheel { delta, .. } = e { delta.y } else { 0.0 }).sum());
-                match cfg.notch_scroll.as_str() {
-                    "volume" if d != 0.0 => wm::send(Action::Volume(if d > 0.0 { 4 } else { -4 })),
-                    "desktop" if d != 0.0 => wm::send(if d > 0.0 { Action::WsPrev } else { Action::WsNext }),
+                let desk = cfg.notch_scroll == "desktop";
+                match crate::wheel::steps(ctx, "notch", if desk { 1.0 } else { 0.25 }, desk) {
+                    0 => {}
+                    d if desk => wm::send(if d > 0 { Action::WsPrev } else { Action::WsNext }),
+                    d if cfg.notch_scroll == "volume" => wm::send(Action::Volume(d)),
                     _ => {}
                 }
             }

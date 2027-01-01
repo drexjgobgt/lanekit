@@ -455,9 +455,9 @@ pub fn paint(ctx: &egui::Context, hwnd: isize) {
                     let t = ((h.x - at.slider.left() - 8.0) / (at.slider.width() - 16.0)).clamp(0.0, 1.0);
                     opacity = LEAST + (t * (100 - LEAST) as f32).round() as u32;
                 } else if ui.rect_contains_pointer(at.open) {
-                    let d: f32 = ctx.input(|i| i.events.iter().map(|e| if let egui::Event::MouseWheel { delta, .. } = e { delta.y } else { 0.0 }).sum());
-                    if d != 0.0 {
-                        opacity = (opacity as f32 + d.signum() * 5.0).clamp(LEAST as f32, 100.0) as u32;
+                    let d = crate::wheel::steps(ctx, "pin", 0.2, false);
+                    if d != 0 {
+                        opacity = (opacity as i32 + d).clamp(LEAST as i32, 100) as u32;
                     }
                 }
                 over[0] = ease("over", r.hovered() || r.dragged(), Feel::Quick);

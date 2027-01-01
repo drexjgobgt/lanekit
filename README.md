@@ -60,6 +60,7 @@
 - **Lyrics** that follow the song, in the Control Center and on the song widget. Click a line to go there. Off until you turn it on.
 - **Discord**: messages show who wrote and how many wait. While Discord uses the microphone, a card has its volume, a button for the microphone and the way back to Discord.
 - **Fixed**: the first message after an empty notification list was not announced in the Notch.
+- **Fixed**: two fingers on a touchpad turned the volume, the desktops, the wallpaper picker and the search list far too fast. They now move as far as a mouse wheel, and sideways works in the picker.
 
 ### New in 1.0.2
 

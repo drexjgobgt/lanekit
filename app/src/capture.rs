@@ -241,8 +241,9 @@ pub fn paint(ctx: &egui::Context, ui: &mut egui::Ui, ov: Ov) {
             pa.text(bar.left_center() + vec2(490.0, 0.0), Align2::LEFT_CENTER, tr("Ctrl+Z urungkan · E bersihkan · Esc", "Ctrl+Z undo · E clear · Esc"), theme::reg(12.0), Color32::from_white_alpha(190));
         }
         _ => {
+            let wheel = crate::wheel::steps(ctx, "zoom", 0.25, false);
             ctx.input(|i| {
-                let d = i.raw_scroll_delta.y.signum() * (i.raw_scroll_delta.y != 0.0) as i32 as f32 + i.key_pressed(Key::ArrowUp) as i32 as f32 - i.key_pressed(Key::ArrowDown) as i32 as f32;
+                let d = wheel as f32 * 0.25 + i.key_pressed(Key::ArrowUp) as i32 as f32 - i.key_pressed(Key::ArrowDown) as i32 as f32;
                 s.zoom = (s.zoom * 1.18f32.powf(d)).clamp(1.0, 8.0);
                 done |= i.pointer.secondary_clicked();
             });

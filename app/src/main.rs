@@ -57,6 +57,7 @@ mod traymenu;
 mod update;
 mod wallpaper;
 mod widgets;
+mod wheel;
 mod wm;
 
 use config::Config;
