@@ -173,6 +173,28 @@ fn sessions(mut f: impl FnMut(&str, bool, &IAudioSessionControl2, &ISimpleAudioV
     let _ = go();
 }
 
+/// The programs that listen to any microphone at this moment.
+pub fn listeners() -> Vec<String> {
+    let go = || -> windows::core::Result<Vec<String>> {
+        let mut out = vec![];
+        unsafe {
+            let Some(e) = devices() else { return Ok(out) };
+            let all = e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+            for i in 0..all.GetCount()? {
+                let Ok(l) = all.Item(i).and_then(|d| d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)).and_then(|m| m.GetSessionEnumerator()) else { continue };
+                for k in 0..l.GetCount().unwrap_or(0) {
+                    let Ok(s) = l.GetSession(k).and_then(|s| s.cast::<IAudioSessionControl2>()) else { continue };
+                    if s.GetState().is_ok_and(|x| x == AudioSessionStateActive) {
+                        out.push(crate::platform::path_of(s.GetProcessId().unwrap_or(0)));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    };
+    go().unwrap_or_default()
+}
+
 pub fn voices() -> Vec<Voice> {
     let mut out: Vec<Voice> = vec![];
     sessions(|path, windows, s, v| unsafe {

@@ -1873,7 +1873,7 @@ impl Panel<'_> {
                 self.ctx.request_repaint();
             }
         } else {
-            theme::text(pa, self.p(330.0, 277.0), Align2::LEFT_CENTER, tr("Discord sedang tidak berbunyi", "Discord makes no sound now"), self.reg(11.0), c.sub, self.u(380.0));
+            theme::text(pa, self.p(330.0, 277.0), Align2::LEFT_CENTER, tr("Tidak ada suara Discord di speaker ini", "No sound from Discord on this speaker"), self.reg(11.0), c.sub, self.u(380.0));
         }
         if let Some((off, _)) = shared::get().mic {
             if self.button(ui, pa, self.q(330.0, 309.0, 512.0, 345.0), "call-mic", if off { tr("Nyalakan mic", "Unmute mic") } else { tr("Bisukan mic", "Mute mic") }, if off { Word::Main } else { Word::Plain }) {

@@ -589,51 +589,6 @@ mod ext {
         let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(path).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut v as *mut _ as *mut c_void, &mut n) };
         (r == 0).then_some(v)
     }
-    pub fn reg_qword(path: &str, name: &str) -> Option<u64> {
-        let (mut v, mut n) = (0u64, 8u32);
-        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(path).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_QWORD, std::ptr::null_mut(), &mut v as *mut _ as *mut c_void, &mut n) };
-        (r == 0).then_some(v)
-    }
-    /// The names of the keys below this one.
-    pub fn reg_keys(path: &str) -> Vec<String> {
-        let mut v = vec![];
-        unsafe {
-            let mut k: HKEY = std::ptr::null_mut();
-            if RegOpenKeyExW(HKEY_CURRENT_USER, wide(path).as_ptr(), 0, KEY_READ, &mut k) != 0 {
-                return v;
-            }
-            for i in 0.. {
-                let mut name = [0u16; 256];
-                let mut n = name.len() as u32;
-                if RegEnumKeyExW(k, i, name.as_mut_ptr(), &mut n, std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) != 0 {
-                    break;
-                }
-                v.push(String::from_utf16_lossy(&name[..n as usize]));
-            }
-            RegCloseKey(k);
-        }
-        v
-    }
-    /// Sleep until something below this key changes, or so long. False: there is no such key.
-    pub fn reg_wait(path: &str, ms: u32) -> bool {
-        unsafe {
-            let mut k: HKEY = std::ptr::null_mut();
-            if RegOpenKeyExW(HKEY_CURRENT_USER, wide(path).as_ptr(), 0, KEY_NOTIFY, &mut k) != 0 {
-                return false;
-            }
-            let bell = CreateEventW(std::ptr::null(), 0, 0, std::ptr::null());
-            let ok = !bell.is_null() && RegNotifyChangeKeyValue(k, 1, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME, bell, 1) == 0;
-            if ok {
-                WaitForSingleObject(bell, ms);
-            }
-            RegCloseKey(k);
-            if !bell.is_null() {
-                CloseHandle(bell);
-            }
-            ok
-        }
-    }
-
     /// The window of the desktop with its icons.
     fn desktop() -> HWND {
         unsafe {

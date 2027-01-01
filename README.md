@@ -52,6 +52,15 @@
 > [!TIP]
 > LaneKit speaks **English** and **Indonesian**. Switch in Settings, no restart needed.
 
+### New in 1.1.0
+
+- **Looks**: six moods, each one click. Wallpaper, panel colour and accent change together, and one click puts everything back.
+- **Widgets on the desktop**: a clock with the way of the sun, the song, your habits of the week, a countdown and a photo. They are off until you want them, lie behind every window, and draw nothing while covered. Drag them where you like.
+- **Tasks and focus** in the Control Center: write a list, start 25 minutes from one of its lines, and the Notch holds new messages until the time is over. Windows' own pop-ups still appear.
+- **Lyrics** that follow the song, in the Control Center and on the song widget. Click a line to go there. Off until you turn it on.
+- **Discord**: messages show who wrote and how many wait. While Discord uses the microphone, a card has its volume, a button for the microphone and the way back to Discord.
+- **Fixed**: the first message after an empty notification list was not announced in the Notch.
+
 ### New in 1.0.2
 
 - **Live wallpaper**: play a video of your own behind the desktop icons, or let rain, snow, petals, leaves, fireflies or stars fall over any wallpaper. You set how much, how fast, the wind and how dark. It stands still while windows cover the desktop, while the screen is off, and on battery if you like.
@@ -141,6 +150,20 @@ Click the Notch or press <kbd>Alt</kbd> + <kbd>B</kbd>.
 </table>
 
 Scroll on the Notch for the volume or the next desktop. Middle click plays or pauses.
+
+### Looks and widgets
+
+<img src="docs/images/looks.jpg" alt="The Lake look with its widgets on the desktop">
+
+Click the palette in the Control Center, or open **Settings → Appearance & Wallpaper → Looks & Widgets**.
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/images/tasks.png" alt="The Tasks tab with a focus that runs"><br><b>Tasks and focus</b><br><sub>Kept on your PC only</sub></td>
+    <td width="33%"><img src="docs/images/lyrics.png" alt="The words of the song under the player"><br><b>Lyrics</b><br><sub>The line that is sung stays in the middle</sub></td>
+    <td width="33%"><img src="docs/images/call.png" alt="The card of a Discord call above the messages"><br><b>Discord</b><br><sub>A call, and who wrote</sub></td>
+  </tr>
+</table>
 
 ### Make it yours
 
@@ -279,6 +302,9 @@ Every animation uses one of three springs, follows your input, and can be turned
 
 - **Your keys stay on your PC.** LaneKit uses a low-level keyboard hook for its shortcuts and never sends what you type anywhere. To help find bugs it keeps the last 160 events of <kbd>Alt</kbd>, <kbd>Win</kbd>, <kbd>Tab</kbd>, <kbd>Shift</kbd>, <kbd>Esc</kbd> and the arrow keys in memory. They reach a file only when you run `--cmd state <file>`.
 - **Once a day LaneKit asks GitHub for the latest release.** The request carries the name "LaneKit" and nothing about you or your PC, though GitHub sees your IP address, as any website does. With **Tell me about new versions** and **Update by itself** both off, it asks only when you press **Check now**. An update is installed only if its size and SHA-256 match what GitHub lists.
+- **Lyrics are off until you turn them on.** Then the title, artist and length of each song go to [lrclib.net](https://lrclib.net), which sees your IP address too. Nothing else is sent, and with lyrics off nothing is.
+- **Tasks and habits** are one file on your PC, `%APPDATA%\LaneKit\tasks.json`.
+- **Discord**: LaneKit reads Windows' own lists of notifications and of programs that use a microphone. It does not touch Discord, its files or your account.
 - **Clipboard history lives in memory** and is gone when you quit.
 - **Windows goes back to how it was.** LaneKit can hide the taskbar and take over touchpad gestures. It notes the original settings first, and a small guardian process restores them even if LaneKit is killed.
 - **Settings** are one file, `%APPDATA%\LaneKit\config.json`.
@@ -344,6 +370,8 @@ Yes. Set **Animations** to *Off* and nothing moves.
 - Windows that run as administrator cannot be pinned.
 - Notification counts come from Windows' own list. An app that sends no Windows notifications has no count.
 - Choosing a speaker uses a Windows interface that Microsoft has not documented. A Windows update could break it.
+- The call card knows that Discord uses a microphone, not who is in the call. A microphone test in Discord looks the same.
+- Not every song has lyrics, and some are timed badly. Widgets lie on the main screen only.
 - Not tested yet: several monitors, touchpad gestures with real fingers, 120 Hz screens, the live wallpaper on a graphics card other than Intel.
 
 ## How it is built
@@ -359,6 +387,8 @@ Yes. Set **Animations** to *Off* and nothing moves.
 | `peek.rs`, `drops.rs`, `badge.rs` | Live windows over an icon, files dropped on it, its number |
 | `day.rs`, `glow.rs` | Where the sun stands, and its light on the Dock and the Notch |
 | `live.rs`, `living.rs` | What falls in a live wallpaper, and the process that paints it behind the icons |
+| `looks.rs`, `desk.rs` | The looks, and the widgets on the desktop |
+| `deeds.rs`, `lyrics.rs`, `calls.rs` | Tasks and habits, the words of a song, and a call in Discord |
 | `rack.rs`, `pin.rs` | The shelf in the Notch, and pinned windows |
 | `glass.rs`, `meter.rs` | The frosted glass, and the readings in the system monitor |
 | `sound.rs` | Speakers, microphone and volume per app |

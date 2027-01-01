@@ -16,6 +16,8 @@ Every change works at once, unless this page says otherwise. Names in **bold** a
 
 On the same page: **Notch backdrop**, **Corner style**.
 
+**In a hurry?** *Settings → Appearance & Wallpaper → Looks & Widgets* has six looks that set wallpaper, theme and accent in one click and turn the widgets on. **Put back** returns everything to how it was before the first one. Click a widget there to turn it on or off, and drag it on the desktop to move it.
+
 ### 2. Wallpaper
 
 *Settings → Appearance & Wallpaper → Wallpaper*

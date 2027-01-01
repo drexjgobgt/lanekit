@@ -387,6 +387,9 @@ impl Face<'_> {
         let cover = Rect::from_min_size(at(18.0, 17.0), Vec2::splat(58.0 * k));
         let low = if self.cfg.lyrics { 0.0 } else { -56.0 };
         let Some(m) = m else {
+            let down = r.height() / k / 2.0 - 46.0; // alone it stands in the middle
+            let at = |x: f32, y: f32| at(x, y + down);
+            let cover = cover.translate(vec2(0.0, down * k));
             pa.rect_filled(cover, 10.0 * k, s.card);
             theme::icon(pa, cover.center(), ic::MUSIC, 22.0 * k, c.sub);
             theme::text(pa, at(90.0, 37.0), Align2::LEFT_CENTER, tr("Tidak ada yang diputar", "Nothing is playing"), self.semi(14.0), c.text, 198.0 * k);

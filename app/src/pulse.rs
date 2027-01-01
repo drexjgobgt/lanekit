@@ -401,10 +401,11 @@ fn notes() {
         let mut s = shared::get();
         s.notes_ok = list.is_some();
         let Some(list) = list else { return };
-        if s.notes == list {
+        let mut known = TOP.lock().unwrap();
+        // an empty list at the start counts too, or the first message after it would not be new
+        if s.notes == list && known.is_some() {
             return;
         }
-        let mut known = TOP.lock().unwrap();
         if let Some(k) = known.as_ref() {
             fresh = list.iter().position(|n| !k.contains(&n.id)).map(|i| crate::notify::Note { many: crate::notify::same(&list[i..]), ..list[i].clone() });
             let new = list.iter().filter(|n| !k.contains(&n.id)).count() as u32;

@@ -1,5 +1,6 @@
-//! Discord uses the microphone: that is a call. Windows writes down which program listens, for
-//! its own privacy page, and that list is all LaneKit looks at. Who is in the call is not known here.
+//! Discord uses the microphone: that is a call. Windows keeps a list of who is connected to a
+//! microphone, and that is all LaneKit looks at. Who is in the call is not known here. (The list
+//! in the registry behind the privacy page would do too, but newer versions of Windows leave it empty.)
 
 use crate::sound::Voice;
 use crate::theme::{ic, tr};
@@ -13,51 +14,46 @@ pub struct Call {
     pub path: String,
     pub since: Instant,
 }
-const LIST: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged";
 
-/// `C:#Users#me#AppData#Local#Discord#app-1.0#Discord.exe` is a path in that list.
-fn path(key: &str) -> Option<String> {
-    let f = key.rsplit('#').next()?.to_lowercase();
-    (f.starts_with("discord") && f.ends_with(".exe")).then(|| key.replace('#', "\\"))
+/// Discord, its test versions too.
+fn is_it(path: &str) -> bool {
+    let f = path.rsplit('\\').next().unwrap_or("").to_lowercase();
+    f.starts_with("discord") && f.ends_with(".exe")
 }
-/// The program that listens now, and for how many seconds.
-fn look() -> Option<(String, u64)> {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() + 11_644_473_600;
-    let found = p::reg_keys(LIST).into_iter().filter_map(|k| {
-        let f = path(&k)?;
-        let at = |n| p::reg_qword(&format!("{LIST}\\{k}"), n);
-        let (from, to) = (at("LastUsedTimeStart")?, at("LastUsedTimeStop")?);
-        (from > 0 && to == 0).then(|| (f, now.saturating_sub(from / 10_000_000)))
-    }).min_by_key(|x| x.1)?;
-    // one that was ended by force leaves its mark behind
-    let name = found.0.rsplit('\\').next()?.to_lowercase();
-    p::processes(|n| n == name).iter().any(|x| x.1.eq_ignore_ascii_case(&found.0)).then_some(found)
+/// The Discord that listens to a microphone now.
+fn look() -> Option<String> {
+    // most of the time it is not even open, and that is quick to see
+    if p::processes(is_it).is_empty() {
+        return None;
+    }
+    crate::sound::listeners().into_iter().find(|f| is_it(f))
 }
-/// Sleeps until Windows changes the list.
+/// Windows tells nobody when a program begins to listen, so this looks now and then.
 pub fn listen() {
+    let mut missed = 0;
     loop {
         let on = shared::get().cfg.call_card;
         let now = on.then(look).flatten();
-        let begun = {
-            let mut s = shared::get();
-            let new = now.as_ref().map(|n| n.0.as_str()) != s.call.as_ref().map(|c| c.path.as_str());
-            if new {
-                s.call = now.as_ref().map(|(path, secs)| Call { path: path.clone(), since: Instant::now().checked_sub(Duration::from_secs(*secs)).unwrap_or_else(Instant::now) });
+        // one silent look is a change of microphone, not the end
+        missed = if now.is_some() { 0 } else { missed + 1 };
+        if now.is_some() || missed > 1 || !on {
+            let begun = {
+                let mut s = shared::get();
+                let new = now.as_deref() != s.call.as_ref().map(|c| c.path.as_str());
+                if new {
+                    s.call = now.map(|path| Call { path, since: Instant::now() });
+                }
+                new.then(|| (s.call.is_some(), s.cfg.notif_quiet || s.focus.is_some()))
+            };
+            if let Some((there, quiet)) = begun {
+                if there && !quiet {
+                    crate::wm::push_ui(crate::wm::UiEvent::Sign(ic::PHONE, tr("Discord memakai mikrofon", "Discord uses the microphone").into(), false));
+                }
+                ask_voice();
+                crate::pulse::repaint(crate::NOTCH_ID);
             }
-            new.then(|| (s.call.is_some(), s.cfg.notif_quiet || s.focus.is_some()))
-        };
-        if let Some((there, quiet)) = begun {
-            if there && !quiet {
-                crate::wm::push_ui(crate::wm::UiEvent::Sign(ic::PHONE, tr("Discord memakai mikrofon", "Discord uses the microphone").into(), false));
-            }
-            ask_voice();
-            crate::pulse::repaint(crate::NOTCH_ID);
         }
-        // a program that is killed changes nothing in the list, so a call is looked after
-        if !p::reg_wait(LIST, if now.is_some() { 4000 } else { 60_000 }) {
-            std::thread::sleep(Duration::from_secs(20)); // Windows has no such list yet
-        }
-        std::thread::sleep(Duration::from_millis(120)); // one change is written in several steps
+        std::thread::sleep(Duration::from_secs(3));
     }
 }
 
@@ -110,14 +106,25 @@ pub fn demo() {
 mod tests {
     #[test]
     fn only_discord() {
-        assert_eq!(super::path("C:#Users#me#AppData#Local#Discord#app-1.0.9#Discord.exe").as_deref(), Some(r"C:\Users\me\AppData\Local\Discord\app-1.0.9\Discord.exe"));
-        assert!(super::path("C:#Apps#DiscordPTB.exe").is_some());
-        for k in ["C:#Discord#Update.exe", "C:#Apps#NotDiscord.exe", "C:#Apps#chrome.exe", "", "discord"] {
-            assert!(super::path(k).is_none(), "{k}");
+        for f in [r"C:\Users\me\AppData\Local\Discord\app-1.0.9\Discord.exe", r"C:\Apps\DiscordPTB.exe"] {
+            assert!(super::is_it(f), "{f}");
         }
-        // whether somebody talks here is private: only that it answers
+        for f in [r"C:\Discord\Update.exe", r"C:\Apps\NotDiscord.exe", r"C:\Apps\chrome.exe", "", "discord"] {
+            assert!(!super::is_it(f), "{f}");
+        }
+        // whether somebody talks here is private: only that it answers, and how soon
         let t = std::time::Instant::now();
-        let _ = super::look();
-        println!("looked in {:?}", t.elapsed());
+        let _ = crate::sound::listeners();
+        println!("listeners in {:?}", t.elapsed());
+        let t = std::time::Instant::now();
+        let _ = crate::platform::processes(super::is_it);
+        println!("programs in {:?}", t.elapsed());
+    }
+
+    /// For the tests on the screen: they wait while somebody is in a call.
+    #[test]
+    #[ignore]
+    fn is_there_a_call() {
+        println!("call: {}", super::look().is_some());
     }
 }
