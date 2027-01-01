@@ -48,6 +48,12 @@ pub struct Pal {
     pub shell_card: Color32,
 }
 
+/// A theme by its name, those of the looks too.
+pub fn preset(id: &str) -> (&'static str, &'static str, &'static str, &'static str, u32, u32) {
+    let look = || crate::looks::find(id).map(|l| (l.id, "", "", l.name(), l.base, l.accent));
+    PRESETS.iter().find(|p| p.0 == id).copied().or_else(look).unwrap_or(PRESETS[0])
+}
+
 pub const GREEN: Color32 = Color32::from_rgb(0x30, 0xD1, 0x58);
 pub const ORANGE: Color32 = Color32::from_rgb(0xFF, 0x9F, 0x0A);
 pub const RED: Color32 = Color32::from_rgb(0xFF, 0x45, 0x3A);
@@ -97,7 +103,7 @@ pub fn tr<'a>(id: &'a str, en: &'a str) -> &'a str {
 }
 
 pub fn accent_of(cfg: &Config) -> Color32 {
-    let preset = PRESETS.iter().find(|p| p.0 == cfg.theme).unwrap_or(&PRESETS[0]);
+    let preset = preset(&cfg.theme);
     match cfg.accent_source.as_str() {
         "custom" => parse_hex(&cfg.custom_accent_hex).unwrap_or(hex(preset.5)),
         "theme" => hex(preset.5),
@@ -106,7 +112,7 @@ pub fn accent_of(cfg: &Config) -> Color32 {
 }
 
 fn build(cfg: &Config) -> Pal {
-    let preset = PRESETS.iter().find(|p| p.0 == cfg.theme).unwrap_or(&PRESETS[0]);
+    let preset = preset(&cfg.theme);
     let dark = match cfg.color_mode.as_str() {
         "dark" => true,
         "light" => false,
@@ -125,7 +131,11 @@ fn build(cfg: &Config) -> Pal {
             raised: if pure { hex(0x1F1F21) } else { w(bg, 0.12) },
             border: if pure { hex(0x232327) } else { w(bg, 0.13) },
             text: hex(0xF4F4F6),
-            sub: hex(0xA1A2AA),
+            sub: {
+                // a coloured panel is a little lighter than a grey one
+                let on = w(bg, 0.12);
+                (0..8).map(|i| mix(hex(0xA1A2AA), Color32::WHITE, i as f32 * 0.06)).find(|s| contrast(*s, on) >= 4.55).unwrap_or(Color32::WHITE)
+            },
             seg: if pure { hex(0x0B0B0D) } else { w(bg, 0.015) },
             seg_on: if pure { hex(0x484849) } else { w(bg, 0.26) },
             off: if pure { hex(0x3E3E42) } else { w(bg, 0.25) },
@@ -358,6 +368,9 @@ pub mod ic {
     pub const SCREEN: &str = "\u{E7F4}";
     pub const HEADPHONES: &str = "\u{E7F6}";
     pub const COPY: &str = "\u{E8C8}";
+    pub const PHONE: &str = "\u{E717}";
+    pub const TASKS: &str = "\u{E9D5}";
+    pub const CALENDAR: &str = "\u{E787}";
 }
 
 /// Draw the letters and signs of the Control Center once, off the main thread.
@@ -537,7 +550,7 @@ mod tests {
     #[test]
     fn text_is_readable_in_every_theme() {
         let mut low = vec![];
-        for p in PRESETS {
+        for p in PRESETS.iter().map(|p| p.0).chain(crate::looks::ALL.iter().map(|l| l.id)).map(preset) {
             for mode in ["dark", "light"] {
                 let c = build(&Config { theme: p.0.into(), color_mode: mode.into(), accent_source: "theme".into(), ..Default::default() });
                 for (n, on) in [("bg", c.bg), ("side", c.side), ("card", c.card), ("raised", c.raised), ("seg", c.seg), ("shell", c.shell), ("shell_card", c.shell_card)] {

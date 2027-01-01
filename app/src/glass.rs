@@ -39,7 +39,7 @@ pub fn skin(cfg: &Config) -> Skin {
     let (w, b) = (|a: u8| Color32::from_rgba_premultiplied(a, a, a, a), Color32::from_black_alpha);
     let s = if p.dark {
         let lav = if own { p.accent } else { hex(0xAF9FF6) };
-        Skin { c: p, lav, bar: if own { [mix(lav, Color32::BLACK, 0.12), mix(lav, Color32::WHITE, 0.3)] } else { [hex(0x868CF0), hex(0xD2B0F5)] }, on: Color32::BLACK, amber: hex(0xEBAF64), cyan: hex(0x5FD3E6), card: w(15), over: w(30), edge: w(20), track: w(30), base: hex(0x1C1F2D), pic: false }
+        Skin { c: p, lav, bar: if own { [mix(lav, Color32::BLACK, 0.12), mix(lav, Color32::WHITE, 0.3)] } else { [hex(0x868CF0), hex(0xD2B0F5)] }, on: Color32::BLACK, amber: hex(0xEBAF64), cyan: hex(0x5FD3E6), card: w(15), over: w(30), edge: w(20), track: w(30), base: crate::looks::find(&cfg.theme).map_or(hex(0x1C1F2D), |l| hex(l.base)), pic: false }
     } else {
         let lav = if own { p.accent } else { hex(0x6A55CE) };
         Skin { c: p, lav, bar: if own { [mix(lav, Color32::BLACK, 0.1), mix(lav, Color32::WHITE, 0.25)] } else { [hex(0x6E78E0), hex(0xA986DE)] }, on: Color32::WHITE, amber: hex(0x9A5B12), cyan: hex(0x0B6B80), card: w(120), over: w(190), edge: b(20), track: b(30), base: hex(0xEEEFF7), pic: false }
@@ -98,7 +98,7 @@ pub fn forget() {
 }
 
 /// How strong the tint has to be until small letters on a card can be read on every part.
-fn need(base: Color32, card: Color32, ink: Color32, parts: [Color32; 2], least: f32) -> f32 {
+pub fn need(base: Color32, card: Color32, ink: Color32, parts: [Color32; 2], least: f32) -> f32 {
     let on = |part: Color32, t: f32| { let g = mix(part, base, t); let a = card.a() as f32 / 255.0; let f = |g: u8, c: u8| (c as f32 + g as f32 * (1.0 - a)).round().min(255.0) as u8; Color32::from_rgb(f(g.r(), card.r()), f(g.g(), card.g()), f(g.b(), card.b())) };
     (0..=50).map(|i| i as f32 / 50.0).filter(|t| *t >= least).find(|t| parts.iter().all(|q| contrast(on(*q, *t), ink) >= 4.6)).unwrap_or(1.0)
 }
@@ -250,6 +250,13 @@ mod tests {
                 }
             }
             assert!(contrast(s.lav, s.on) >= 4.5, "{mode}: {}", contrast(s.lav, s.on));
+        }
+        for l in &crate::looks::ALL {
+            let cfg = Config { theme: l.id.into(), accent_source: "theme".into(), ..Default::default() };
+            theme::apply(&egui::Context::default(), &cfg);
+            let s = skin(&cfg);
+            let t = need(s.base, s.over, s.c.sub, [Color32::WHITE, Color32::BLACK], 0.6);
+            assert!(t < 1.0 && contrast(s.lav, s.on) >= 4.5 && contrast(s.base, s.lav) >= 4.5, "{} {t} {}", l.id, contrast(s.base, s.lav));
         }
         theme::apply(&egui::Context::default(), &Config::default());
     }

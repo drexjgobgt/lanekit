@@ -202,6 +202,21 @@ config! {
     sun_city: String = String::new();               // a name from day::CITIES; empty = from the country and time zone
     daylight_shell: bool = true;                    // the Dock and the Notch catch that light
 
+    // looks, and what lies on the desktop
+    look: String = String::new();                   // see looks::ALL; empty = none
+    look_before: Option<crate::looks::Before> = None; // how it was before the first one
+    widgets: Vec<String> = vec![];                  // those that are shown, see desk::ALL
+    widget_places: std::collections::BTreeMap<String, [i32; 2]> = std::collections::BTreeMap::new(); // in points, from the corner of the screen
+    count_name: String = String::new();             // the countdown; empty = the next new year
+    count_from: String = String::new();             // 2027-01-30
+    count_to: String = String::new();
+    photo: String = String::new();                  // empty = a painting
+
+    // around the day
+    lyrics: bool = false;                           // asks lrclib.net for the words of each song
+    focus_minutes: u32 = 25;
+    call_card: bool = true;                         // Discord in a call
+
     // plugins
     plugin_clipboard: bool = true;
     clipboard_max: u32 = 50;

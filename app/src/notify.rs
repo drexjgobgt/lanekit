@@ -13,6 +13,19 @@ pub struct Note {
     pub title: String,
     pub body: String,
     pub at: String,
+    /// how many of the same sender wait, when it is announced
+    pub many: u32,
+}
+impl Note {
+    /// A chat: the title is who wrote it. The colour of the app.
+    pub fn chat(&self) -> Option<egui::Color32> {
+        let t = format!("{} {}", self.app, self.target).to_lowercase();
+        [("discord", 0x5865F2), ("whatsapp", 0x1F9E55), ("telegram", 0x2A8FCB), ("signal", 0x3A76F0), ("messenger", 0x7A5CF0), ("slack", 0x7C3085)].iter().find(|c| t.contains(c.0)).map(|c| crate::theme::hex(c.1)).filter(|_| self.title != self.app)
+    }
+}
+/// How many at the head of the list are from the same sender as the first one.
+pub fn same(l: &[Note]) -> u32 {
+    l.first().map_or(0, |a| l.iter().take_while(|b| b.title == a.title && b.app == a.app).count() as u32)
 }
 
 fn clock(windows_ticks: i64) -> String {
@@ -72,6 +85,14 @@ pub fn remove(id: Option<u32>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn several_from_one_sender() {
+        let n = |title: &str, app: &str| super::Note { title: title.into(), app: app.into(), ..Default::default() };
+        let l = [n("Raka", "Discord"), n("Raka", "Discord"), n("Mira", "Discord"), n("Raka", "Discord")];
+        assert_eq!((super::same(&l), super::same(&l[2..]), super::same(&[])), (2, 1, 0));
+        assert!(l[0].chat().is_some() && n("Mail", "Outlook").chat().is_none() && n("Discord", "Discord").chat().is_none());
+    }
+
     #[test]
     fn windows_answers() {
         let t = std::time::Instant::now();

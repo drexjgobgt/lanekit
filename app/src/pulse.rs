@@ -47,6 +47,7 @@ pub fn configure(cfg: &Config) {
             p::capture_exclude(h, !cfg.show_in_capture);
         }
     }
+    crate::desk::configure(cfg);
     taskbar(cfg.hide_taskbar && cfg.dock_enabled);
     let c = cfg.clone();
     std::thread::spawn(move || touchpad::apply_takeover(&c));
@@ -118,6 +119,15 @@ pub fn command(s: &str) {
             Action::Settings
         }
         "update" => return crate::update::press(),
+        "look" => {
+            let arg = arg.to_string();
+            std::thread::spawn(move || crate::looks::choose(&arg));
+            return;
+        }
+        "focus-on" => {
+            shared::get().begin_focus("", n as u32);
+            return repaint(crate::NOTCH_ID);
+        }
         "focus" => Action::Focus(arg.trim().parse().unwrap_or(0)),
         "run" => Action::Run,
         "close" => Action::Close(arg.trim().parse().unwrap_or(0)),
@@ -183,6 +193,7 @@ fn write_state(path: &str) {
     let player = crate::control::player().map(|v| serde_json::json!([v.name, v.volume, v.muted]));
     let rack = crate::rack::state();
     let pins = crate::pin::state();
+    let widgets = crate::desk::state();
     let signs = crate::notch::SIGNS.lock().unwrap().map(|r| [r.l, r.t, r.r, r.b]);
     let v = crate::meter::view();
     let last = |r: &crate::meter::Row| r.back().copied();
@@ -198,9 +209,9 @@ fn write_state(path: &str) {
     let icons: Vec<_> = icons.iter().map(|i| r(i.1)).collect();
     let j = serde_json::json!({
         "desktop": desk.0 + 1, "count": desk.1,
-        "pins": pins, "overlay": s.ov.map(|o| format!("{o:?}")), "placed": placed,
+        "pins": pins, "widgets": widgets, "look": s.cfg.look, "overlay": s.ov.map(|o| format!("{o:?}")), "placed": placed,
         "dock": {"show": s.dock.show, "by": s.dock.by, "rest": r(s.dock.rest), "live": r(s.dock.live), "hover": s.dock.hover, "icons": icons, "peek": peek, "badges": badges, "carry": crate::drops::carrying(), "raised": raised},
-        "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "rack": s.rack.is_some(), "shelf": rack, "signs": signs, "cc": cc, "player": player, "page": page, "tab": tab, "meter": meter, "night": s.night, "hud": s.hud.as_ref().map(|h| format!("{:?}", h.0).split(['(', ' ']).next().unwrap_or("").to_string()), "timer": s.timer.map(|t| t.0.saturating_duration_since(Instant::now()).as_secs()), "awake": s.awake, "mic": s.mic, "outs": s.outs.iter().map(|o| serde_json::json!([o.short(&s.outs), o.on, o.made, o.id])).collect::<Vec<_>>()}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
+        "notch": {"show": s.notch.show, "rest": r(s.notch.rest), "live": r(s.notch.live), "panel": s.panel, "rack": s.rack.is_some(), "shelf": rack, "signs": signs, "cc": cc, "player": player, "page": page, "tab": tab, "meter": meter, "night": s.night, "hud": s.hud.as_ref().map(|h| format!("{:?}", h.0).split(['(', ' ']).next().unwrap_or("").to_string()), "timer": s.timer.map(|t| t.0.saturating_duration_since(Instant::now()).as_secs()), "focus": s.focus.as_ref().map(|f| serde_json::json!([f.task, f.held, f.rest.is_some()])), "call": s.call.as_ref().map(|c| c.since.elapsed().as_secs()), "awake": s.awake, "mic": s.mic, "outs": s.outs.iter().map(|o| serde_json::json!([o.short(&s.outs), o.on, o.made, o.id])).collect::<Vec<_>>()}, "notes": s.notes.len(), "notes_ok": s.notes_ok, "unseen": s.unseen, "playing": s.media.as_ref().is_some_and(|m| m.playing),
         "settings": s.settings_open, "clips": s.clips.len(), "apps": s.apps.len(), "stats": format!("{:?}", s.stats),
         "windows": s.wins.iter().map(|w| serde_json::json!({"hwnd": w.hwnd, "title": w.title, "desktop": w.desktop + 1, "minimized": w.minimized, "frame": r(w.frame), "icon": seats.get(&w.hwnd).map(|q| r(*q))})).collect::<Vec<_>>(),
         "paints": crate::PAINTS.iter().map(|p| p.load(Ordering::Relaxed)).collect::<Vec<_>>(), "refreshes": REFRESHES.load(Ordering::Relaxed),
@@ -223,6 +234,7 @@ pub fn start(ctx: &egui::Context) {
     std::thread::Builder::new().name("pulse".into()).spawn(beat).unwrap();
     std::thread::spawn(crate::rack::tidy);
     std::thread::Builder::new().name("ears".into()).spawn(crate::sound::listen).unwrap();
+    std::thread::Builder::new().name("calls".into()).spawn(crate::calls::listen).unwrap();
     // so that the first panel has its numbers from the first picture
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(4));
@@ -260,15 +272,17 @@ fn status() {
         crate::meter::tick(st.cpu, st.ram);
         let (panel, music) = {
             let s = shared::get();
-            (s.panel, s.cfg.show_music)
+            (s.panel, s.cfg.show_music || crate::desk::on(&s.cfg, "song"))
         };
         let media = (music && n % 3 == 0 || panel).then(sys::media);
         if panel {
+            crate::calls::ask_voice();
             crate::control::ask_player(media.as_ref().and_then(|m| m.as_ref()).map(|m| m.app_id.as_str()));
         }
         let vol = (panel || n % 10 == 0).then(sys::volume).flatten();
         let now = chrono::Local::now().format("%H:%M").to_string();
         let mut changed = now != minute;
+        let mut song = false;
         minute = now;
         {
             let mut s = shared::get();
@@ -290,10 +304,11 @@ fn status() {
             }
             if let Some(m) = media {
                 let new = |a: &Option<sys::Media>| a.as_ref().filter(|m| m.playing).map(|m| m.title.clone());
-                if s.cfg.live_song && n > 3 && new(&m).is_some() && new(&m) != s.media.as_ref().map(|m| m.title.clone()) && !s.panel {
+                if s.cfg.show_music && s.cfg.live_song && n > 3 && new(&m).is_some() && new(&m) != s.media.as_ref().map(|m| m.title.clone()) && !s.panel {
                     s.hud = Some((Hud::Song, Instant::now()));
                 }
-                changed |= s.media != m;
+                song = s.media != m;
+                changed |= song;
                 s.media = m;
             }
             if let Some(v) = vol {
@@ -304,6 +319,9 @@ fn status() {
         if changed {
             drawn = Instant::now();
             repaint(crate::NOTCH_ID);
+        }
+        if song {
+            crate::desk::repaint("song");
         }
         {
             let open = {
@@ -388,7 +406,12 @@ fn notes() {
         }
         let mut known = TOP.lock().unwrap();
         if let Some(k) = known.as_ref() {
-            fresh = list.iter().find(|n| !k.contains(&n.id)).cloned();
+            fresh = list.iter().position(|n| !k.contains(&n.id)).map(|i| crate::notify::Note { many: crate::notify::same(&list[i..]), ..list[i].clone() });
+            let new = list.iter().filter(|n| !k.contains(&n.id)).count() as u32;
+            if let Some(f) = s.focus.as_mut() {
+                f.held += new;
+                fresh = None;
+            }
         }
         *known = Some(list.iter().map(|n| n.id).collect());
         s.unseen = !list.is_empty() && (s.unseen || fresh.is_some()) && !s.panel;
@@ -620,6 +643,8 @@ fn beat() {
             touchpad::keep_taken_over();
             crate::border::update(&cfg);
             crate::pin::check();
+            let (wins, cur) = { let s = shared::get(); if s.cfg.widgets.is_empty() { (vec![], 0) } else { (s.wins.clone(), s.desktops.0) } };
+            crate::desk::keep(&wins, cur);
         }
         if slow % 25 == 0 && cfg.anticheat_guard {
             let game = p::fullscreen_game();
@@ -745,7 +770,12 @@ fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, t
     let rang = s.timer.is_some_and(|t| t.0 <= Instant::now());
     if rang {
         s.timer = None;
-        s.hud = Some((Hud::Badge(crate::theme::tr("Waktu habis", "Time is up").into()), Instant::now() + Duration::from_secs(4)));
+        let say = match s.focus.take() {
+            Some(f) if f.held > 0 => format!("{}  ·  {}", crate::theme::tr("Fokus selesai", "Focus is over"), crate::control::held(f.held)),
+            Some(_) => crate::theme::tr("Fokus selesai", "Focus is over").into(),
+            None => crate::theme::tr("Waktu habis", "Time is up").into(),
+        };
+        s.hud = Some((Hud::Badge(say), Instant::now() + Duration::from_secs(4)));
         panel_changed = true;
     }
     drop(s);

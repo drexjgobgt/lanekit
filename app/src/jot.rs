@@ -15,12 +15,13 @@ static DAYS: Mutex<Option<Days>> = Mutex::new(None);
 fn with<R>(f: impl FnOnce(&mut Days) -> R) -> R {
     f(DAYS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| if crate::shared::is_demo() { Days::new() } else { read(&Config::dir().join("days.json")) }))
 }
-fn read(path: &Path) -> Days {
-    let Ok(s) = std::fs::read_to_string(path) else { return Days::new() };
+/// A small file of ours. One that is broken is kept beside it.
+pub fn read<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    let Ok(s) = std::fs::read_to_string(path) else { return T::default() };
     serde_json::from_str(&s).unwrap_or_else(|_| {
         // not ours to throw away: the next save would write over it
         let _ = std::fs::rename(path, path.with_extension("json.bad"));
-        Days::new()
+        T::default()
     })
 }
 pub fn get(d: NaiveDate) -> String {
@@ -40,7 +41,7 @@ pub fn save() {
     let _ = std::fs::create_dir_all(Config::dir());
     write(&Config::dir().join("days.json"), &days);
 }
-fn write(path: &Path, days: &Days) {
+pub fn write<T: serde::Serialize>(path: &Path, days: &T) {
     let tmp = path.with_extension("json.tmp");
     if serde_json::to_string_pretty(days).is_ok_and(|s| std::fs::write(&tmp, s).is_ok()) {
         let _ = std::fs::rename(tmp, path);
@@ -57,10 +58,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("days.json");
         let d = NaiveDate::from_ymd_opt(2026, 12, 30).unwrap().to_string();
-        write(&f, &[(d.clone(), "Rapat jam 3 日本".to_string())].into());
-        assert_eq!(read(&f)[&d], "Rapat jam 3 日本");
+        write(&f, &Days::from([(d.clone(), "Rapat jam 3 日本".to_string())]));
+        assert_eq!(read::<Days>(&f)[&d], "Rapat jam 3 日本");
         std::fs::write(&f, "{half").unwrap();
-        assert!(read(&f).is_empty());
+        assert!(read::<Days>(&f).is_empty());
         assert_eq!(std::fs::read_to_string(dir.join("days.json.bad")).unwrap(), "{half");
         std::fs::remove_dir_all(dir).unwrap();
     }

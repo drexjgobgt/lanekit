@@ -49,6 +49,10 @@ pub struct Facts<'a> {
     pub clock: &'a str,
     pub bt: bool,
     pub timer: Option<(String, f32)>,
+    /// the timer belongs to a stretch of work, maybe one that stands still
+    pub focus: Option<bool>,
+    /// how long Discord has used the microphone
+    pub call: Option<String>,
     /// the microphone is muted; false: only the one apps listen to
     pub mute: Option<bool>,
     /// how many things wait on the shelf
@@ -111,9 +115,15 @@ fn item(pa: &Painter, id: &str, x: f32, y: f32, k: f32, cfg: &Config, a: &Facts,
         "timer" => {
             let Some((s, part)) = &a.timer else { return 0.0 };
             if draw {
-                ring(pa, pos2(x + 7.0 * k, y), 5.5 * k, 2.0 * k, *part, theme::ORANGE, alpha(fg, 0.2));
+                let c = match a.focus { None => theme::ORANGE, Some(still) => alpha(c_shelf(cfg), if still { 0.5 } else { 1.0 }) };
+                ring(pa, pos2(x + 7.0 * k, y), 5.5 * k, 2.0 * k, *part, c, alpha(fg, 0.2));
             }
             19.0 * k + label(x + 19.0 * k, s)
+        }
+        "call" => {
+            let Some(t) = &a.call else { return 0.0 };
+            sign(x, ic::PHONE, mix(theme::hex(BLURPLE), fg, 0.25));
+            17.0 * k + label(x + 17.0 * k, t)
         }
         "mic" => {
             sign(x, ic::MIC_OFF, if a.mute == Some(true) { theme::RED } else { theme::ORANGE });
@@ -145,6 +155,17 @@ fn item(pa: &Painter, id: &str, x: f32, y: f32, k: f32, cfg: &Config, a: &Facts,
         _ => 0.0,
     }
 }
+/// Discord.
+pub const BLURPLE: u32 = 0x5865F2;
+/// Who wrote: the first letter on the colour of the app, and the app itself at its edge.
+pub fn avatar(ctx: &egui::Context, pa: &Painter, at: Pos2, r: f32, n: &crate::notify::Note, c: Color32, ground: Color32) {
+    pa.circle_filled(at, r, c);
+    let first = n.title.chars().find(|c| c.is_alphanumeric()).map_or("?".into(), |c| c.to_uppercase().to_string());
+    pa.text(at, Align2::CENTER_CENTER, first, semi(r * 0.94), Color32::WHITE);
+    let q = Rect::from_center_size(at + Vec2::splat(r * 0.74), Vec2::splat(r * 0.84));
+    pa.circle_filled(q.center(), r * 0.56, ground);
+    crate::overlay::win_icon(ctx, pa, q, &n.target, &n.app, 1.0);
+}
 /// The colour of the shelf: the one of the Control Center.
 fn c_shelf(cfg: &Config) -> Color32 {
     crate::glass::skin(cfg).lav
@@ -170,6 +191,9 @@ fn lay<'a>(pa: &Painter, r: Rect, k: f32, cfg: &'a Config, a: &Facts) -> (Vec<(&
     }
     if a.timer.is_some() {
         right.insert(0, "timer");
+    }
+    if a.call.is_some() {
+        right.insert(0, "call");
     }
     if a.shelf > 0 {
         right.insert(0, "shelf");
@@ -251,7 +275,7 @@ pub struct Cover {
     pub soft: egui::TextureId,
     pub veil: f32,
 }
-fn cover(ctx: &egui::Context, m: Option<&Media>) -> Option<Cover> {
+pub fn cover(ctx: &egui::Context, m: Option<&Media>) -> Option<Cover> {
     type Kept = Option<(usize, [egui::TextureHandle; 2], f32)>;
     static TEX: Mutex<Kept> = Mutex::new(None);
     let art = m?.art.clone()?;
@@ -405,6 +429,22 @@ fn message(ctx: &egui::Context, pa: &Painter, r: Rect, h: &Hud, dot: f32, vol: f
             pa.text(pos2(r.left() + 45.0, y), Align2::LEFT_CENTER, if *on { tr("Mengisi daya", "Charging") } else { tr("Pakai baterai", "On battery") }, semi(12.0), c.text);
             pa.text(pos2(r.right() - 18.0, y), Align2::RIGHT_CENTER, format!("{v}%"), semi(12.0), tint);
         }
+        Hud::Note(n) if n.chat().is_some() => {
+            let tint = n.chat().unwrap_or(c.fill);
+            avatar(ctx, pa, pos2(r.left() + 36.0, y), 18.0, n, tint, c.shell);
+            let x = r.left() + 68.0;
+            let mut end = r.right() - 20.0;
+            if n.many > 1 {
+                let g = pa.layout_no_wrap(n.many.min(99).to_string(), semi(11.0), Color32::WHITE);
+                let q = Rect::from_center_size(pos2(r.right() - 32.0, y), vec2((g.size().x + 14.0).max(22.0), 22.0));
+                pa.rect_filled(q, 10.0, tint);
+                pa.galley(q.center() - g.size() / 2.0, g, Color32::WHITE);
+                end = q.left() - 12.0;
+            }
+            let w = theme::text(pa, pos2(x, y - 9.0), Align2::LEFT_CENTER, &n.title, semi(12.0), c.text, end - x - 70.0);
+            theme::text(pa, pos2(x + w + 8.0, y - 9.0), Align2::LEFT_CENTER, &n.app, reg(10.0), c.sub, end - x - w - 8.0);
+            theme::text(pa, pos2(x, y + 10.0), Align2::LEFT_CENTER, &n.body, reg(11.0), c.sub, end - x);
+        }
         Hud::Note(n) => {
             crate::overlay::win_icon(ctx, pa, Rect::from_center_size(pos2(r.left() + 36.0, y), Vec2::splat(34.0)), &n.target, &n.app, 1.0);
             let (x, w) = (r.left() + 64.0, r.width() - 84.0);
@@ -428,12 +468,12 @@ fn message(ctx: &egui::Context, pa: &Painter, r: Rect, h: &Hud, dot: f32, vol: f
 }
 
 pub fn paint(ctx: &egui::Context, demo: bool) {
-    let (cfg, st, media, hud, since, show, hover, panel, desk, bt, low, rack, timer, unseen, mic) = {
+    let (cfg, st, media, hud, since, show, hover, panel, desk, bt, low, rack, timer, unseen, mic, focus, call) = {
         let s = shared::get();
         if !demo {
             crate::hotkeys::watch_panel(s.panel || s.rack.is_some()); // a button in the panel may have closed it
         }
-        (s.cfg.clone(), s.stats.clone(), s.media.clone(), s.hud.clone().map(|h| h.0), s.hud.as_ref().map(|h| h.1), s.notch.show, s.notch.hover, s.panel, s.desktops, s.radios.bluetooth == Some(true), s.low_battery(), s.rack, s.timer, s.unseen, s.mic)
+        (s.cfg.clone(), s.stats.clone(), s.media.clone(), s.hud.clone().map(|h| h.0), s.hud.as_ref().map(|h| h.1), s.notch.show, s.notch.hover, s.panel, s.desktops, s.radios.bluetooth == Some(true), s.low_battery(), s.rack, s.clock(), s.unseen && s.focus.is_none(), s.mic, s.focus.as_ref().map(|f| f.rest.is_some()), s.call.as_ref().map(|c| c.since))
     };
     let cover = cover(ctx, media.as_ref());
     let art = cover.map(|c| c.sharp);
@@ -461,7 +501,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
     // ---- how big the bar wants to be
     let pa0 = ctx.layer_painter(egui::LayerId::background());
     let song = cfg.show_music && media.as_ref().is_some_and(|m| m.playing);
-    let facts = Facts { st: &st, media: media.as_ref(), art, clock: &clock(&cfg), bt, mute: mic.filter(|m| m.0).map(|m| m.1), shelf: if cfg.rack { crate::rack::count() } else { 0 }, timer: timer.map(|t| (control::left(t), t.0.saturating_duration_since(std::time::Instant::now()).as_secs_f32() / t.1.max(1) as f32)), time: (hover && song).then_some(now) };
+    let facts = Facts { st: &st, media: media.as_ref(), art, clock: &clock(&cfg), bt, focus, call: call.map(|t| { let m = t.elapsed().as_secs() / 60; if m < 60 { format!("{m} {}", tr("mnt", "min")) } else { format!("{}:{:02}", m / 60, m % 60) } }), mute: mic.filter(|m| m.0).map(|m| m.1), shelf: if cfg.rack { crate::rack::count() } else { 0 }, timer: timer.map(|t| (control::left(t), t.0.saturating_duration_since(std::time::Instant::now()).as_secs_f32() / t.1.max(1) as f32)), time: (hover && song).then_some(now) };
     let bar_h = if island { 28.0 } else { H };
     let plain = vec2(if cfg.notch_size == "wide" { W } else { (status(&pa0, Rect::ZERO, 1.0, &cfg, &facts, c.text, false).max(desk.1 as f32 * 14.0 + 60.0) / 4.0).ceil().clamp(30.0, W * 1.25 / 4.0) * 4.0 }, bar_h);
     if let Some(h) = &hud {
@@ -790,12 +830,14 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
     } else if !show {
     } else if song && (panel || hover) || matches!(hud, Some(Hud::Song)) {
         ctx.request_repaint_after(Duration::from_millis(33)); // the bars of the song
-    } else if timer.is_some() {
+    } else if timer.is_some() && focus != Some(true) {
         // just after the second that is shown is over
         let ms = timer.map_or(0, |t| t.0.saturating_duration_since(std::time::Instant::now()).subsec_millis());
         ctx.request_repaint_after(Duration::from_millis(ms as u64 + 20));
     } else if panel {
         ctx.request_repaint_after(Duration::from_millis(1000));
+    } else if let Some(t) = call {
+        ctx.request_repaint_after(Duration::from_millis(60_050 - t.elapsed().as_millis() as u64 % 60_000));
     }
     drop(g);
     if fx::NOTCH.load(Ordering::Relaxed) == 0 {

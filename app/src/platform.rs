@@ -589,6 +589,108 @@ mod ext {
         let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(path).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut v as *mut _ as *mut c_void, &mut n) };
         (r == 0).then_some(v)
     }
+    pub fn reg_qword(path: &str, name: &str) -> Option<u64> {
+        let (mut v, mut n) = (0u64, 8u32);
+        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(path).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_QWORD, std::ptr::null_mut(), &mut v as *mut _ as *mut c_void, &mut n) };
+        (r == 0).then_some(v)
+    }
+    /// The names of the keys below this one.
+    pub fn reg_keys(path: &str) -> Vec<String> {
+        let mut v = vec![];
+        unsafe {
+            let mut k: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, wide(path).as_ptr(), 0, KEY_READ, &mut k) != 0 {
+                return v;
+            }
+            for i in 0.. {
+                let mut name = [0u16; 256];
+                let mut n = name.len() as u32;
+                if RegEnumKeyExW(k, i, name.as_mut_ptr(), &mut n, std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) != 0 {
+                    break;
+                }
+                v.push(String::from_utf16_lossy(&name[..n as usize]));
+            }
+            RegCloseKey(k);
+        }
+        v
+    }
+    /// Sleep until something below this key changes, or so long. False: there is no such key.
+    pub fn reg_wait(path: &str, ms: u32) -> bool {
+        unsafe {
+            let mut k: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(HKEY_CURRENT_USER, wide(path).as_ptr(), 0, KEY_NOTIFY, &mut k) != 0 {
+                return false;
+            }
+            let bell = CreateEventW(std::ptr::null(), 0, 0, std::ptr::null());
+            let ok = !bell.is_null() && RegNotifyChangeKeyValue(k, 1, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME, bell, 1) == 0;
+            if ok {
+                WaitForSingleObject(bell, ms);
+            }
+            RegCloseKey(k);
+            if !bell.is_null() {
+                CloseHandle(bell);
+            }
+            ok
+        }
+    }
+
+    /// The window of the desktop with its icons.
+    fn desktop() -> HWND {
+        unsafe {
+            let (view, main) = (wide("SHELLDLL_DefView"), FindWindowW(wide("Progman").as_ptr(), std::ptr::null()));
+            if !FindWindowExW(main, std::ptr::null_mut(), view.as_ptr(), std::ptr::null()).is_null() {
+                return main;
+            }
+            // on some versions of Windows the icons live in another window
+            let mut w: HWND = std::ptr::null_mut();
+            loop {
+                w = FindWindowExW(std::ptr::null_mut(), w, wide("WorkerW").as_ptr(), std::ptr::null());
+                if w.is_null() {
+                    return main;
+                }
+                if !FindWindowExW(w, std::ptr::null_mut(), view.as_ptr(), std::ptr::null()).is_null() {
+                    return w;
+                }
+            }
+        }
+    }
+    /// Lay our window on the desktop: over the icons, under every app. Win+D lifts the desktop over
+    /// what lies there, so this is looked after. True when it had to be moved.
+    pub fn on_desktop(hwnd: isize) -> bool {
+        unsafe {
+            let d = desktop();
+            if d.is_null() {
+                return false;
+            }
+            let mut w = GetWindow(h(hwnd), GW_HWNDNEXT);
+            while !w.is_null() && w != d {
+                w = GetWindow(w, GW_HWNDNEXT);
+            }
+            if w == d {
+                return false;
+            }
+            let above = GetWindow(d, GW_HWNDPREV);
+            SetWindowPos(h(hwnd), if above.is_null() { HWND_TOP } else { above }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS) != 0
+        }
+    }
+    /// How wide the columns of icons on the desktop are, in pixels, counted from the left.
+    pub fn icons_wide() -> i32 {
+        unsafe {
+            let view = FindWindowExW(desktop(), std::ptr::null_mut(), wide("SHELLDLL_DefView").as_ptr(), std::ptr::null());
+            let list = FindWindowExW(view, std::ptr::null_mut(), wide("SysListView32").as_ptr(), std::ptr::null());
+            if list.is_null() || IsWindowVisible(list) == 0 {
+                return 0;
+            }
+            let ask = |m: u32| { let mut r = 0usize; SendMessageTimeoutW(list, m, 0, 0, SMTO_ABORTIFHUNG, 300, &mut r); r as u32 };
+            let (many, each) = (ask(0x1004) as i32, ask(0x1033)); // LVM_GETITEMCOUNT, LVM_GETITEMSPACING
+            let (w, t) = ((each & 0xFFFF) as i32, (each >> 16) as i32);
+            if many == 0 || w == 0 || t == 0 {
+                return 0;
+            }
+            let rows = (window_rect(list as isize).h() / t).max(1);
+            (many + rows - 1) / rows * w
+        }
+    }
     pub fn system_accent() -> Option<(u8, u8, u8)> {
         reg_dword("Software\\Microsoft\\Windows\\DWM", "AccentColor").map(|v| (v as u8, (v >> 8) as u8, (v >> 16) as u8))
     }

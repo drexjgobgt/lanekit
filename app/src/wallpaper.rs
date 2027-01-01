@@ -263,7 +263,7 @@ pub fn soft(ctx: &egui::Context) -> Option<TextureHandle> {
     *g = Some(None);
     let (ctx, vp, demo) = (ctx.clone(), ctx.viewport_id(), crate::shared::is_demo());
     std::thread::spawn(move || {
-        let img = if demo { crate::anime::paint(0, 160, 90, light()) } else { load(std::path::Path::new(&p::desktop_wallpaper()), 160).unwrap_or_else(|| scene(0, 160, 90, None)) };
+        let img = if let (true, Some(l)) = (demo, crate::looks::find(&shared::get().cfg.look)) { art_dir().and_then(|d| load(&d.join("previews").join(format!("{}.jpg", ART[l.wall].0)), 160)).unwrap_or_else(|| scene(0, 160, 90, None)) } else if demo { crate::anime::paint(0, 160, 90, light()) } else { load(std::path::Path::new(&p::desktop_wallpaper()), 160).unwrap_or_else(|| scene(0, 160, 90, None)) };
         let [w, h] = img.size;
         let rgb = image::RgbImage::from_fn(w as u32, h as u32, |x, y| { let c = img.pixels[y as usize * w + x as usize]; image::Rgb([c.r(), c.g(), c.b()]) });
         let big = image::imageops::resize(&image::imageops::blur(&rgb, 5.0), 480, (480 * h / w.max(1)).max(1) as u32, image::imageops::FilterType::CatmullRom);
@@ -272,6 +272,7 @@ pub fn soft(ctx: &egui::Context) -> Option<TextureHandle> {
         let t = ctx.load_texture("soft", i, egui::TextureOptions::LINEAR);
         *SOFT.lock().unwrap() = Some(Some(t));
         crate::repaint_live(&ctx, vp);
+        crate::desk::repaint_all();
     });
     None
 }
@@ -319,12 +320,14 @@ fn look(ctx: egui::Context) {
         crate::live::sync();
         crate::pulse::repaint(crate::OVERLAY_ID);
         crate::pulse::repaint(crate::NOTCH_ID);
+        crate::desk::repaint_all();
     });
 }
 /// The picture that is on the desktop now. Whoever asks first starts loading it.
 pub fn current(ctx: &egui::Context) -> Option<TextureHandle> {
     if crate::shared::is_demo() {
-        return thumb(ctx, &Item::Anime(0), 1600);
+        let look = crate::looks::find(&shared::get().cfg.look).map_or(Item::Anime(0), |l| Item::Art(l.wall));
+        return thumb(ctx, &look, 1600);
     }
     ready(ctx);
     DESK.lock().unwrap().as_mut()?.get(ctx).map(|t| t.0)

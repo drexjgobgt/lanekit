@@ -86,6 +86,17 @@ pub struct Bar {
     pub live: p::Rect,
 }
 
+/// One stretch of work. Its clock is the timer; what the Notch would have said meanwhile waits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Focus {
+    /// empty: no task was chosen
+    pub task: String,
+    /// notifications that have come since
+    pub held: u32,
+    /// it stands still with so much left, of so many seconds
+    pub rest: Option<(std::time::Duration, u32)>,
+}
+
 pub struct Shared {
     pub cfg: Config,
     pub stats: Stats,
@@ -134,6 +145,9 @@ pub struct Shared {
     pub night: bool,
     /// when it rings, and how many seconds it was set to
     pub timer: Option<(Instant, u32)>,
+    pub focus: Option<Focus>,
+    /// Discord uses the microphone
+    pub call: Option<crate::calls::Call>,
     pub clips: Vec<ClipEntry>,
     /// the shelf is open
     pub rack: Option<crate::rack::Open>,
@@ -187,6 +201,8 @@ pub fn init(cfg: Config) {
         awake: false,
         night: false,
         timer: None,
+        focus: None,
+        call: None,
         clips: vec![],
         rack: None,
         paused: false,
@@ -235,6 +251,23 @@ pub fn log(kind: char, msg: impl Into<String>) {
 }
 
 impl Shared {
+    pub fn begin_focus(&mut self, task: &str, minutes: u32) {
+        self.focus = Some(Focus { task: task.into(), held: 0, rest: None });
+        self.timer = Some((Instant::now() + std::time::Duration::from_secs(minutes as u64 * 60), minutes * 60));
+    }
+    /// Stand still, or go on.
+    pub fn pause_focus(&mut self) {
+        let Some(f) = self.focus.as_mut() else { return };
+        match (f.rest.take(), self.timer) {
+            (Some((left, all)), _) => self.timer = Some((Instant::now() + left, all)),
+            (None, Some((end, all))) => (f.rest, self.timer) = (Some((end.saturating_duration_since(Instant::now()), all)), None),
+            _ => {}
+        }
+    }
+    /// The timer as it is shown: one that stands still too.
+    pub fn clock(&self) -> Option<(Instant, u32)> {
+        self.timer.or_else(|| self.focus.as_ref()?.rest.map(|r| (Instant::now() + r.0, r.1)))
+    }
     pub fn log(&mut self, kind: char, msg: String) {
         self.logs.push((kind, chrono::Local::now().format("%H:%M:%S").to_string(), msg));
         if self.logs.len() > 400 {

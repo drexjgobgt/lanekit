@@ -39,7 +39,7 @@ pub fn on(q: Rect, l: f32, t: f32, r: f32, b: f32) -> Rect {
 
 /// The eight quick buttons, and everything that can be one.
 pub const QUICK: [&str; 8] = ["capture", "clipboard", "night", "dashboard", "wallpaper", "settings", "timer", "game"];
-pub const ALL: [&str; 20] = ["capture", "clipboard", "night", "dashboard", "wallpaper", "settings", "timer", "game", "dark", "mic", "files", "apps", "mission", "search", "cheat", "draw", "running", "lock", "run", "sound"];
+pub const ALL: [&str; 22] = ["looks", "tasks", "capture", "clipboard", "night", "dashboard", "wallpaper", "settings", "timer", "game", "dark", "mic", "files", "apps", "mission", "search", "cheat", "draw", "running", "lock", "run", "sound"];
 /// The list of the user, filled up where it is short or unknown.
 pub fn quick(cfg: &Config) -> [&str; 8] {
     std::array::from_fn(|i| cfg.quick_buttons.get(i).and_then(|q| ALL.into_iter().find(|a| a == q)).unwrap_or(QUICK[i]))
@@ -51,15 +51,17 @@ pub enum Page {
     Mode,
     Timer,
     Clip,
+    Looks,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Tab {
     #[default]
     Media,
+    Tasks,
     Stats,
     Calendar,
 }
-const TABS: [Tab; 3] = [Tab::Media, Tab::Stats, Tab::Calendar];
+const TABS: [Tab; 4] = [Tab::Media, Tab::Tasks, Tab::Stats, Tab::Calendar];
 
 #[derive(Clone, Default)]
 struct State {
@@ -80,6 +82,8 @@ struct State {
     seek: Option<f32>,
     /// the day of the calendar that was pressed
     day: Option<chrono::NaiveDate>,
+    /// a task that is being written
+    draft: String,
     spots: Vec<(String, p::Rect)>,
     /// those of the picture that is being drawn
     next: Vec<(String, p::Rect)>,
@@ -118,10 +122,10 @@ pub fn spots() -> serde_json::Value {
 pub fn demo(view: &str) {
     fresh();
     with(|s| {
-        s.page = match view { "sound" => Some(Page::Sound), "timer" | "running" => Some(Page::Timer), "mode" => Some(Page::Mode), "clips" => Some(Page::Clip), _ => None };
+        s.page = match view { "sound" => Some(Page::Sound), "timer" | "running" => Some(Page::Timer), "mode" => Some(Page::Mode), "clips" => Some(Page::Clip), "looks" => Some(Page::Looks), _ => None };
         s.last = s.page;
         s.off = view == "off";
-        s.tab = match view { "stats" => Tab::Stats, "calendar" => Tab::Calendar, _ => Tab::Media };
+        s.tab = match view { "stats" => Tab::Stats, "calendar" => Tab::Calendar, "tasks" | "focus" => Tab::Tasks, _ => Tab::Media };
     });
     meter::demo();
     PLAYER.lock().unwrap().0 = (view != "empty" && view != "many").then(|| Voice { path: "demo:e".into(), name: tr("Pemutar", "Player").into(), volume: 70, muted: false, playing: true });
@@ -507,7 +511,14 @@ impl Panel<'_> {
             shared::get().panel = false;
             acts.push(Box::new(|| { p::launch_with("ms-settings:notifications", ""); }));
         }
-        let area = self.q(312.0, 185.0, 727.0, 768.0);
+        let call = shared::get().call.clone();
+        let top = if let Some(c) = &call {
+            self.call(ui, pa, c, acts);
+            377.0
+        } else {
+            185.0
+        };
+        let area = self.q(312.0, top, 727.0, 768.0);
         if !self.cfg.notifications || list.is_empty() || !ok {
             let (t, sub) = if !self.cfg.notifications {
                 (tr("Daftar notifikasi dimatikan", "The list is turned off"), tr("Nyalakan di Pengaturan, bagian Notch", "Turn it on in Settings, under Notch"))
@@ -594,7 +605,11 @@ impl Panel<'_> {
             let lit = self.ease(res.id.with("over"), res.contains_pointer() && push == 0.0);
             pa.rect(q, ROUND, mix(s.card, s.over, lit * 0.6), Stroke::new(self.hair(), s.edge), StrokeKind::Inside);
             let x = q.left() + self.u(59.0);
-            crate::overlay::win_icon(self.ctx, &pa, Rect::from_center_size(q.left_top() + vec2(self.u(31.0), self.u(32.0)), Vec2::splat(24.0 * self.k)), &n.target, &n.app, 1.0);
+            let at = q.left_top() + vec2(self.u(31.0), self.u(32.0));
+            match n.chat() {
+                Some(tint) => crate::notch::avatar(self.ctx, &pa, at, 13.0 * self.k, n, tint, mix(s.base, c.text, 0.08)),
+                None => crate::overlay::win_icon(self.ctx, &pa, Rect::from_center_size(at, Vec2::splat(24.0 * self.k)), &n.target, &n.app, 1.0),
+            }
             let t = pa.text(pos2(q.right() - self.u(18.0), q.top() + self.u(31.0)), Align2::RIGHT_CENTER, &n.at, self.reg(11.0), c.sub);
             theme::text(&pa, pos2(x, q.top() + self.u(31.0)), Align2::LEFT_CENTER, &n.title, self.semi(14.0), c.text, t.left() - x - 8.0);
             pa.galley(pos2(x, q.top() + self.u(47.0)), text.clone(), c.sub);
@@ -630,7 +645,7 @@ impl Panel<'_> {
         let s = self.skin;
         let t = motion::value(self.ctx, Id::new("cc-page"), st.page.is_some() as u8 as f32, Feel::Normal, self.fresh);
         // tall pages take the banner's place too
-        let tall = |p: Page| matches!(p, Page::Clip | Page::Sound);
+        let tall = |p: Page| matches!(p, Page::Clip | Page::Sound | Page::Looks);
         let gone = if st.page.or(st.last).is_some_and(tall) { (t / 0.7).min(1.0) } else { 0.0 };
         if gone < 1.0 {
             self.banner(ui, &self.faded(pa, 1.0 - gone), st, picture);
@@ -700,8 +715,16 @@ impl Panel<'_> {
             pa.rect_filled(b, 10.0, alpha(dark, 0.66));
             pa.galley(b.min + vec2(8.0, 3.0) * self.k, g, Color32::WHITE);
         }
+        let me = Panel { live: self.live && !matches!(st.page, Some(Page::Clip | Page::Sound | Page::Looks)), ..*self };
+        let b = self.q(1119.0, 132.0, 1157.0, 170.0);
+        let res = me.press(ui, b, "looks", "looks");
+        let over = self.ease(res.id.with("over"), res.hovered());
+        pa.rect(b.shrink(1.5 * self.ease(res.id.with("down"), res.is_pointer_button_down_on())), CornerRadius::same(10), mix(alpha(dark, 0.62), mix(dark, s.lav, 0.45), over), Stroke::new(self.hair(), Color32::from_white_alpha(40)), StrokeKind::Inside);
+        self.icon(pa, b.center(), ic::PALETTE, 14.0, Color32::WHITE);
+        if res.on_hover_text(tr("Look: ganti suasana", "Looks: change the mood")).clicked() {
+            self.open(Page::Looks, b);
+        }
         let b = self.q(1165.0, 132.0, 1203.0, 170.0);
-        let me = Panel { live: self.live && !matches!(st.page, Some(Page::Clip | Page::Sound)), ..*self };
         let res = me.press(ui, b, "off", "off");
         let over = self.ease(res.id.with("over"), res.hovered() || st.off);
         pa.rect(b.shrink(1.5 * self.ease(res.id.with("down"), res.is_pointer_button_down_on())), CornerRadius::same(10), mix(alpha(dark, 0.62), theme::hex(0x4A2A38), over), Stroke::new(self.hair(), Color32::from_white_alpha(40)), StrokeKind::Inside);
@@ -760,7 +783,7 @@ impl Panel<'_> {
     fn look(&self, id: &str) -> Look {
         let (radios, ssid, power, mic, awake, night, timer) = {
             let s = shared::get();
-            (s.radios, s.ssid.clone(), s.power, s.mic, s.awake, s.night, s.timer)
+            (s.radios, s.ssid.clone(), s.power, s.mic, s.awake, s.night, s.clock())
         };
         let yes = |b: bool| if b { tr("Nyala", "On") } else { tr("Mati", "Off") };
         // radios, power mode and microphone arrive together, a moment after the first panel
@@ -791,6 +814,8 @@ impl Panel<'_> {
             "draw" => go(ic::EDIT, tr("Coret", "Draw"), tr("Gambar di layar", "Draw on the screen")),
             "running" => go(ic::LAYERS, tr("Berjalan", "Running"), tr("Semua yang berjalan", "Everything that runs")),
             "lock" => go(ic::LOCK, tr("Kunci", "Lock"), tr("Kunci layar", "Lock the screen")),
+            "looks" => go(ic::PALETTE, "Look", tr("Wallpaper dan warna sekali klik", "Wallpaper and colours in one click")),
+            "tasks" => go(ic::TASKS, tr("Tugas", "Tasks"), tr("Daftar tugas dan fokus", "Tasks and focus")),
             "run" => go(ic::TERMINAL, tr("Jalankan", "Run"), tr("Ketik perintah", "Type a command")),
             _ => go(ic::MIXER, tr("Suara", "Sound"), tr("Speaker dan suara tiap aplikasi", "Speakers, and how loud each app is")),
         }
@@ -822,6 +847,8 @@ impl Panel<'_> {
             "power" => self.open(Page::Mode, q),
             "timer" => self.open(Page::Timer, q),
             "sound" => self.open(Page::Sound, q),
+            "looks" => self.open(Page::Looks, q),
+            "tasks" => with(|s| s.tab = Tab::Tasks),
             "clipboard" if self.cfg.plugin_clipboard => {
                 self.open(Page::Clip, q);
                 acts.push(Box::new(crate::pulse::take_keys));
@@ -1038,7 +1065,7 @@ impl Panel<'_> {
         let x0 = r.left() + self.u(18.0);
         let w = r.width() - self.u(36.0);
         let y = r.top() + self.u(30.0);
-        let title = match page { Page::Sound => tr("Suara", "Sound"), Page::Mode => tr("Mode Daya", "Power mode"), _ => "Timer" };
+        let title = match page { Page::Sound => tr("Suara", "Sound"), Page::Looks => "Look", Page::Mode => tr("Mode Daya", "Power mode"), _ => "Timer" };
         let b = Rect::from_min_size(pos2(r.left() + 6.0, y - self.u(20.0)), vec2(self.u(200.0), self.u(40.0)));
         let res = self.press(ui, b, "back", "back");
         let over = self.ease(res.id.with("over"), res.hovered());
@@ -1051,6 +1078,7 @@ impl Panel<'_> {
         match page {
             Page::Sound => self.sound(ui, pa, Rect::from_min_max(at, r.max - vec2(self.u(18.0), self.u(14.0))), st, acts),
             Page::Mode => self.mode(ui, pa, at, w, acts),
+            Page::Looks => self.looks(ui, pa, at, w, acts),
             _ => self.timer(ui, pa, at, w, st),
         }
     }
@@ -1161,7 +1189,7 @@ impl Panel<'_> {
 
     fn timer(&self, ui: &mut egui::Ui, pa: &Painter, at: Pos2, w: f32, st: &State) {
         let (s, c) = (self.skin, self.skin.c);
-        let now = shared::get().timer;
+        let now = shared::get().clock();
         let high = self.u(50.0);
         let gap = self.u(12.0);
         let button = |ui: &mut egui::Ui, q: Rect, key: &str, t: &str, lit: bool| {
@@ -1171,7 +1199,9 @@ impl Panel<'_> {
             res.clicked()
         };
         let set = |m: Option<u32>| {
-            shared::get().timer = m.map(|m| (Instant::now() + Duration::from_secs(m as u64 * 60), m * 60));
+            let mut s = shared::get();
+            (s.timer, s.focus) = (m.map(|m| (Instant::now() + Duration::from_secs(m as u64 * 60), m * 60)), None);
+            drop(s);
             self.ctx.request_repaint();
         };
         let half = (w - gap) / 2.0;
@@ -1186,7 +1216,11 @@ impl Panel<'_> {
                 set(None);
             }
             if button(ui, Rect::from_min_size(pos2(at.x + half + gap, y), vec2(half, high)), "plus5", tr("Tambah 5 menit", "5 minutes more"), true) {
-                shared::get().timer = Some((end + Duration::from_secs(300), all + 300));
+                let mut s = shared::get();
+                match s.focus.as_mut().and_then(|f| f.rest.as_mut()) {
+                    Some(r) => *r = (r.0 + Duration::from_secs(300), r.1 + 300),
+                    None => s.timer = Some((end + Duration::from_secs(300), all + 300)),
+                }
             }
             return;
         }
@@ -1215,11 +1249,11 @@ impl Panel<'_> {
         let bar = self.q(1273.0, 114.0, 1688.0, 164.0);
         pa.rect(bar, bar.height() / 2.0, s.card, Stroke::new(self.hair(), s.edge), StrokeKind::Inside);
         let at = TABS.iter().position(|t| *t == st.tab).unwrap_or(0);
-        let x = motion::value(self.ctx, Id::new("cc-tab"), 1277.5 + at as f32 * 135.3, Feel::Quick, self.fresh);
-        let pill = self.q(x, 118.5, x + 135.5, 159.0);
+        let x = motion::value(self.ctx, Id::new("cc-tab"), 1277.5 + at as f32 * 101.5, Feel::Quick, self.fresh);
+        let pill = self.q(x, 118.5, x + 102.0, 159.0);
         pa.rect_filled(pill, pill.height() / 2.0, s.lav);
-        for (i, (t, name)) in TABS.into_iter().zip(["Media", tr("Statistik", "Stats"), tr("Kalender", "Calendar")]).enumerate() {
-            let q = self.q(1277.5 + i as f32 * 135.3, 118.5, 1413.0 + i as f32 * 135.3, 159.0);
+        for (i, (t, name)) in TABS.into_iter().zip(["Media", tr("Tugas", "Tasks"), tr("Statistik", "Stats"), tr("Kalender", "Calendar")]).enumerate() {
+            let q = self.q(1277.5 + i as f32 * 101.5, 118.5, 1379.5 + i as f32 * 101.5, 159.0);
             let res = self.press(ui, q, ("tab", i), &format!("tab{i}"));
             let near = 1.0 - ((pill.center().x - q.center().x).abs() / q.width()).min(1.0);
             theme::text(pa, q.center(), Align2::CENTER_CENTER, name, self.semi(12.0), mix(mix(c.sub, c.text, self.ease(res.id.with("over"), res.hovered())), s.on, near), q.width() - 8.0);
@@ -1240,9 +1274,14 @@ impl Panel<'_> {
         let pa = &self.faded(pa, 0.2 + 0.8 * t);
         match st.tab {
             Tab::Media => {
-                self.music(ui, pa, media.filter(|_| self.cfg.show_music), art, acts);
-                self.monitor(pa);
+                let media = media.filter(|_| self.cfg.show_music);
+                self.music(ui, pa, media, art, acts);
+                match media.map(|m| (m, crate::lyrics::of(m))) {
+                    Some((m, crate::lyrics::Words::Here(l))) => self.words(ui, pa, m, &l, acts),
+                    _ => self.monitor(pa),
+                }
             }
+            Tab::Tasks => self.tasks(ui, pa, st, acts),
             Tab::Stats => self.stats(pa),
             Tab::Calendar => self.calendar(ui, pa, st, acts),
         }
@@ -1558,7 +1597,7 @@ impl Panel<'_> {
         }
         // ---- the day that was pressed, or today
         self.card(pa, self.q(1273.0, 600.0, 1688.0, 853.0));
-        let long = [["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"], ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]][en as usize][pick.weekday().num_days_from_monday() as usize];
+        let long = LONG_DAYS[en as usize][pick.weekday().num_days_from_monday() as usize];
         theme::text(pa, self.p(1297.0, 627.0), Align2::LEFT_CENTER, &format!("{long}, {} {} {}", pick.day(), MONTHS[en as usize][pick.month() as usize - 1], pick.year()), self.semi(14.0), c.text, self.u(366.0));
         let (of, all) = of_year(pick);
         theme::text(pa, self.p(1297.0, 652.0), Align2::LEFT_CENTER, &format!("{} {}, {} {of} {} {all}", tr("Minggu ke", "Week"), pick.iso_week().week(), tr("hari ke", "day"), tr("dari", "of")), self.reg(11.0), c.sub, self.u(366.0));
@@ -1572,6 +1611,321 @@ impl Panel<'_> {
         }
         self.note(ui, pa, pick, acts);
     }
+    // ------------------------------------------------------------ tasks and focus
+
+    fn tasks(&self, ui: &mut egui::Ui, pa: &Painter, st: &State, acts: &mut Acts) {
+        use crate::deeds;
+        let (s, c) = (self.skin, self.skin.c);
+        self.card(pa, self.q(1273.0, 185.0, 1688.0, 600.0));
+        let all = deeds::all().tasks;
+        let (done, many) = deeds::all().count();
+        let w = theme::text(pa, self.p(1297.0, 217.0), Align2::LEFT_CENTER, tr("Tugas", "Tasks"), self.semi(16.0), c.text, self.u(150.0));
+        if many > 0 {
+            pa.text(self.p(1297.0, 218.5) + vec2(w + 8.0 * self.k, 0.0), Align2::LEFT_CENTER, format!("{done} {} {many}", tr("dari", "of")), self.reg(11.0), c.sub);
+        }
+        if done > 0 {
+            let say = tr("Hapus yang selesai", "Clear finished");
+            let w = crate::notch::wide(pa, say, &self.semi(11.0));
+            let q = Rect::from_min_max(pos2(self.p(1667.0, 0.0).x - w - 6.0, self.p(0.0, 201.0).y), self.p(1673.0, 234.0));
+            let res = self.press(ui, q, "task-clear", "task-clear");
+            pa.text(self.p(1667.0, 217.0), Align2::RIGHT_CENTER, say, self.semi(11.0), mix(s.lav, c.text, self.ease(res.id.with("over"), res.hovered())));
+            if res.clicked() {
+                deeds::change(|d| d.tasks.retain(|t| !t.done));
+            }
+        }
+        let area = self.q(1285.0, 243.0, 1676.0, 536.0);
+        let high = self.u(42.0);
+        let most = (all.len() as f32 * high - area.height()).max(0.0);
+        let id = Id::new("tasks-scroll");
+        let mut from: f32 = self.ctx.data(|d| d.get_temp(id)).unwrap_or(0.0);
+        if self.live && ui.rect_contains_pointer(area) {
+            from -= self.ctx.input(|i| i.smooth_scroll_delta.y);
+        }
+        let from = from.clamp(0.0, most);
+        self.ctx.data_mut(|d| d.insert_temp(id, from));
+        if all.is_empty() {
+            self.icon(pa, area.center() - vec2(0.0, self.u(34.0)), ic::TASKS, 26.0, alpha(c.sub, 0.7));
+            theme::text(pa, area.center() + vec2(0.0, self.u(8.0)), Align2::CENTER_CENTER, tr("Belum ada tugas", "No tasks yet"), self.semi(12.0), c.text, area.width());
+            theme::text(pa, area.center() + vec2(0.0, self.u(33.0)), Align2::CENTER_CENTER, tr("Tulis satu di bawah, lalu tekan Enter", "Write one below and press Enter"), self.reg(11.0), c.sub, area.width());
+        }
+        let list = pa.with_clip_rect(area.expand(1.0).intersect(pa.clip_rect()));
+        for (i, t) in all.iter().enumerate() {
+            let q = Rect::from_min_size(pos2(area.left(), area.top() + i as f32 * high - from), vec2(area.width(), high));
+            if !q.intersects(area) {
+                continue;
+            }
+            let me = Panel { live: self.live && area.contains(q.center()), ..*self };
+            let res = me.press(ui, q.intersect(area), ("task", i), &format!("task{i}"));
+            let near = self.ease(res.id.with("near"), res.contains_pointer());
+            let on = self.light(&res, "done", t.done);
+            list.rect_filled(q.shrink2(vec2(0.0, 1.5)), 10.0, alpha(s.over, 0.6 * near));
+            let b = Rect::from_center_size(pos2(q.left() + self.u(24.0), q.center().y), Vec2::splat(self.u(23.0)));
+            list.rect_stroke(b, 6.0, Stroke::new(1.5 * self.k, mix(alpha(c.sub, 0.8), s.lav, on)), StrokeKind::Inside);
+            if on > 0.0 {
+                list.rect_filled(b.shrink(self.u(6.0) * (1.0 - on)), 6.0, alpha(s.lav, on));
+                self.icon(&list, b.center(), ic::CHECK, 10.0, alpha(s.on, on));
+            }
+            let (x, room) = (q.left() + self.u(48.0), q.width() - self.u(60.0) - self.u(66.0) * near);
+            let w = theme::text(&list, pos2(x, q.center().y), Align2::LEFT_CENTER, &t.text, self.reg(12.0), mix(c.text, alpha(c.sub, 0.75), on), room);
+            if on > 0.0 {
+                list.hline(x..=x + w * on, q.center().y + 1.0, Stroke::new(1.0_f32, alpha(c.sub, 0.75)));
+            }
+            let mut gone = false;
+            if near > 0.05 {
+                let list = self.faded(&list, near);
+                let ink = [c.sub, c.text];
+                if me.sign(ui, &list, pos2(q.right() - self.u(18.0), q.center().y), ic::DELETE, 11.0, &format!("task{i}x"), tr("Hapus", "Delete"), ink) {
+                    deeds::change(|d| if i < d.tasks.len() { d.tasks.remove(i); });
+                    gone = true;
+                }
+                if !t.done && me.sign(ui, &list, pos2(q.right() - self.u(50.0), q.center().y), ic::TIMER, 12.0, &format!("task{i}go"), &format!("{} {} {}", tr("Fokus", "Focus for"), self.cfg.focus_minutes, tr("menit", "minutes")), [s.lav, c.text]) {
+                    shared::get().begin_focus(&t.text, self.cfg.focus_minutes);
+                    gone = true;
+                }
+            }
+            if res.clicked() && !gone {
+                deeds::change(|d| if let Some(t) = d.tasks.get_mut(i) { t.done = !t.done });
+            }
+        }
+        if most > 0.0 {
+            let h = area.height() * area.height() / (area.height() + most);
+            pa.rect_filled(Rect::from_min_size(pos2(area.right() + self.u(3.0), area.top() + (area.height() - h) * from / most), vec2(3.0, h)), 1.5, alpha(c.text, 0.25));
+        }
+        // ---- a new one
+        let q = self.q(1289.0, 545.0, 1672.0, 585.0);
+        self.spot("task-new", q);
+        let id = Id::new("task-new");
+        let on = self.ctx.memory(|m| m.has_focus(id));
+        pa.rect(q, 10.0, s.card, Stroke::new(self.hair() * if on { 1.6 } else { 1.0 }, if on { s.lav } else { s.edge }), StrokeKind::Inside);
+        self.icon(pa, q.left_center() + vec2(self.u(20.0), 0.0), ic::ADD, 10.0, if on { s.lav } else { c.sub });
+        let mut t = st.draft.clone();
+        let area = Rect::from_min_max(q.min + vec2(self.u(38.0), 1.0), q.max - vec2(self.u(12.0), 1.0));
+        let edit = egui::TextEdit::singleline(&mut t).id(id).frame(false).font(self.reg(12.0)).text_color(c.text).hint_text(egui::RichText::new(tr("Tambah tugas", "Add a task")).color(c.sub).font(self.reg(12.0))).margin(Vec2::ZERO).vertical_align(egui::Align::Center).desired_width(area.width()).char_limit(deeds::LONG).interactive(self.live);
+        let res = ui.scope(|ui| {
+            ui.multiply_opacity(self.a);
+            ui.set_clip_rect(area.expand(2.0).intersect(pa.clip_rect()));
+            ui.put(area, edit)
+        }).inner;
+        if res.gained_focus() {
+            acts.push(Box::new(crate::pulse::take_keys));
+        }
+        if res.changed() {
+            with(|s| s.draft = t.clone());
+        }
+        if res.lost_focus() {
+            if self.ctx.input(|i| i.key_pressed(egui::Key::Enter)) && !t.trim().is_empty() {
+                deeds::change(|d| { d.add(&t); });
+                with(|s| s.draft.clear());
+                self.ctx.data_mut(|d| d.insert_temp(Id::new("tasks-scroll"), f32::MAX)); // to see it
+                res.request_focus(); // and the next one
+            } else {
+                acts.push(Box::new(crate::pulse::give_keys));
+            }
+        }
+        self.focus(ui, pa, acts);
+    }
+
+    /// A stretch of work: the time that is left, and what waits until it is over.
+    fn focus(&self, ui: &mut egui::Ui, pa: &Painter, acts: &mut Acts) {
+        let (s, c) = (self.skin, self.skin.c);
+        self.card(pa, self.q(1273.0, 618.0, 1688.0, 853.0));
+        let (f, clock) = { let s = shared::get(); (s.focus.clone(), s.clock()) };
+        let (mid, r) = (self.p(1367.0, 735.5), self.u(68.0));
+        let minutes = self.cfg.focus_minutes.clamp(1, 180);
+        let (say, part, still) = match (&f, clock) {
+            (Some(f), Some(t)) => (left(t), (t.0.saturating_duration_since(Instant::now()).as_secs_f32() / t.1.max(1) as f32).clamp(0.0, 1.0), f.rest.is_some()),
+            _ => (format!("{minutes}:00"), 1.0, true),
+        };
+        pa.circle_stroke(mid, r, Stroke::new(self.u(8.0), s.track));
+        let at = |t: f32| mid + Vec2::angled(std::f32::consts::TAU * t - std::f32::consts::FRAC_PI_2) * r;
+        if f.is_some() && part > 0.002 {
+            let col = alpha(s.lav, if still { 0.5 } else { 1.0 });
+            pa.add(egui::Shape::line((0..=90).map(|i| at(part * i as f32 / 90.0)).collect(), Stroke::new(self.u(8.0), col)));
+            if !still {
+                pa.circle_filled(at(0.0), self.u(4.0), col);
+                pa.circle_filled(at(part), self.u(4.0), col);
+            }
+        }
+        pa.text(mid, Align2::CENTER_CENTER, say, self.semi(20.0), if f.is_some() { c.text } else { c.sub });
+        let x = 1463.0;
+        let wide = self.u(1667.0 - x);
+        if let Some(f) = f {
+            let mut job = egui::text::LayoutJob::simple(if f.task.is_empty() { tr("Fokus", "Focus").into() } else { f.task.clone() }, self.semi(14.0), c.text, wide);
+            job.wrap.max_rows = 2;
+            let g = pa.layout_job(job);
+            let y = self.p(0.0, 712.0).y;
+            pa.galley(pos2(self.p(x, 0.0).x, y - g.size().y), g, c.text);
+            theme::text(pa, self.p(x, 729.0), Align2::LEFT_CENTER, &if still { tr("Dijeda", "Paused").to_string() } else { held(f.held) }, self.reg(11.0), c.sub, wide);
+            if self.button(ui, pa, self.q(x, 755.0, x + 96.0, 791.0), "focus-pause", if still { tr("Lanjut", "Go on") } else { tr("Jeda", "Pause") }, if still { Word::Main } else { Word::Plain }) {
+                shared::get().pause_focus();
+                self.ctx.request_repaint();
+            }
+            if self.button(ui, pa, self.q(x + 106.0, 755.0, x + 202.0, 791.0), "focus-end", tr("Selesai", "Finish"), Word::Plain) {
+                let mut s = shared::get();
+                (s.focus, s.timer) = (None, None);
+                drop(s);
+                self.ctx.request_repaint();
+            }
+            return;
+        }
+        theme::text(pa, self.p(x, 655.0), Align2::LEFT_CENTER, tr("Mode fokus", "Focus"), self.semi(14.0), c.text, wide);
+        let mut job = egui::text::LayoutJob::simple(tr("Pesan di Notch ditahan. Toast Windows tetap muncul.", "Messages in the Notch wait. Windows' own pop-ups still come.").into(), self.reg(11.0), c.sub, wide);
+        job.wrap.max_rows = 3;
+        pa.galley(self.p(x, 672.0), pa.layout_job(job), c.sub);
+        for (i, m) in [15, 25, 45].into_iter().enumerate() {
+            let q = self.q(x + i as f32 * 69.0, 738.0, x + i as f32 * 69.0 + 64.0, 772.0);
+            let res = self.press(ui, q, ("focus-min", m), &format!("focus{m}"));
+            let (f, _) = self.surface(pa, q, CornerRadius::same(10), minutes == m, &res);
+            theme::text(pa, f.center(), Align2::CENTER_CENTER, &format!("{m}"), self.semi(11.0), c.text, f.width() - 6.0);
+            if res.clicked() {
+                change(acts, move |n| n.focus_minutes = m);
+            }
+        }
+        if self.button(ui, pa, self.q(x, 783.0, x + 202.0, 819.0), "focus-start", tr("Mulai", "Start"), Word::Main) {
+            shared::get().begin_focus("", minutes);
+            self.ctx.request_repaint();
+        }
+    }
+
+    // ------------------------------------------------------------ the words of the song
+
+    /// The line that is sung stays in the middle. A click on another one goes there.
+    fn words(&self, ui: &mut egui::Ui, pa: &Painter, m: &Media, l: &crate::lyrics::Lines, acts: &mut Acts) {
+        let (s, c) = (self.skin, self.skin.c);
+        let card = self.q(1273.0, 535.0, 1688.0, 853.0);
+        self.card(pa, card);
+        let area = self.q(1285.0, 541.0, 1676.0, 847.0);
+        let now = crate::lyrics::now(m);
+        let i = crate::lyrics::line(l, now);
+        let w = self.u(366.0);
+        let text = |t: &str| pa.layout(if t.is_empty() { "· · ·".into() } else { t.to_string() }, self.semi(14.0), c.text, w);
+        let gap = self.u(14.0);
+        let mut y = 0.0;
+        let rows: Vec<_> = l.iter().map(|x| { let g = text(&x.1); let top = y; y += g.size().y + gap; (top, g) }).collect();
+        let aim = i.or(Some(0)).and_then(|i| rows.get(i)).map_or(0.0, |r| r.0 + r.1.size().y / 2.0);
+        // the wheel looks ahead; a while later it is back at the line that is sung
+        let id = Id::new("words");
+        let (mut off, mut when): (f32, f64) = self.ctx.data(|d| d.get_temp(id.with("off"))).unwrap_or((0.0, -99.0));
+        let time = self.ctx.input(|i| i.time);
+        if self.live && ui.rect_contains_pointer(area) {
+            let d = self.ctx.input(|i| i.smooth_scroll_delta.y);
+            if d != 0.0 {
+                off = (off - d).clamp(-aim, (y - aim).max(0.0));
+                when = time;
+            }
+        }
+        if time - when > 3.5 {
+            off = 0.0;
+        }
+        self.ctx.data_mut(|d| d.insert_temp(id.with("off"), (off, when)));
+        let key = id.with(l.as_ptr() as usize);
+        let at = motion::value(self.ctx, key, (aim + off) / 10.0, Feel::Normal, self.fresh || time - when < 0.1) * 10.0;
+        let pa = pa.with_clip_rect(area.intersect(pa.clip_rect()));
+        for (n, (top, g)) in rows.into_iter().enumerate() {
+            let q = Rect::from_min_size(pos2(area.left() + self.u(12.0), area.center().y - at + top), vec2(w, g.size().y));
+            if !q.expand(gap).intersects(area) {
+                continue;
+            }
+            let res = ui.touch(q.expand2(vec2(6.0, gap / 2.0)).intersect(area), id.with(("line", n)), if self.live { Sense::click() } else { Sense::hover() });
+            let lit = motion::value(self.ctx, key.with(("lit", n)), (i == Some(n)) as u8 as f32, Feel::Quick, self.fresh);
+            let over = self.ease(res.id.with("over"), res.hovered());
+            // towards both ends of the card they get fainter
+            let edge = ((area.height() / 2.0 - (q.center().y - area.center().y).abs()) / self.u(60.0)).clamp(0.0, 1.0);
+            pa.galley_with_override_text_color(q.min, g, alpha(mix(mix(alpha(c.sub, 0.78), c.text, 0.6 * over), if s.c.dark { Color32::WHITE } else { c.text }, lit), edge));
+            if res.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let to = l[n].0;
+                self.ctx.data_mut(|d| d.insert_temp(id.with("off"), (0.0f32, -99.0f64)));
+                acts.push(Box::new(move || {
+                    if sys::seek(to) {
+                        if let Some(m) = shared::get().media.as_mut() {
+                            (m.pos, m.at) = (to, Some(Instant::now()));
+                        }
+                        crate::pulse::repaint(crate::NOTCH_ID);
+                    }
+                }));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ a call
+
+    /// Discord uses the microphone. Who is there, Windows does not know, and nothing here pretends to.
+    fn call(&self, ui: &mut egui::Ui, pa: &Painter, call: &crate::calls::Call, acts: &mut Acts) {
+        use crate::calls;
+        let (s, c) = (self.skin, self.skin.c);
+        self.card(pa, self.q(312.0, 185.0, 727.0, 360.0));
+        let tint = theme::hex(crate::notch::BLURPLE);
+        let at = self.p(347.0, 221.0);
+        pa.circle_filled(at, self.u(22.0), tint);
+        self.icon(pa, at, ic::PHONE, 14.0, Color32::WHITE);
+        theme::text(pa, self.p(382.0, 211.0), Align2::LEFT_CENTER, tr("Discord memakai mikrofon", "Discord uses the microphone"), self.semi(14.0), c.text, self.u(330.0));
+        let t = call.since.elapsed().as_secs();
+        pa.text(self.p(382.0, 234.0), Align2::LEFT_CENTER, if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60) } else { format!("{}:{:02}", t / 60, t % 60) }, self.reg(11.0), c.sub);
+        if let Some(v) = calls::voice() {
+            let mut x = v.volume;
+            let (new, at) = self.level(ui, pa, self.q(317.0, 251.0, 725.0, 303.0), &mut x, "call-volume", v.muted, "", Face::Bare);
+            if new {
+                acts.push(calls::set_voice(Some(x), false));
+                self.ctx.request_repaint();
+            }
+            if self.sign(ui, pa, at, if v.muted || x == 0 { ic::MUTE } else { ic::VOLUME }, 14.0, "call-mute", tr("Bisukan suara Discord", "Mute the sound of Discord"), [c.sub, c.text]) {
+                acts.push(calls::set_voice(None, !v.muted));
+                self.ctx.request_repaint();
+            }
+        } else {
+            theme::text(pa, self.p(330.0, 277.0), Align2::LEFT_CENTER, tr("Discord sedang tidak berbunyi", "Discord makes no sound now"), self.reg(11.0), c.sub, self.u(380.0));
+        }
+        if let Some((off, _)) = shared::get().mic {
+            if self.button(ui, pa, self.q(330.0, 309.0, 512.0, 345.0), "call-mic", if off { tr("Nyalakan mic", "Unmute mic") } else { tr("Bisukan mic", "Mute mic") }, if off { Word::Main } else { Word::Plain }) {
+                acts.push(Box::new(sound::swap_mic));
+            }
+        }
+        let q = self.q(527.0, 309.0, 709.0, 345.0);
+        let res = self.press(ui, q, "call-open", "call-open");
+        let over = self.ease(res.id.with("over"), res.hovered());
+        let f = q.shrink(2.0 * self.ease(res.id.with("down"), res.is_pointer_button_down_on()));
+        pa.rect_filled(f, CornerRadius::same(10), mix(tint, s.on, 0.0).lerp_to_gamma(Color32::BLACK, 0.16 * over));
+        theme::text(pa, f.center(), Align2::CENTER_CENTER, tr("Buka Discord", "Open Discord"), self.semi(11.0), Color32::WHITE, f.width() - 8.0);
+        if res.clicked() {
+            shared::get().panel = false;
+            let path = call.path.clone();
+            acts.push(Box::new(move || calls::open(&path)));
+        }
+    }
+
+    // ------------------------------------------------------------ looks
+
+    fn looks(&self, ui: &mut egui::Ui, pa: &Painter, at: Pos2, w: f32, acts: &mut Acts) {
+        use crate::looks;
+        let (s, c) = (self.skin, self.skin.c);
+        let gap = self.u(16.0);
+        let size = vec2((w - gap) / 2.0, self.u(150.0));
+        for (i, l) in looks::ALL.iter().enumerate() {
+            let q = Rect::from_min_size(at + vec2((i % 2) as f32 * (size.x + gap), (i / 2) as f32 * self.u(190.0) + self.u(4.0)), size);
+            let res = self.press(ui, q, ("look", i), &format!("look-{}", l.id));
+            let on = self.light(&res, "on", self.cfg.look == l.id);
+            let over = self.ease(res.id.with("over"), res.hovered());
+            looks::card(self.ctx, pa, q.shrink(1.5 * self.ease(res.id.with("down"), res.is_pointer_button_down_on())), l, 10);
+            if on.max(over) > 0.0 {
+                pa.rect_stroke(q.expand(3.5), 12.0, Stroke::new(1.8_f32, mix(alpha(c.text, 0.35 * over), theme::hex(l.accent), on)), StrokeKind::Inside);
+            }
+            theme::text(pa, pos2(q.left() + 2.0, q.bottom() + self.u(17.0)), Align2::LEFT_CENTER, l.name(), if on > 0.5 { self.semi(12.0) } else { self.reg(12.0) }, c.text, size.x);
+            if res.clicked() && self.cfg.look != l.id {
+                acts.push(Box::new(|| looks::choose(l.id)));
+            }
+        }
+        let y = at.y + self.u(4.0 + 3.0 * 190.0);
+        let q = Rect::from_min_size(pos2(at.x, y), vec2(w, self.u(44.0)));
+        if self.cfg.look_before.is_some() {
+            if self.button(ui, pa, q, "look-back", tr("Kembalikan seperti semula", "Put everything back"), Word::Plain) {
+                acts.push(Box::new(|| looks::choose("")));
+            }
+        } else {
+            theme::text(pa, q.center(), Align2::CENTER_CENTER, tr("Wallpaper, warna, dan widget. Bisa dibatalkan.", "Wallpaper, colours and widgets. It can be undone."), self.reg(11.0), c.sub, w);
+        }
+        let _ = s;
+    }
+
     /// A line or two about the day, kept on this PC.
     fn note(&self, ui: &mut egui::Ui, pa: &Painter, d: chrono::NaiveDate, acts: &mut Acts) {
         let (s, c) = (self.skin, self.skin.c);
@@ -1609,8 +1963,9 @@ fn of_year(d: chrono::NaiveDate) -> (u32, u32) {
     use chrono::Datelike;
     (d.ordinal(), if d.leap_year() { 366 } else { 365 })
 }
-const MONTHS: [[&str; 12]; 2] = [["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"], ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]];
+pub const MONTHS: [[&str; 12]; 2] = [["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"], ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]];
 /// From Monday on.
+pub const LONG_DAYS: [[&str; 7]; 2] = [["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"], ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]];
 const DAYS: [[&str; 7]; 2] = [["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"], ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]];
 /// The month that is `by` months after this one.
 fn turn(y: i32, m: u32, by: i32) -> (i32, u32) {
@@ -1632,6 +1987,14 @@ pub fn open_note(id: u32, target: String, acts: &mut Acts) {
     }));
 }
 
+/// How many notifications have come during the focus.
+pub fn held(n: u32) -> String {
+    match n {
+        0 => tr("Belum ada yang ditahan", "Nothing held back yet").into(),
+        1 => tr("1 notifikasi ditahan", "1 notification held").into(),
+        _ => format!("{n} {}", tr("notifikasi ditahan", "notifications held")),
+    }
+}
 fn mode(i: u8) -> &'static str {
     [tr("Hemat", "Saver"), tr("Seimbang", "Balanced"), tr("Performa", "Performance")][i.min(2) as usize]
 }
@@ -1657,6 +2020,8 @@ pub fn quick_name(id: &str) -> &'static str {
         "running" => tr("Yang berjalan", "What is running"),
         "lock" => tr("Kunci layar", "Lock"),
         "run" => tr("Jalankan", "Run"),
+        "looks" => "Look",
+        "tasks" => tr("Tugas & fokus", "Tasks & focus"),
         _ => tr("Suara tiap aplikasi", "Sound of each app"),
     }
 }

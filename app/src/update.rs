@@ -336,7 +336,7 @@ pub fn press() {
 /// Something is on screen, or running, that a restart would spoil.
 fn busy() -> bool {
     let s = shared::get();
-    s.ov.is_some() || s.panel || s.timer.is_some() || s.awake || s.paused || pulse::fullscreen(&s, p::monitor_of(s.foreground).0)
+    s.ov.is_some() || s.panel || s.timer.is_some() || s.focus.is_some() || s.awake || s.paused || pulse::fullscreen(&s, p::monitor_of(s.foreground).0)
 }
 /// Would a message in the Notch be seen, and is it welcome?
 fn can_say() -> bool {
@@ -348,7 +348,7 @@ fn say(title: String, body: &str) {
     // A click starts this exe a second time, and that one asks us to open Settings.
     let target = std::env::current_exe().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
     let at = chrono::Local::now().format("%H:%M").to_string();
-    wm::push_ui(wm::UiEvent::Note(crate::notify::Note { id: u32::MAX, app: "LaneKit".into(), target, title, body: body.into(), at }));
+    wm::push_ui(wm::UiEvent::Note(crate::notify::Note { id: u32::MAX, app: "LaneKit".into(), target, title, body: body.into(), at, many: 1 }));
 }
 /// Settings was asked for right after a message of ours: it is about the update.
 pub fn just_said() -> bool {
@@ -521,6 +521,14 @@ fn get(url: &str, sink: &mut dyn FnMut(&[u8]) -> Result<(), Fail>) -> Result<(),
             sink(&buf[..n as usize])?;
         }
     }
+}
+
+/// A small answer from the web. False when there is none, or when it is longer than `most`.
+pub fn read_url(url: &str, most: usize, into: &mut Vec<u8>) -> bool {
+    get(url, &mut |b| {
+        into.extend_from_slice(b);
+        if into.len() > most { Err(Fail::Odd) } else { Ok(()) }
+    }).is_ok()
 }
 
 // ----------------------------------------------------------------- install

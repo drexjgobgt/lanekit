@@ -7,10 +7,13 @@ mod apps;
 mod audit;
 mod badge;
 mod border;
+mod calls;
 mod capture;
 mod config;
 mod control;
 mod day;
+mod deeds;
+mod desk;
 mod dock;
 mod drops;
 mod finder;
@@ -27,6 +30,8 @@ mod icons;
 mod jot;
 mod live;
 mod living;
+mod looks;
+mod lyrics;
 mod motion;
 mod native;
 mod notch;
@@ -88,9 +93,9 @@ fn alive(ctx: &egui::Context) {
     }
 }
 /// Pictures of the Notch and its panel for checks.
-const NOTCH_VIEWS: [&str; 8] = ["notch", "song", "note", "charge", "volume", "mute", "muted", "speaker"];
+const NOTCH_VIEWS: [&str; 11] = ["chat", "incall", "focusing", "notch", "song", "note", "charge", "volume", "mute", "muted", "speaker"];
 const SHELF_VIEWS: [&str; 5] = ["shelf", "shelfon", "shelfdrop", "shelfempty", "shelfmany"];
-const PANEL_VIEWS: [&str; 11] = ["panel", "sound", "timer", "running", "mode", "off", "clips", "stats", "calendar", "empty", "many"];
+const PANEL_VIEWS: [&str; 16] = ["tasks", "focus", "lyrics", "call", "looks", "panel", "sound", "timer", "running", "mode", "off", "clips", "stats", "calendar", "empty", "many"];
 pub static PAINTS: [std::sync::atomic::AtomicU32; 5] = [const { std::sync::atomic::AtomicU32::new(0) }; 5];
 pub fn gone(id: &str) {
     ALIVE.lock().unwrap().retain(|v| *v != vid(id));
@@ -272,6 +277,15 @@ impl eframe::App for Host {
                 paced();
             });
         }
+        for (id, r) in desk::places(&cfg, screen, ppp) {
+            let b = bare(&desk::title(id)).with_window_level(WindowLevel::AlwaysOnBottom).with_position(at(m.l, m.t) + r.min.to_vec2() - egui::Vec2::splat(desk::PAD)).with_inner_size(r.size() + egui::Vec2::splat(2.0 * desk::PAD));
+            ctx.show_viewport_deferred(vid(&desk::name(id)), b, move |ctx, _| {
+                alive(ctx);
+                pace(ctx);
+                desk::paint(ctx, id);
+                paced();
+            });
+        }
         if shared::get().settings_open {
             let s = self.settings.clone();
             let b = ViewportBuilder::default().with_title("LaneKit Settings").with_decorations(false).with_transparent(true).with_resizable(false).with_inner_size(settings::SIZE).with_icon(app_icon());
@@ -339,6 +353,15 @@ impl Host {
             v if NOTCH_VIEWS.contains(&v) || PANEL_VIEWS.contains(&v) || SHELF_VIEWS.contains(&v) => {
                 demo_bg(ctx);
                 notch::paint(ctx, true);
+            }
+            "desk" => {
+                demo_bg(ctx);
+                let r = ctx.screen_rect();
+                let pa = ctx.layer_painter(egui::LayerId::background());
+                let s = desk::skin(&cfg);
+                for (id, q) in desk::demo(&cfg, r.size()) {
+                    desk::Face { ctx, k: 1.0, cfg: &cfg, s: &s, still: true }.draw(None, &pa, q, r, id);
+                }
             }
             v if pin::VIEWS.contains(&v) => {
                 demo_bg(ctx);
@@ -461,10 +484,20 @@ fn demo(view: &str) {
         let i = i.thumbnail(300, 300).to_rgb8();
         m.art = Some(std::sync::Arc::new(egui::ColorImage::from_rgb([i.width() as usize, i.height() as usize], &i)));
     }
-    s.notes = [(tr("Kalender", "Calendar"), tr("Rapat tim", "Team meeting"), tr("Mulai 15 menit lagi di ruang 2", "Starts in 15 minutes, room 2"), "14:45", "calc.exe"), ("Paint", tr("Gambar tersimpan", "Picture saved"), "poster-final.png", "14:12", "charmap.exe"), ("Notepad", tr("Pengingat", "Reminder"), tr("Kirim laporan sebelum jam 5", "Send the report before 5"), "13:30", "notepad.exe")].iter().enumerate().map(|(i, (a, t, b, c, e))| notify::Note { id: i as u32 + 1, app: a.to_string(), target: format!("C:\\Windows\\System32\\{e}"), title: t.to_string(), body: b.to_string(), at: c.to_string() }).collect();
+    s.notes = [(tr("Kalender", "Calendar"), tr("Rapat tim", "Team meeting"), tr("Mulai 15 menit lagi di ruang 2", "Starts in 15 minutes, room 2"), "14:45", "calc.exe"), ("Paint", tr("Gambar tersimpan", "Picture saved"), "poster-final.png", "14:12", "charmap.exe"), ("Notepad", tr("Pengingat", "Reminder"), tr("Kirim laporan sebelum jam 5", "Send the report before 5"), "13:30", "notepad.exe")].iter().enumerate().map(|(i, (a, t, b, c, e))| notify::Note { id: i as u32 + 1, app: a.to_string(), target: format!("C:\\Windows\\System32\\{e}"), title: t.to_string(), body: b.to_string(), at: c.to_string(), many: 1 }).collect();
     for (t, p) in [("npm run build -- --release", true), (tr("Rapat dipindah ke jam 3 sore, ruang yang sama.", "The meeting moved to 3 pm, same room."), false), ("https://example.com/guide", false)] {
         s.clips.push(shared::ClipEntry { item: shared::ClipItem::Text(t.into()), at: "14.05".into(), pinned: p });
     }
+    if matches!(view, "chat" | "call" | "incall") {
+        let n = |id, who: &str, app: &str, body: &str, at: &str| notify::Note { id, app: app.into(), target: format!("demo:{app}"), title: who.into(), body: body.into(), at: at.into(), many: 3 };
+        s.notes = vec![n(1, "Raka", "Discord", tr("jadi main jam 8?", "still on for 8?"), "17:40"), n(2, "Raka", "Discord", tr("gue udah di lobby", "I am in the lobby"), "17:39"), n(3, "Raka", "Discord", tr("bro", "hey"), "17:38"), n(4, "Mira", "WhatsApp", tr("Besok jadi ke perpustakaan?", "Library tomorrow?"), "16:58")];
+    }
+    if matches!(view, "focus" | "focusing") {
+        s.begin_focus(tr("Balas email kampus", "Answer the faculty"), 25);
+        s.timer = Some((std::time::Instant::now() + std::time::Duration::from_millis(1_048_500), 1500));
+        s.focus.as_mut().unwrap().held = 2;
+    }
+    s.cfg.lyrics |= matches!(view, "lyrics" | "desk");
     match view {
         "running" => s.timer = Some((std::time::Instant::now() + std::time::Duration::from_millis(754_900), 1500)),
         "empty" => (s.notes, s.media, s.clips, s.brightness, s.stats.battery, s.mic) = (vec![], None, vec![], None, None, None),
@@ -479,7 +512,7 @@ fn demo(view: &str) {
         }
         _ => {}
     }
-    s.hud = match view { "song" => Some(shared::Hud::Song), "note" => Some(shared::Hud::Note(s.notes[0].clone())), "charge" => Some(shared::Hud::Charge(85, true)), "volume" => Some(shared::Hud::Volume(62, false)), "mute" => Some(shared::Hud::Sign(theme::ic::MIC_OFF, theme::tr("Mikrofon bisu", "Microphone muted").into(), true)), "speaker" => Some(shared::Hud::Sign(theme::ic::HEADPHONES, "Headphones".into(), false)), _ => None }.map(|h| (h, std::time::Instant::now()));
+    s.hud = match view { "song" => Some(shared::Hud::Song), "note" | "chat" => Some(shared::Hud::Note(s.notes[0].clone())), "charge" => Some(shared::Hud::Charge(85, true)), "volume" => Some(shared::Hud::Volume(62, false)), "mute" => Some(shared::Hud::Sign(theme::ic::MIC_OFF, theme::tr("Mikrofon bisu", "Microphone muted").into(), true)), "speaker" => Some(shared::Hud::Sign(theme::ic::HEADPHONES, "Headphones".into(), false)), _ => None }.map(|h| (h, std::time::Instant::now()));
     s.ov = match view {
         "mission" => Some(Ov::Mission { grid: false }),
         "missiongrid" => Some(Ov::Mission { grid: true }),
@@ -511,7 +544,15 @@ fn demo(view: &str) {
     if SHELF_VIEWS.contains(&view) {
         s.rack = Some(Default::default());
     }
+    let song = s.media.clone();
     drop(s);
+    deeds::demo(desk::demo_day());
+    if matches!(view, "call" | "incall") {
+        calls::demo();
+    }
+    if let (Some(m), true) = (song, matches!(view, "lyrics" | "desk" | "settings" | "")) {
+        lyrics::demo(&m);
+    }
     control::demo(view);
     if SHELF_VIEWS.contains(&view) || view == "panel" || view == "notch" || view == "muted" {
         rack::demo(view);

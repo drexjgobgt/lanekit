@@ -15,9 +15,9 @@ const SIDE: f32 = 204.5;
 /// Search asks for a page this way.
 pub static GOTO: AtomicI32 = AtomicI32::new(-1);
 
-/// Pages: theme, wallpaper, notch, dock, workspace, windows, touchpad, shortcuts, plugins, system, log, about, guide
+/// Pages: theme, wallpaper, notch, dock, workspace, windows, touchpad, shortcuts, plugins, system, log, about, guide, looks and widgets
 const NAV: [(&str, &str, &str, &[usize]); 8] = [
-    (ic::PALETTE, "Tampilan & Wallpaper", "Appearance & Wallpaper", &[0, 1]),
+    (ic::PALETTE, "Tampilan & Wallpaper", "Appearance & Wallpaper", &[0, 1, LOOKS]),
     (ic::NOTCH, "Notch & Suara", "Notch & Sound", &[2]),
     (ic::DOCK, "Dock", "Dock", &[3]),
     (ic::DESKTOPS, "Workspace & Jendela", "Workspace & Windows", &[4, 5]),
@@ -26,7 +26,7 @@ const NAV: [(&str, &str, &str, &[usize]); 8] = [
     (ic::GEAR, "Sistem & Log", "System & Log", &[9, 10]),
     (ic::PERSON, "Akun & Lisensi", "Account & License", &[11]),
 ];
-const PAGES: [(&str, &str, &str, &str, &str); 13] = [
+const PAGES: [(&str, &str, &str, &str, &str); 14] = [
     (ic::PALETTE, "Tema & Tampilan", "Theme & Look", "Tema, mode gelap/terang, warna aksen, dan lengkung sudut", "Theme, dark/light mode, accent colour and corners"),
     (ic::DOCK, "Wallpaper", "Wallpaper", "Koleksi wallpaper, transisi, dan ganti otomatis", "Wallpapers, transitions and automatic change"),
     (ic::NOTCH, "Notch & Suara", "Notch & Sound", "Kapsul status di tepi atas dan Control Center", "The status capsule at the top and the Control Center"),
@@ -40,8 +40,10 @@ const PAGES: [(&str, &str, &str, &str, &str); 13] = [
     (ic::PULSE, "Log", "Log", "Apa yang dilakukan LaneKit sejak dibuka", "What LaneKit has done since it started"),
     (ic::PERSON, "Akun & Lisensi", "Account & License", "Tidak ada akun, tidak ada lisensi", "No account and no license"),
     (ic::PALETTE, "Personalisasi", "Personalise", "Enam langkah. Desktop berubah selagi kamu memilih", "Six steps. The desktop changes while you choose"),
+    (ic::PICTURE, "Look & Widget", "Looks & Widgets", "Suasana sekali klik, dan kartu kecil di desktop", "A mood in one click, and small cards on the desktop"),
 ];
 const GUIDE: usize = 12;
+pub const LOOKS: usize = 13;
 /// The steps of the guide: title, what it is good for, and the page with the rest.
 const STEPS: [(&str, &str, &str, &str, usize); 6] = [
     ("Tampilan", "The look", "Warna ini dipakai Dock, Notch, dan semua panel. Pilih yang enak dilihat seharian.", "Dock, Notch and every panel use these colours. Pick what is easy on your eyes all day.", 0),
@@ -65,6 +67,7 @@ const TOPICS: &[(usize, &str, &str)] = &[
     (8, "Remap keyboard", "Keyboard remap"), (8, "ZoomIt coret layar", "ZoomIt draw on screen"), (8, "Riwayat clipboard", "Clipboard history"),
     (9, "Bahasa", "Language"), (9, "Mulai saat login", "Start at sign-in"), (9, "Pembaruan otomatis", "Automatic updates"), (9, "Versi LaneKit", "LaneKit version"), (9, "Sembunyikan dari rekam layar", "Hide from screen capture"), (9, "Kembalikan setelan awal", "Reset to defaults"),
     (10, "Log aktivitas", "Activity log"),
+    (LOOKS, "Look sekali klik", "One-click looks"), (LOOKS, "Widget jam lagu kebiasaan hitung mundur foto", "Widgets clock song habits countdown photo"), (LOOKS, "Lirik lagu", "Song lyrics"), (LOOKS, "Kebiasaan mingguan", "Weekly habits"), (LOOKS, "Hitung mundur", "Countdown"), (2, "Kartu panggilan Discord", "Discord call card"),
     (GUIDE, "Personalisasi desktop", "Personalise the desktop"),
 ];
 
@@ -116,11 +119,11 @@ pub struct Settings(Arc<Mutex<St>>);
 
 impl Settings {
     pub fn new() -> Self {
-        // 12 to 17 are the steps of the guide
-        let tab = std::env::var("LANEKIT_TAB").ok().and_then(|v| v.parse::<usize>().ok()).filter(|p| *p < GUIDE + STEPS.len()).unwrap_or(0);
+        // 12 to 17 are the steps of the guide, 20 the looks
+        let tab = std::env::var("LANEKIT_TAB").ok().and_then(|v| v.parse::<usize>().ok()).filter(|p| *p < GUIDE + STEPS.len() || *p == 20).unwrap_or(0);
         let mut st = St { log_filter: "all".into(), ..Default::default() };
         let cfg = shared::get().cfg.clone();
-        st.go(tab.min(GUIDE), &cfg);
+        st.go(if tab == 20 { LOOKS } else { tab.min(GUIDE) }, &cfg);
         if let Some(g) = &mut st.guide {
             g.step = tab - GUIDE;
         }
@@ -204,7 +207,7 @@ fn header(ctx: &egui::Context, ui: &mut Ui, r: Rect, st: &mut St, cfg: &mut Conf
         icon(ui.painter(), q.center(), g, 9.0, c.text);
         res.on_hover_text(tip).clicked()
     };
-    if (0..9).contains(&st.page) && round(763.0, ic::RESET, tr("Kembalikan halaman ini ke awal", "Reset this page"), "reset") {
+    if ((0..9).contains(&st.page) || st.page == LOOKS) && round(763.0, ic::RESET, tr("Kembalikan halaman ini ke awal", "Reset this page"), "reset") {
         reset_page(st.page, cfg);
     }
     if round(797.6, ic::MIN, "Minimize", "min") {
@@ -224,12 +227,13 @@ fn reset_page(page: usize, cfg: &mut Config) {
     let keys: &[&str] = match page {
         0 => &["theme", "color_mode", "accent_source", "custom_accent_hex", "corner_style", "motion_speed", "animations", "notch_backdrop", "search_pic", "notch_pic"],
         1 => &["wallpaper_transition", "wallpaper_picker", "wallpaper_auto_rotate", "wallpaper_daylight", "sun_city", "daylight_shell", "live_effect", "live_amount", "live_speed", "live_wind", "live_left", "live_dim", "live_fps", "live_rate", "live_volume", "live_battery"],
-        2 => &["notch_enabled", "notch_visibility", "notch_position", "notch_layout", "low_battery_always_show", "low_battery_threshold", "show_battery", "show_network", "show_clock", "show_cpu", "show_ram", "show_music", "notch_size", "notch_shape", "notch_left", "notch_right", "clock_style", "clock_date", "notch_scroll", "live_song", "live_charge", "quick_buttons", "hover_expand", "rack", "notifications", "notif_quiet"],
+        2 => &["notch_enabled", "notch_visibility", "notch_position", "notch_layout", "low_battery_always_show", "low_battery_threshold", "show_battery", "show_network", "show_clock", "show_cpu", "show_ram", "show_music", "notch_size", "notch_shape", "notch_left", "notch_right", "clock_style", "clock_date", "notch_scroll", "live_song", "live_charge", "quick_buttons", "hover_expand", "rack", "notifications", "notif_quiet", "call_card"],
         3 => &["dock_enabled", "hide_taskbar", "dock_position", "reveal_mode", "smart_dodge_dwell_ms", "hide_delay_ms", "win_summon_timeout_secs", "smart_dodge_idle_hide", "generic_icons", "icon_style", "icon_size", "magnification", "magnified_size", "show_indicators", "show_trash", "show_running", "dock_previews", "dock_badges", "pinned"],
         4 => &["initial_count", "remember_focus", "wrap_around", "show_badge", "transition", "overview_style", "dock_all_desktops", "dock_bring", "app_animation", "shortcut_instant_switch", "mission_all_desktops"],
         5 => &["smart_snap", "snap_layout_mode", "snap_down_action", "snap_center_size", "snap_gap_px", "fullscreen_padding", "padding_top_px", "padding_bottom_px", "padding_left_px", "padding_right_px", "focus_border", "alt_drag", "default_placement"],
         6 => &["touchpad_enabled", "three_finger_horizontal", "four_finger_horizontal", "natural_desktop_swipe", "vertical_mission_control", "auto_takeover_windows_gestures", "three_finger_down", "four_finger_down"],
         7 => &["shortcuts_enabled", "solo_win", "volume_hud", "block_taskbar_keys", "win_number", "block_win_m", "block_win_z", "intercept_win_q", "intercept_win_s", "intercept_win_r", "intercept_win_a", "intercept_win_i", "intercept_win_n", "intercept_capture", "keys"],
+        LOOKS => &["widgets", "widget_places", "count_name", "count_from", "count_to", "photo", "lyrics"],
         _ => &["plugin_clipboard", "clipboard_max", "plugin_zoom", "plugin_remap"],
     };
     let (mut v, d) = (serde_json::to_value(&*cfg).unwrap(), serde_json::to_value(Config::default()).unwrap());
@@ -362,6 +366,7 @@ fn page(ctx: &egui::Context, ui: &mut Ui, st: &mut St, cfg: &mut Config) {
         9 => system_page(ui, st, cfg),
         10 => log_page(ui, st),
         GUIDE => guide_page(ctx, ui, st, cfg),
+        LOOKS => looks_page(ctx, ui, cfg),
         _ => about_page(ui),
     }
 }
@@ -413,7 +418,7 @@ fn mini_notch(pa: &Painter, r: Rect, k: f32, cfg: &Config, icons_only: bool) {
     let show = Config { show_cpu: cfg.show_cpu && !icons_only, show_ram: cfg.show_ram && !icons_only, clock_date: cfg.clock_date && !icons_only, ..cfg.clone() };
     let time = notch::when(cfg);
     let time = if show.clock_date { format!("{}  {}", time.0, time.1) } else { time.1 };
-    let facts = notch::Facts { st: &fake_stats(), media: None, art: None, clock: &time, bt: false, mute: None, shelf: 0, timer: None, time: None };
+    let facts = notch::Facts { st: &fake_stats(), media: None, art: None, clock: &time, bt: false, focus: None, call: None, mute: None, shelf: 0, timer: None, time: None };
     let s = h / notch::H;
     let w = if cfg.notch_size == "wide" && !icons_only { crate::control::W * s } else { notch::status(pa, r, s, &show, &facts, c.text, false).max(60.0 * s) };
     let x = match cfg.notch_position.as_str() { "top_left" => r.left() + 10.0, "top_right" => r.right() - w - 10.0, _ => r.center().x - w / 2.0 };
@@ -1044,7 +1049,7 @@ fn picture_card(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
 
 fn theme_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
     heading(ui, tr("Tampilan & tema", "Look & theme"));
-    let name = theme::PRESETS.iter().find(|t| t.0 == cfg.theme).unwrap_or(&theme::PRESETS[0]).3;
+    let name = theme::preset(&cfg.theme).3;
     let c = pal();
     card(ui, |ui| {
         preview(ui, tr("Pratinjau tema langsung", "Live theme preview"), &format!("{name} · {}", if c.dark { tr("Gelap", "Dark") } else { tr("Terang", "Light") }), 96.3, |pa, r| {
@@ -1227,6 +1232,149 @@ fn wall_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
     });
 }
 
+/// One click for the whole mood, and the cards on the desktop.
+fn looks_page(ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
+    use crate::{deeds, desk, looks};
+    use chrono::{Datelike, NaiveDate};
+    let today = if shared::is_demo() { desk::demo_day() } else { chrono::Local::now().date_naive() };
+    heading(ui, "Look");
+    card(ui, |ui| {
+        let c = pal();
+        let gap = 14.0;
+        let cw = (ui.available_width() - 2.0 * gap) / 3.0;
+        let ch = cw * 0.56;
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 2.0 * (ch + 32.0) + 12.0), Sense::hover());
+        for (i, l) in looks::ALL.iter().enumerate() {
+            let q = Rect::from_min_size(r.min + vec2((i % 3) as f32 * (cw + gap), 13.0 + (i / 3) as f32 * (ch + 32.0)), vec2(cw, ch));
+            let res = ui.touch(q, Id::new(("look", i)), Sense::click());
+            let on = cfg.look == l.id;
+            looks::card(ctx, ui.painter(), q, l, 10);
+            if on || res.hovered() {
+                ui.painter().rect_stroke(q.expand(3.5), 14.0, Stroke::new(1.8_f32, if on { theme::hex(l.accent) } else { c.off }), StrokeKind::Inside);
+            }
+            theme::text(ui.painter(), pos2(q.center().x, q.bottom() + 15.0), Align2::CENTER_CENTER, l.name(), if on { semi(12.0) } else { reg(12.0) }, if on { c.text } else { mix(c.sub, c.text, 0.5) }, cw);
+            if res.clicked() && !on {
+                std::thread::spawn(|| looks::choose(l.id));
+            }
+        }
+        let worn = cfg.look_before.is_some();
+        row(ui, (ORANGE, ic::UNDO), tr("Kembalikan Seperti Semula", "Put everything back"), if worn { tr("Wallpaper, tema, aksen, dan widget sebelum Look pertama", "The wallpaper, theme, accent and widgets from before the first look") } else { tr("Look mengganti wallpaper, tema, aksen, dan menyalakan widget", "A look changes the wallpaper, theme and accent, and turns the widgets on") }, "", |ui| {
+            if worn && button(ui, "", tr("Kembalikan", "Put back"), 100.0).clicked() {
+                std::thread::spawn(|| looks::choose(""));
+            }
+        });
+    });
+    heading(ui, tr("Widget di desktop", "Widgets on the desktop"));
+    card(ui, |ui| {
+        let c = pal();
+        let gap = 14.0;
+        let cw = (ui.available_width() - 2.0 * gap) / 3.0;
+        let ch = 124.0;
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 2.0 * (ch + 32.0) + 12.0), Sense::hover());
+        let skin = desk::skin(cfg);
+        for (i, id) in desk::ALL.into_iter().enumerate() {
+            let q = Rect::from_min_size(r.min + vec2((i % 3) as f32 * (cw + gap), 13.0 + (i / 3) as f32 * (ch + 32.0)), vec2(cw, ch));
+            let res = ui.touch(q, Id::new(("widget", i)), Sense::click());
+            let on = desk::on(cfg, id);
+            scene(ctx, ui.painter(), q, 10.0);
+            let size = desk::size(cfg, id, deeds::all().habits().len());
+            let k = ((cw - 20.0) / size.x).min((ch - 20.0) / size.y);
+            let mut pa = ui.painter().with_clip_rect(q.intersect(ui.clip_rect()));
+            if !on {
+                pa.multiply_opacity(0.72);
+            }
+            desk::Face { ctx, k, cfg, s: &skin, still: true }.draw(None, &pa, Rect::from_center_size(q.center(), size * k), q, id);
+            if on || res.hovered() {
+                ui.painter().rect_stroke(q.expand(3.5), 14.0, Stroke::new(1.8_f32, if on { c.accent } else { c.off }), StrokeKind::Inside);
+            }
+            if on {
+                let b = Rect::from_min_size(q.right_top() + vec2(-23.0, 7.0), Vec2::splat(16.0));
+                ui.painter().rect_filled(b, 6.0, c.accent);
+                icon(ui.painter(), b.center(), ic::CHECK, 9.0, Color32::WHITE);
+            }
+            let name = desk::label(id);
+            theme::text(ui.painter(), pos2(q.center().x, q.bottom() + 15.0), Align2::CENTER_CENTER, tr(name.0, name.1), if on { semi(12.0) } else { reg(12.0) }, if on { c.text } else { mix(c.sub, c.text, 0.5) }, cw);
+            if res.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if on { desk::turn_off(cfg, id) } else { desk::turn_on(cfg, id) }
+            }
+        }
+        row(ui, (BLUE, ic::MOVE), tr("Letak Widget", "Where they are"), if cfg.widget_places.is_empty() { tr("Seret kartunya di desktop untuk memindahkan", "Drag a card on the desktop to move it") } else { tr("Kamu sudah memindahkannya sendiri", "You have moved them yourself") }, tr("Widget ada di belakang semua jendela dan berhenti bekerja saat tertutup.", "Widgets lie behind every window and stop working while they are covered."), |ui| {
+            if !cfg.widget_places.is_empty() && button(ui, "", tr("Rapikan", "Tidy up"), 100.0).clicked() {
+                cfg.widget_places.clear();
+            }
+        });
+        row(ui, (PINK, ic::PICTURE), tr("Foto", "Photo"), &if cfg.photo.is_empty() { tr("Lukisan yang cocok dengan Look", "A painting that goes with the look").to_string() } else { std::path::Path::new(&cfg.photo).file_name().map_or(cfg.photo.clone(), |f| f.to_string_lossy().into()) }, "", |ui| {
+            if button(ui, "", tr("Pilih foto", "Choose"), 92.0).clicked() {
+                std::thread::spawn(|| if let Some(f) = sys::choose_file(p::own_window("LaneKit Settings"), tr("Pilih foto", "Choose a photo"), PICTURES) {
+                    let mut c = shared::get().cfg.clone();
+                    c.photo = f;
+                    shared::apply(&c);
+                });
+            }
+            if !cfg.photo.is_empty() && button(ui, "", tr("Lepas", "Remove"), 70.0).clicked() {
+                cfg.photo.clear();
+            }
+        });
+    });
+    heading(ui, tr("Lirik", "Lyrics"));
+    card(ui, |ui| {
+        row(ui, (PINK, ic::MUSIC), tr("Lirik yang Ikut Lagu", "Words that follow the song"), tr("Judul, artis, dan durasi lagu dikirim ke lrclib.net. Tidak ada yang lain", "The title, artist and length of the song go to lrclib.net. Nothing else does"), tr("Lirik muncul di Control Center dan di widget lagu. Klik satu baris untuk melompat ke sana. Tidak semua lagu punya lirik.", "They show in the Control Center and in the song widget. Click a line to go there. Not every song has them."), |ui| { toggle(ui, &mut cfg.lyrics); });
+    });
+    heading(ui, tr("Hitung mundur", "Countdown"));
+    card(ui, |ui| {
+        let next = || NaiveDate::from_ymd_opt(today.year() + 1, 1, 1).unwrap_or(today);
+        let was = cfg.count_to.parse().unwrap_or_else(|_| next());
+        row(ui, (GREEN, ic::CALENDAR), tr("Nama Harinya", "Name of the day"), "", "", |ui| {
+            if field(ui, &mut cfg.count_name, tr("Misalnya Liburan", "Such as Holiday"), 230.0).changed() && cfg.count_to.is_empty() {
+                (cfg.count_from, cfg.count_to) = (today.to_string(), was.to_string());
+            }
+        });
+        let days = |y: i32, m: u32| (28..=31).rev().find(|d| NaiveDate::from_ymd_opt(y, m, *d).is_some()).unwrap_or(28);
+        let (mut y, mut m, mut d) = (was.year() as u32, was.month0().to_string(), was.day());
+        row(ui, (INDIGO, ic::CALENDAR), tr("Tanggalnya", "Its date"), &if cfg.count_to.is_empty() { tr("Sekarang menghitung ke tahun baru", "Now it counts to the new year").to_string() } else { desk::long_day(was) }, "", |ui| {
+            stepper(ui, &mut y, today.year() as u32, today.year() as u32 + 30, 1, "");
+            let en = (tr("a", "b") == "b") as usize;
+            let list: Vec<(String, String)> = crate::control::MONTHS[en].iter().enumerate().map(|(i, n)| (i.to_string(), n.to_string())).collect();
+            combo(ui, "count-month", &mut m, &list);
+            stepper(ui, &mut d, 1, days(was.year(), was.month()), 1, "");
+        });
+        let m: u32 = m.parse::<u32>().unwrap_or(0) + 1;
+        if let Some(to) = NaiveDate::from_ymd_opt(y as i32, m, d.min(days(y as i32, m))).filter(|t| *t != was) {
+            (cfg.count_from, cfg.count_to) = (today.to_string(), to.to_string());
+        }
+    });
+    heading(ui, tr("Kebiasaan mingguan", "Weekly habits"));
+    card(ui, |ui| {
+        let was = deeds::all().habits();
+        let mut l = was.clone();
+        let mut gone = None;
+        for (i, h) in l.iter_mut().enumerate() {
+            row(ui, (GREEN, ic::CHECK), &format!("{} {}", tr("Kebiasaan", "Habit"), i + 1), "", "", |ui| {
+                if button(ui, "", tr("Hapus", "Delete"), 66.0).clicked() {
+                    gone = Some(i);
+                }
+                field(ui, &mut h.name, tr("Nama kebiasaan", "What it is called"), 210.0);
+                if h.name.chars().count() > 40 {
+                    h.name = h.name.chars().take(40).collect();
+                }
+            });
+        }
+        if let Some(i) = gone {
+            l.remove(i);
+        }
+        if l.len() < deeds::HABITS {
+            row(ui, (BLUE, ic::ADD), tr("Tambah Kebiasaan", "Add a habit"), tr("Paling banyak lima. Centang harinya di widget", "Five at most. Tick the days on the widget"), "", |ui| {
+                if button(ui, "", tr("Tambah", "Add"), 92.0).clicked() {
+                    l.push(deeds::Habit::default());
+                }
+            });
+        }
+        if l != was {
+            deeds::change(|d| d.habits = Some(l));
+        }
+    });
+}
+
 fn notch_page(_ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
     heading(ui, tr("Tampilan Notch", "The Notch"));
     let vis = match cfg.notch_visibility.as_str() { "always_show" => tr("Selalu tampil", "Always shown"), "hidden" => tr("Sembunyi", "Hidden"), _ => tr("Pintar", "Smart") };
@@ -1291,6 +1439,7 @@ fn notch_page(_ctx: &egui::Context, ui: &mut Ui, cfg: &mut Config) {
         if cfg.notifications {
             t(ui, (INDIGO, ic::MOON), tr("Jangan Ganggu", "Do not disturb"), tr("Notch diam saat ada notifikasi baru. Pop-up Windows tidak berubah", "The Notch stays quiet. Windows' own pop-ups do not change"), &mut cfg.notif_quiet);
         }
+        t(ui, (crate::notch::BLURPLE, ic::PHONE), tr("Kartu Panggilan Discord", "Discord call card"), tr("Saat Discord memakai mikrofon: durasi, volume, dan tombol mic di Control Center", "While Discord uses the microphone: how long, its volume and the mic button in the Control Center"), &mut cfg.call_card);
         t(ui, (PURPLE, ic::MUSIC), tr("Musik di Notch", "Music"), tr("Judul lagu yang sedang diputar", "The song that is playing"), &mut cfg.show_music);
         if cfg.show_music {
             t(ui, (PINK, ic::MUSIC), tr("Kabari Lagu Baru", "Announce a new song"), tr("Sampul dan judulnya muncul sebentar", "Its cover and title appear for a moment"), &mut cfg.live_song);
