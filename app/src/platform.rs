@@ -248,6 +248,14 @@ mod imp {
         unsafe { IsZoomed(h(hwnd)) != 0 }
     }
 
+    /// Maximized, or a window with the frame of an ordinary app. Browsers, players and games
+    /// take the frame off for full screen; Discord stretched over the screen keeps it.
+    /// Store apps keep theirs in full screen too, so for them only "maximized" counts.
+    pub fn has_frame(hwnd: isize) -> bool {
+        let both = (WS_CAPTION | WS_THICKFRAME) as isize;
+        is_maximized(hwnd) || unsafe { GetWindowLongPtrW(h(hwnd), GWL_STYLE) } & both == both && class_name(hwnd) != "ApplicationFrameWindow"
+    }
+
     pub fn window_rect(hwnd: isize) -> Rect {
         let mut r: RECT = unsafe { std::mem::zeroed() };
         unsafe { GetWindowRect(h(hwnd), &mut r) };

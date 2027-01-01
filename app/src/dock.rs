@@ -355,7 +355,6 @@ struct Anim {
     turn: Spring,
     /// the pointer at the last picture
     at: (i32, i32),
-    pass: Option<bool>,
     menu: Option<usize>,
     /// apps opened a moment ago, by icon
     bounce: HashMap<String, Launch>,
@@ -766,8 +765,7 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     // clicks beside the Dock go to whatever is behind it
     let pass = !(hover || menu_open || an.drag.is_some() || falls) || out < 0.3;
     let hwnd = fx::DOCK.load(Ordering::Relaxed);
-    if hwnd != 0 && an.pass != Some(pass) {
-        an.pass = Some(pass);
+    if hwnd != 0 {
         p::click_through(hwnd, pass);
     }
     if hwnd != 0 && !pass && hover && ctx.input(|i| i.pointer.latest_pos()).is_none() && p::tell_pointer(hwnd) {
@@ -788,9 +786,6 @@ pub fn paint(ctx: &egui::Context, demo: Option<f32>) {
     let h = fx::DOCK.load(Ordering::Relaxed);
     if h == 0 {
         crate::adopt("LaneKit Dock", &fx::DOCK, true, &cfg);
-        if let Some(a) = AN.lock().unwrap().as_mut() {
-            a.pass = None;
-        }
         ctx.request_repaint();
     }
 }

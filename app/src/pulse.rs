@@ -640,6 +640,16 @@ fn beat() {
                 repaint(crate::DOCK_ID);
                 repaint(crate::NOTCH_ID);
             }
+            // a hidden bar must never stand in the way of the app below it
+            {
+                let (dock, notch) = { let s = shared::get(); (s.dock.show || s.dock.hover, s.notch.show || s.notch.hover) };
+                for (w, used) in [(&fx::DOCK, dock), (&fx::NOTCH, notch)] {
+                    let w = w.load(Ordering::Relaxed);
+                    if w != 0 && !used {
+                        p::click_through(w, true);
+                    }
+                }
+            }
             keep_taskbar_hidden();
             touchpad::keep_taken_over();
             crate::border::update(&cfg);
@@ -662,9 +672,10 @@ fn beat() {
     }
 }
 
-/// The window in front covers the whole monitor `m`.
+/// The window in front covers the whole monitor `m`: a film or a game. An app that was
+/// only made that large keeps its frame, and there the edges still bring the bars out.
 pub fn fullscreen(s: &shared::Shared, m: Rect) -> bool {
-    s.wins.iter().any(|w| w.hwnd == s.foreground && !w.minimized && w.frame.l <= m.l && w.frame.t <= m.t && w.frame.r >= m.r && w.frame.b >= m.b) && !p::is_maximized(s.foreground)
+    s.wins.iter().any(|w| w.hwnd == s.foreground && !w.minimized && w.frame.l <= m.l && w.frame.t <= m.t && w.frame.r >= m.r && w.frame.b >= m.b) && !p::has_frame(s.foreground)
 }
 
 fn bars(cfg: &Config, (x, y): (i32, i32), last_move: Instant, td: &mut Timing, tn: &mut Timing) {

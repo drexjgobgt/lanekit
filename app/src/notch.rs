@@ -340,7 +340,6 @@ struct Anim {
     said: Option<std::time::Instant>,
     was: [bool; 2],
     last: f64,
-    pass: Option<bool>,
 }
 static AN: Mutex<Option<Anim>> = Mutex::new(None);
 
@@ -819,8 +818,7 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
     };
     let pass = !hover || an.shown.x < 0.3;
     let hwnd = fx::NOTCH.load(Ordering::Relaxed);
-    if hwnd != 0 && an.pass != Some(pass) {
-        an.pass = Some(pass);
+    if hwnd != 0 {
         p::click_through(hwnd, pass);
     }
     if hwnd != 0 && !pass && hover && ctx.input(|i| i.pointer.latest_pos()).is_none() && p::tell_pointer(hwnd) {
@@ -844,9 +842,6 @@ pub fn paint(ctx: &egui::Context, demo: bool) {
     if fx::NOTCH.load(Ordering::Relaxed) == 0 {
         crate::adopt("LaneKit Notch", &fx::NOTCH, true, &cfg);
         crate::ole::open_door(fx::NOTCH.load(Ordering::Relaxed));
-        if let Some(a) = AN.lock().unwrap().as_mut() {
-            a.pass = None;
-        }
         ctx.request_repaint();
     }
 }
