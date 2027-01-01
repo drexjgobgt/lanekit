@@ -1,7 +1,7 @@
 # Two fingers on a made-up touchpad scroll a page in Edge, Chrome or Brave. Says how far the page went with the
 # pointer under the Notch window, under the Dock window and beside both. Needs Windows 11.
 # Stops when somebody uses the PC. Sends no keys, presses nothing.
-param([int]$Idle = 60, [string]$CallCheck = '', [switch]$CheckOnly)
+param([int]$Idle = 60, [string]$CallCheck = '', [switch]$CheckOnly, [switch]$Generic)
 $ErrorActionPreference = 'Stop'
 Add-Type @"
 using System;using System.Text;using System.Threading;using System.Runtime.InteropServices;
@@ -41,7 +41,7 @@ public static class T {
  public static IntPtr At(int x,int y){return GetAncestor(WindowFromPoint(new P{x=x,y=y}),2);}
  public static void Wheel(){mouse_event(0x800,0,0,-360,IntPtr.Zero);}
  static IntPtr dev;
- public static void Open(){var d=new Dev{type=5,max=5,feedback=3,w=10000,h=6000,opt=3};dev=CreateSyntheticPointerDevice2(ref d);if(dev==IntPtr.Zero)throw new Exception("no touchpad: "+Marshal.GetLastWin32Error());}
+ public static void Open(bool generic){var d=new Dev{type=5,max=5,feedback=3,w=10000,h=6000,opt=generic?1:3};dev=CreateSyntheticPointerDevice2(ref d);if(dev==IntPtr.Zero)throw new Exception("no touchpad: "+Marshal.GetLastWin32Error());}
  public static void Shut(){if(dev!=IntPtr.Zero)DestroySyntheticPointerDevice(dev);dev=IntPtr.Zero;}
  static void Put(Item[] v){if(!InjectSyntheticPointerInput(dev,v,(uint)v.Length))throw new Exception("inject: "+Marshal.GetLastWin32Error());}
  public static void Pan(int y0,int y1,int steps){var v=new Item[2];uint t=1;
@@ -73,7 +73,7 @@ try {
     if ($w -eq [IntPtr]::Zero) { throw 'the page did not open' }
     [T]::Place($w, 0, 60, 1500, 960); Start-Sleep 2
     foreach ($n in 'LaneKit Dock', 'LaneKit Notch') { $h = [T]::Find($n); if ($h -ne [IntPtr]::Zero) { "$n $([T]::Rect($h) -join ',')" } }
-    [T]::Open()
+    [T]::Open($Generic.IsPresent)
     $now = { [int[]](([T]::Text($w) -split ' ')[1, 2]) }
     foreach ($round in 1, 2) { foreach ($c in @('beside', 100, 400), @('notch', 600, 400), @('dock', 100, 900), @('both', 600, 820)) {
         [void][T]::SetCursorPos($c[1], $c[2]); Start-Sleep -Milliseconds 300
