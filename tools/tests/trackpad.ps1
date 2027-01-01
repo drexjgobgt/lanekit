@@ -1,7 +1,7 @@
-# Two fingers on a made-up touchpad scroll a page in Edge. Says how far the page went with the
+# Two fingers on a made-up touchpad scroll a page in Edge, Chrome or Brave. Says how far the page went with the
 # pointer under the Notch window, under the Dock window and beside both. Needs Windows 11.
 # Stops when somebody uses the PC. Sends no keys, presses nothing.
-param([int]$Idle = 60, [string]$CallCheck = '')
+param([int]$Idle = 60, [string]$CallCheck = '', [switch]$CheckOnly)
 $ErrorActionPreference = 'Stop'
 Add-Type @"
 using System;using System.Text;using System.Threading;using System.Runtime.InteropServices;
@@ -52,8 +52,10 @@ public static class T {
 [void][T]::SetProcessDPIAware()
 $t0 = Get-Date
 while ($true) {
-    $call = $CallCheck -and ((& $CallCheck is_there_a_call --ignored --nocapture) -join ' ') -match 'call: true'
-    if (!$call -and [T]::Idle() -ge $Idle) { break }
+    # through cmd: PowerShell hears nothing from a program without a console. No answer counts as a call.
+    $free = !$CallCheck -or ((cmd /c "`"$CallCheck`" is_there_a_call --ignored --nocapture") -join ' ') -match 'call: false'
+    if ($CheckOnly) { "free: $free"; exit 0 }
+    if ($free -and [T]::Idle() -ge $Idle) { break }
     if (((Get-Date) - $t0).TotalMinutes -gt 28) { "TUNDA: PC dipakai atau ada panggilan"; exit 2 }
     Start-Sleep 15
 }
@@ -61,7 +63,8 @@ $dir = Join-Path $env:TEMP ("lk-pad-" + [guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory $dir)
 $html = Join-Path $dir 'p.html'
 '<!doctype html><title>LKPAD 0 0</title><body style="margin:0;background:#dde"><div style="height:90000px;padding:40px;font:30px sans-serif">LaneKit test page</div><script>let n=0;const s=()=>document.title="LKPAD "+Math.round(scrollY)+" "+n;addEventListener("wheel",()=>{n++;s()},{passive:true});addEventListener("scroll",s)</script>' | Set-Content $html -Encoding utf8
-$edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | ? { Test-Path $_ } | select -First 1
+$edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "$env:ProgramFiles\BraveSoftware\Brave-Browser\Application\brave.exe") | ? { Test-Path $_ } | select -First 1
+if (!$edge) { 'no browser found'; exit 2 }
 $front = [T]::GetForegroundWindow(); $p0 = New-Object T+P; [void][T]::GetCursorPos([ref]$p0)
 $w = [IntPtr]::Zero
 try {
